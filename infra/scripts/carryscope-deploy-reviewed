@@ -95,7 +95,16 @@ previous_sha=UNKNOWN
 printf '%s\n' "$previous_sha" > "$state_dir/previous-sha"
 
 rsync -a --delete --chown=ubuntu:ubuntu \
-  --exclude=.env --exclude=backups/ --exclude=.git/ \
+  --exclude=.env \
+  --exclude=backups/ \
+  --exclude=deploy-backups/ \
+  --exclude=infra-staging/ \
+  --exclude=.ui-backup/ \
+  --exclude=.git/ \
+  --exclude='*.pre-origin' \
+  --exclude='*.bak' \
+  --exclude='*.backup' \
+  --exclude=/olp_monitor.py \
   "$release_dir/" "$active_dir/"
 
 cd "$active_dir"

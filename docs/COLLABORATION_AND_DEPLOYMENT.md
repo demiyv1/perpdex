@@ -58,6 +58,11 @@ exports the reviewed commit, preserves `.env` and `backups/`, builds containers,
 runs the forward migration, checks origin health, records the deployed SHA, and
 restores only the timers that were active before deployment.
 
+Legacy operator artifacts under `deploy-backups/`, `infra-staging/`,
+`.ui-backup/`, and `*.pre-origin` are also protected from deployment cleanup.
+They are not authoritative application source and should be moved to controlled
+backup storage during a separate reviewed maintenance window.
+
 Inspect without changing production:
 
 ```bash
