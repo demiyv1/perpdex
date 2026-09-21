@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+remote=${1:-origin}
+backup_branch=production-backup
+
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "run inside the perpdex Git worktree" >&2
+  exit 69
+fi
+
+if [[ -n $(git status --porcelain) ]]; then
+  echo "worktree must be clean before creating a production backup" >&2
+  exit 65
+fi
+
+git fetch --prune "$remote" main "$backup_branch" 2>/dev/null || git fetch --prune "$remote" main
+main_sha=$(git rev-parse "refs/remotes/$remote/main^{commit}")
+timestamp=$(date -u +%Y%m%dT%H%M%SZ)
+backup_tag="production-backup-$timestamp"
+old_backup_sha=$(git ls-remote --heads "$remote" "refs/heads/$backup_branch" | awk '{print $1}')
+
+git tag -a "$backup_tag" "$main_sha" -m "Production backup before merge at $timestamp"
+
+if [[ -n $old_backup_sha ]]; then
+  push_args=(
+    --atomic
+    --force-with-lease="refs/heads/$backup_branch:$old_backup_sha"
+  )
+else
+  push_args=(--atomic)
+fi
+
+if ! git push "${push_args[@]}" "$remote" \
+  "$main_sha:refs/heads/$backup_branch" \
+  "refs/tags/$backup_tag"; then
+  git tag -d "$backup_tag" >/dev/null
+  echo "backup branch and immutable tag were not published" >&2
+  exit 70
+fi
+
+printf 'backup_branch=%s\nbackup_tag=%s\nbackup_sha=%s\n' \
+  "$backup_branch" "$backup_tag" "$main_sha"

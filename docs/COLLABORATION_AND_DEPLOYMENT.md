@@ -32,6 +32,25 @@ git merge origin/main
 git push
 ```
 
+## Backup `main` before every merge
+
+Immediately before merging an approved pull request, the repository owner runs:
+
+```bash
+./infra/scripts/backup-main-before-merge
+```
+
+The command performs two operations against the current remote `main`:
+
+- moves `production-backup` using `--force-with-lease`, so it always points to
+  the version immediately before the next merge;
+- creates and pushes an immutable timestamped tag such as
+  `production-backup-20260922T010000Z`.
+
+Do not merge when either push fails. Record the emitted full `backup_sha` in the
+pull request deployment section. The moving branch is convenient for operators;
+the timestamped tag is the durable recovery record.
+
 ## Production trust boundary
 
 The VPS uses a repository-scoped, read-only GitHub Deploy Key. Human GitHub
