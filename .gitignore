@@ -21,6 +21,7 @@ coverage/
 *.tsbuildinfo
 dist/
 backups/
+deploy-state/
 *.dump
 *.log
 .DS_Store

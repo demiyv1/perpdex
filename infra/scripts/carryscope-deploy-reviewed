@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+active_dir=/opt/carryscope
+deploy_home=/var/lib/carryscope-deploy
+repo_dir="$deploy_home/repo"
+release_root="$deploy_home/releases"
+state_dir="$deploy_home/state"
+deploy_user=carryscope-deploy
+lock_file=/run/lock/carryscope-deploy.lock
+health_host=varscope.xyz
+compose=(docker compose --env-file .env -f docker-compose.yml -f infra/compose/docker-compose.prod.yml)
+
+usage() {
+  echo "usage: carryscope-deploy-reviewed [--check] <40-character-main-commit-sha>" >&2
+  exit 64
+}
+
+if [[ ${EUID} -ne 0 ]]; then
+  echo "run as root" >&2
+  exit 77
+fi
+
+check_only=false
+if [[ ${1:-} == --check ]]; then
+  check_only=true
+  shift
+fi
+[[ $# -eq 1 ]] || usage
+target_sha=$1
+[[ $target_sha =~ ^[0-9a-fA-F]{40}$ ]] || usage
+target_sha=${target_sha,,}
+
+exec 9>"$lock_file"
+flock -n 9 || { echo "another CarryScope deployment is running" >&2; exit 75; }
+
+[[ -d $repo_dir/.git ]] || { echo "deploy mirror is not initialized: $repo_dir" >&2; exit 69; }
+[[ -r $active_dir/.env ]] || { echo "production .env is missing" >&2; exit 66; }
+
+git_as_deploy() {
+  runuser -u "$deploy_user" -- env \
+    GIT_SSH_COMMAND="ssh -F $deploy_home/.ssh/config" \
+    git -C "$repo_dir" "$@"
+}
+
+git_as_deploy fetch --prune --tags origin main
+resolved_sha=$(git_as_deploy rev-parse "${target_sha}^{commit}")
+[[ $resolved_sha == "$target_sha" ]] || { echo "commit resolution mismatch" >&2; exit 65; }
+git_as_deploy merge-base --is-ancestor "$target_sha" origin/main || {
+  echo "target is not on reviewed origin/main" >&2
+  exit 65
+}
+
+echo "target=$target_sha"
+git_as_deploy show --no-patch --format='author=%an <%ae>%ncommitted_at=%cI%nsubject=%s' "$target_sha"
+
+if $check_only; then
+  echo "CHECK_ONLY_PASS"
+  exit 0
+fi
+
+install -d -o root -g root -m 0750 "$release_root" "$state_dir"
+release_dir="$release_root/$target_sha"
+if [[ ! -d $release_dir ]]; then
+  install -d -o root -g root -m 0750 "$release_dir"
+  git_as_deploy archive --format=tar "$target_sha" | tar -xf - -C "$release_dir"
+fi
+
+mapfile -t active_timers < <(
+  systemctl list-units 'carryscope-*.timer' --type=timer --state=active \
+    --no-legend --plain | awk '{print $1}' | grep -v '^carryscope-auditor-expire\.timer$' || true
+)
+
+restore_timers() {
+  local unit
+  for unit in "${active_timers[@]}"; do
+    systemctl start "$unit" || true
+  done
+}
+trap restore_timers EXIT
+
+if ((${#active_timers[@]})); then
+  systemctl stop "${active_timers[@]}"
+fi
+
+# This oneshot unit receives database credentials from the protected EnvironmentFile.
+systemctl start carryscope-job@backup.service
+[[ $(systemctl show carryscope-job@backup.service -p Result --value) == success ]] || {
+  echo "verified pre-deployment backup failed" >&2
+  exit 70
+}
+
+previous_sha=UNKNOWN
+[[ -r $state_dir/deployed-sha ]] && previous_sha=$(<"$state_dir/deployed-sha")
+printf '%s\n' "$previous_sha" > "$state_dir/previous-sha"
+
+rsync -a --delete --chown=ubuntu:ubuntu \
+  --exclude=.env --exclude=backups/ --exclude=.git/ \
+  "$release_dir/" "$active_dir/"
+
+cd "$active_dir"
+"${compose[@]}" config --quiet
+"${compose[@]}" build api web collector research
+"${compose[@]}" up -d postgres
+"${compose[@]}" run --rm migrate
+"${compose[@]}" up -d api web caddy
+
+for attempt in {1..30}; do
+  if curl -ksSf --resolve "$health_host:443:127.0.0.1" \
+    "https://$health_host/health/ready" >/dev/null; then
+    break
+  fi
+  if [[ $attempt -eq 30 ]]; then
+    echo "deployment health check failed; database was not downgraded" >&2
+    exit 70
+  fi
+  sleep 2
+done
+
+printf '%s\n' "$target_sha" > "$state_dir/deployed-sha"
+printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$state_dir/deployed-at-utc"
+chmod 0640 "$state_dir"/*
+echo "DEPLOY_PASS sha=$target_sha previous=$previous_sha"

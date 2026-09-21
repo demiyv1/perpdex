@@ -1,5 +1,8 @@
 # CarryScope
 
+协作分支、Pull Request 审核及生产固定 SHA 部署流程见
+[`docs/COLLABORATION_AND_DEPLOYMENT.md`](docs/COLLABORATION_AND_DEPLOYMENT.md)。
+
 CarryScope 是一个中文、公开只读的跨平台衍生品持仓成本研究系统。Markets 页面已接入 Variational 官方公开市场统计；其他研究页面仍使用冻结匿名 fixture。实时市场数据不代表跨平台研究结论，也不能解除生产发布门禁。
 
 ## 本地启动

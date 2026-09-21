@@ -1,0 +1,11 @@
+# Default: either maintainer may review ordinary application changes.
+* @demiyv1 @a941249849
+
+# Production, CI, dependency locks, and database changes require the owner.
+/.github/ @demiyv1
+/infra/ @demiyv1
+/migrations/ @demiyv1
+/docker-compose.yml @demiyv1
+/requirements.lock @demiyv1
+/requirements-dev.lock @demiyv1
+/apps/web/package-lock.json @demiyv1
