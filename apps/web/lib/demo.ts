@@ -1,0 +1,151 @@
+export type Tone = "good" | "warning" | "critical" | "muted" | "info";
+
+export const meta = {
+  asOf: "2026-09-12 00:15 UTC",
+  version: "fixture-v1",
+  mode: "FIXTURE",
+  sampleSize: 0,
+};
+
+export const summary = [
+  { label: "Swap 数量", value: "3", detail: "冻结匿名资产", sample: "n=3", tone: "info" as Tone },
+  { label: "Gross OI", value: "$11.4M", detail: "VAR fixture 合计", sample: "n=3", tone: "info" as Tone },
+  { label: "用户净敞口", value: "$270K", detail: "Long OI − Short OI", sample: "n=3", tone: "warning" as Tone },
+  { label: "自然净额", value: "94.40%", detail: "演示计算", sample: "n=3", tone: "good" as Tone },
+  { label: "已验证映射", value: "1 / 3", detail: "其余禁止比较", sample: "n=3", tone: "warning" as Tone },
+];
+
+export const trend = [91, 92.5, 91.9, 94.4, 93.6, 96.2, 95.1];
+
+export const assets = [
+  { id: "asset-brent", asset: "BRENTOIL", name: "Brent Crude Oil", assetClass: "Commodity", venues: "VAR · XYZ", mark: "$100.16", grossOi: "$4.70M", netting: "97.45%", mapping: "PROBABLE_MATCH", freshness: "NOT_TESTED" },
+  { id: "asset-gold", asset: "GOLD", name: "Gold", assetClass: "Commodity", venues: "VAR · XYZ", mark: "$2,518.40", grossOi: "$3.31M", netting: "96.07%", mapping: "NEEDS_REVIEW", freshness: "NOT_TESTED" },
+  { id: "asset-nvda", asset: "NVDA", name: "NVIDIA", assetClass: "Equity", venues: "VAR · XYZ", mark: "$178.60", grossOi: "$3.39M", netting: "89.68%", mapping: "AUTO_VERIFIED", freshness: "NOT_TESTED" },
+];
+
+export const listings = [
+  { asset: "BRENTOIL", event: "DISCOVERED", detected: "09-10 15:05", tradable: "09-10 15:12", mapping: "PROBABLE_MATCH", status: "NOT_TESTED" },
+  { asset: "NVDA", event: "SCHEMA_CHANGE", detected: "09-11 08:05", tradable: "N/A · schema 暂停", mapping: "AUTO_VERIFIED", status: "PAUSED" },
+  { asset: "GOLD", event: "DELISTED", detected: "09-11 19:05", tradable: "N/A · 已下架", mapping: "NEEDS_REVIEW", status: "NOT_TESTED" },
+];
+
+export const cohorts = Array.from({ length: 8 }, (_, index) => ({
+  id: `rolling-${index}`,
+  asset: ["BRENTOIL", "GOLD", "NVDA"][index % 3],
+  type: "ROLLING_30D",
+  start: `09-${String(index + 1).padStart(2, "0")} 00:05`,
+  elapsed: `${index + 1} / 30D`,
+  status: index < 5 ? "ACTIVE" : "INCOMPLETE",
+  eligibility: "INELIGIBLE",
+  confidence: "UNVERIFIED",
+  reason: "FIXTURE_DATA · FUNDING_SCHEMA_UNVERIFIED",
+}));
+
+export const health = [
+  { component: "Fixture contract", status: "PASS", reason: "45 项本地测试通过；不可替代 live 验证", last: "09-12" },
+  { component: "Variational public metadata", status: "PASS", reason: "官方只读 API schema 已验证；Swap 分类仍为 PARTIAL", last: "09-12" },
+  { component: "TradeXYZ live", status: "NOT_TESTED", reason: "DEX 尚未动态确认", last: "—" },
+  { component: "Funding direction", status: "PAUSED", reason: "SINGLE_RATE_AMBIGUOUS", last: "—" },
+  { component: "Backup restore", status: "NOT_TESTED", reason: "未连接 VPS 与对象存储", last: "—" },
+];
+
+export const methodology = [
+  {
+    title: "上市发现口径",
+    body: "CarryScope 的上市发现从生产监测起点向前记录。BASELINE_OBSERVED 表示监测启动时已经存在，FIRST_SEEN_BY_CARRYSCOPE 表示此后首次出现在完整市场集合中；两者都不是交易所官方公告时间。FIRST_VALID_TRADABLE 只在 mark 与不超过 600 秒的公开双边报价同时存在时记录。连续三个完整 discovery 快照缺失后才记录 NO_LONGER_OBSERVED，避免把单次采集失败误报为下架。",
+    formula: "first_seen_by_carryscope ≠ official_listing_time",
+    tags: ["PROSPECTIVE ONLY", "3-SNAPSHOT CONFIRMATION", "RAW EVIDENCE"],
+  },
+  {
+    title: "Arbitrum OLP 金库余额口径",
+    body: "CarryScope 在同一 Arbitrum 区块对原生 USDC 合约调用 decimals() 与 balanceOf(0x74bb…f2cd)，并以 6 位精度转换为 USDC。该值仅表示指定地址当前持有的链上 USDC，注明为“Arbitrum OLP金库余额（不包含正在对冲部分）”；它不包含已经用于对冲、转移到其他地址或链外的资产，也不等同于完整 OLP Capacity。RPC 结果缓存 60 秒，失败时最多保留 900 秒陈旧值并明确标记 STALE。",
+    formula: "vault_balance_usdc = USDC.balanceOf(OLP_wallet) ÷ 10⁶",
+    tags: ["ARBITRUM", "ONCHAIN BALANCEOF", "60S CACHE", "NOT TOTAL CAPACITY"],
+    sources: [
+      { label: "Arbiscan · OLP Wallet", href: "https://arbiscan.io/address/0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd" },
+      { label: "Arbiscan · Native USDC", href: "https://arbiscan.io/token/0xaf88d065e77c8cc2239327c5edb3a432268e5831" },
+    ],
+  },
+  {
+    title: "协议金库日余额口径",
+    body: "“协议金库（净收入）”是看板产品标签。CarryScope 每日 00:00 UTC 对 Arbitrum 原生 USDC 合约调用 balanceOf(0x5e91…d645)，在 PostgreSQL 中追加一条不可修改的日快照。柱状图展示该钱包的 USDC 余额存量，并不是会计净收入；充值、转出、运营拨款或其他资金调度同样会改变余额。首次上线补抓显示真实 retrieved_at，不伪装成午夜链上状态。",
+    formula: "daily_wallet_balance_usdc = USDC.balanceOf(protocol_wallet) ÷ 10⁶",
+    tags: ["DAILY 00:00 UTC", "APPEND-ONLY", "WALLET BALANCE", "NOT ACCOUNTING PROFIT"],
+    sources: [
+      { label: "Arbiscan · Protocol Wallet", href: "https://arbiscan.io/address/0x5e91b40467fb8902c46a7b6cb90482363188d645" },
+      { label: "Arbiscan · Native USDC", href: "https://arbiscan.io/token/0xaf88d065e77c8cc2239327c5edb3a432268e5831" },
+    ],
+  },
+  {
+    title: "现金流与成本符号",
+    body: "signed_cashflow_usd > 0 表示模拟账户收取，< 0 表示支付。为方便跨平台比较，cost_usd 使用相反符号：正值是成本，负值是收入或成本抵减。页面卡片、累计曲线、API 和 CSV 均遵循同一规则。",
+    formula: "cost_usd = −signed_cashflow_usd",
+    tags: ["＋ COST = PAY", "− COST = RECEIVE"],
+  },
+  {
+    title: "Swap 与 Perp 费率分离",
+    body: "Variational Swap 分别发布 Long 与 Short 融资值，两侧通常不对称，且任一方向都可能支付或收取。普通 Perp 的“正 funding rate 表示 Long 支付”只适用于 Perp，不能用来解释 Swap 的方向字段。",
+    tags: ["EXPLICIT_BILATERAL", "NO SIDE INVERSION"],
+    sources: [
+      { label: "Variational · Swaps", href: "https://docs.variational.io/omni/trading/swaps" },
+      { label: "Variational · Perp Funding", href: "https://docs.variational.io/omni/trading/funding-rates" },
+    ],
+  },
+  {
+    title: "Rates 结算公式",
+    body: "指数和金属 Swap 当前使用 basis=rates。API 的有符号 Long/Short 年率直接表示该持仓方现金流方向，不再因 Short 方向进行二次反转；日融资采用 ACT/360。",
+    formula: "cashflow_usd = position_notional_usd × signed_annual_rate ÷ 360",
+    tags: ["SIGNED_ANNUAL_DECIMAL", "ACT/360"],
+  },
+  {
+    title: "双边融资报价分解（推导）",
+    body: "净融资现金流与隐含报价成本是两个不同指标。CarryScope 使用公开 Long/Short 双边源值推导中间 carry 与每侧半价差：Short 即使最终净收取，也可能因为收取金额低于双边中间值而承担正的隐含价差成本。该结果只作数学分解，不宣称为官方 SOFR、平台手续费或经纪商收入。",
+    formula: "long_cost = −long_cashflow; short_cost = −short_cashflow; midpoint_carry = (long_cost − short_cost) ÷ 2; half_spread = (long_cost + short_cost) ÷ 2",
+    tags: ["DERIVED_NOT_OFFICIAL_FEE", "BILATERAL MIDPOINT", "NO LEDGER REWRITE"],
+    sources: [{ label: "Variational · Swap Funding", href: "https://docs.variational.io/omni/trading/swaps#swaps-funding" }],
+  },
+  {
+    title: "Points 结算公式",
+    body: "原油 Swap 当前使用 basis=points。正 points 表示该持仓方收取，负 points 表示支付；金额只依赖固定持仓数量和方向 points。close price 与 notional 仅作为审计上下文，不参与该金额公式。",
+    formula: "cashflow_usd = fixed_position_quantity × signed_directional_points",
+    tags: ["PRICE_POINTS", "variational-points-cashflow-v2"],
+  },
+  {
+    title: "Applied 事件边界",
+    body: "Swap 融资每日在市场收盘应用。实验只入账开仓之后、具有唯一来源身份的 latest_applied 事件；开仓前事件不补录，缺失区间不记为零，周末或节假日倍数只采用来源已经给出的值。",
+    tags: ["17:00 ET", "NO HISTORICAL BACKFILL", "FAIL CLOSED"],
+    sources: [{ label: "Variational · Swap Funding", href: "https://docs.variational.io/omni/trading/swaps" }],
+  },
+  {
+    title: "不可变账本与修正",
+    body: "融资、滑点和手续费保存在 append-only 事件账本中。发现公式或语义错误时不修改旧行，而是创建新版本事件并指向被替代事件。公开汇总、曲线和权益只使用 is_effective=true 的当前事件，CSV 保留全部历史用于复核。",
+    formula: "replacement.supersedes_event_id → original.event_id",
+    tags: ["APPEND ONLY", "SUPERSESSION AWARE", "AUDITABLE"],
+  },
+  {
+    title: "Funding 闸门",
+    body: "缺少独立 Long/Short 方向证据时只展示原始值，不生成方向成本。单一费率默认为 SINGLE_RATE_AMBIGUOUS；schema、方向、结算时点或来源身份任一无法验证时停止入账。",
+    tags: ["EXPLICIT_BILATERAL", "VERIFIED_SYMMETRIC", "SINGLE_RATE_AMBIGUOUS", "MANUAL_VERIFIED"],
+  },
+  {
+    title: "执行成本",
+    body: "TradeXYZ 使用同一时点 L2 逐层消费并计算固定名义金额 VWAP、最后一档部分成交、滑点和零折扣手续费；Variational 使用公开对应规模指示价。指示价不是 firm fill，深度不足或证据超时必须停止开仓。",
+    tags: ["L2 SIMULATED FILL", "OBSERVED_INDICATIVE"],
+  },
+  {
+    title: "累计融资曲线",
+    body: "长期成本对照主曲线只累计已验证的融资/资金费率结算，不混入开仓滑点和交易手续费。纵轴为累计成本 USD：正值表示实际支付，负值表示实际收取；执行成本在持仓卡片中独立展示。",
+    tags: ["＋ PAY", "− RECEIVE", "FUNDING ONLY"],
+  },
+  {
+    title: "CSV 审计字段",
+    body: "CSV 从 PostgreSQL 权威事件账本确定性生成。supersedes_event_id 指向被替代事件，superseded_by_event_id 标识替代者，is_effective 决定该行是否进入当前汇总；旧行不会从下载记录中删除。",
+    tags: ["UTC", "DECIMAL", "is_effective"],
+  },
+  {
+    title: "优势方向与样本门槛",
+    body: "Advantage = TradeXYZ cost − Variational cost，正数表示 Variational 成本更低。统计只使用重叠且完整的日期；少于 30 个完整日不输出初步线性结论，少于 90 日或覆盖率低于 95% 不输出平台稳定性比较。",
+    formula: "advantage_usd = TradeXYZ cost_usd − Variational cost_usd",
+    tags: ["30D PRELIMINARY", "90D COMPARISON", "COVERAGE ≥ 95%"],
+  },
+];

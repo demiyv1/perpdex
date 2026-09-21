@@ -1,0 +1,11 @@
+[Unit]
+Description=Synchronize CarryScope Variational Swap financing with bounded retries
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 17:05/15:00 America/New_York
+RandomizedDelaySec=60
+Persistent=true
+Unit=carryscope-job@experiment-variational-funding.service
+
+[Install]
+WantedBy=timers.target

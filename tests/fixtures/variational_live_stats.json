@@ -1,0 +1,68 @@
+{
+  "total_volume_24h": "1234567.8901",
+  "cumulative_volume": "9999999.12",
+  "tvl": "500000.00",
+  "open_interest": "220000.125",
+  "num_markets": 4,
+  "loss_refund": {
+    "pool_size": "100.00",
+    "refunded_24h": "0.00"
+  },
+  "listings": [
+    {
+      "ticker": "XTESTS",
+      "name": "Swap on Test Index",
+      "mark_price": "125.5001",
+      "volume_24h": "0",
+      "open_interest": {
+        "long_open_interest": "120000.125",
+        "short_open_interest": "100000"
+      },
+      "funding_rate": "0",
+      "funding_interval_s": 0
+    },
+    {
+      "ticker": "BTC",
+      "name": "Bitcoin",
+      "mark_price": "100000.25",
+      "volume_24h": "1234567.8901",
+      "open_interest": {
+        "long_open_interest": "0",
+        "short_open_interest": "0"
+      },
+      "funding_rate": "0.0001",
+      "funding_interval_s": 3600,
+      "base_spread_bps": "0.42",
+      "quotes": {
+        "updated_at": "2026-09-12T00:14:30Z",
+        "size_1k": {"bid": "100000", "ask": "100001"},
+        "size_100k": {"bid": "99995", "ask": "100006"}
+      },
+      "future_optional_field": "accepted"
+    },
+    {
+      "ticker": "CAKE",
+      "name": "PancakeSwap",
+      "mark_price": "4.2",
+      "volume_24h": "0",
+      "open_interest": {
+        "long_open_interest": "0",
+        "short_open_interest": "0"
+      },
+      "funding_rate": "0",
+      "funding_interval_s": 3600
+    },
+    {
+      "ticker": "UNI",
+      "name": "Uniswap",
+      "mark_price": "12",
+      "volume_24h": "0",
+      "open_interest": {
+        "long_open_interest": "0",
+        "short_open_interest": "0"
+      },
+      "funding_rate": "0",
+      "funding_interval_s": 0
+    }
+  ]
+}

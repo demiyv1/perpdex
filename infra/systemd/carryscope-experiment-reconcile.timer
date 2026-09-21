@@ -1,0 +1,9 @@
+[Unit]
+Description=Reconcile CarryScope experiment cost ledger
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=300
+Persistent=true
+Unit=carryscope-job@experiment-reconcile.service
+[Install]
+WantedBy=timers.target

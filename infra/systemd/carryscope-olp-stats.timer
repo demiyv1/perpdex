@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope Variational official OLP statistics
+
+[Timer]
+OnCalendar=*-*-* *:*:20 UTC
+Persistent=true
+RandomizedDelaySec=10
+Unit=carryscope-job@olp-stats.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,82 @@
+{
+  "provider": "Variational",
+  "endpoint": "https://omni-client-api.prod.ap-northeast-1.variational.io/metadata/stats",
+  "observed_at": "2026-09-13T02:13:15.302277Z",
+  "content_hash": "9417c127f4eafc12391464fe7961584d4504e9f3e28d235d092420af77c48673",
+  "schema_fingerprint": "0bce5b280223d672377712d5164c956a00b3a056b015f6be14faf38e3ff5da56",
+  "safe_response_headers": {
+    "date": "Sun, 13 Sep 2026 02:13:15 GMT",
+    "last-modified": "Sun, 13 Sep 2026 02:12:31 GMT",
+    "cache-control": "public, s-maxage=60, max-age=30",
+    "content-type": "application/json"
+  },
+  "top_level_fields": [
+    "cumulative_volume",
+    "listings",
+    "loss_refund",
+    "num_markets",
+    "open_interest",
+    "total_volume_24h",
+    "tvl"
+  ],
+  "listing_count": 553,
+  "declared_market_count": 553,
+  "detailed_oi_listing_count": 553,
+  "oi_direction_counts": {
+    "LONG": 343,
+    "SHORT": 210,
+    "BALANCED": 0
+  },
+  "upstream_request_count": 1,
+  "upstream_rate_limit_count": 0,
+  "swap_name_prefix_count": 6,
+  "swap_tickers_observed": [
+    "UKOILP",
+    "US500S",
+    "USOILP",
+    "XAUS",
+    "US100S",
+    "XAGS"
+  ],
+  "swap_schedule_mapping": {
+    "mapped_count": 6,
+    "unmapped_count": 0,
+    "unmapped_tickers": [],
+    "validation_status": "PASS"
+  },
+  "swap_trading_status_counts": {
+    "OPEN": 0,
+    "CLOSED": 6,
+    "UNKNOWN": 0
+  },
+  "swap_trading_reason_counts": {
+    "WEEKEND": 6
+  },
+  "validation": {
+    "public_api_reachability": "PASS",
+    "metadata_schema": "PASS",
+    "detailed_oi_schema": "PASS",
+    "swap_classification": "PARTIAL",
+    "swap_funding_direction": "PARTIAL",
+    "swap_executable_quotes": "NOT_TESTED",
+    "swap_schedule_mapping": "PASS"
+  },
+  "notes": [
+    "Swap classification is limited to names beginning with 'Swap on '.",
+    "funding_interval_s=0 and ticker suffixes are not classification evidence.",
+    "A single funding_rate is never converted into directional carry.",
+    "Missing quotes alone never mean CLOSED; a verified closed schedule window takes precedence."
+  ],
+  "official_schedule_document": {
+    "source_url": "https://docs.variational.io/omni/trading/swaps.md",
+    "retrieved_at": "2026-09-13T02:13:16.075608Z",
+    "document_hash": "2f82d2d4b4c428b6d21bdd77546245ef8644fc8cbfdfa1863acfd0c6f391a0b7",
+    "schedule_fingerprint": "1987a1b8b9662509bd3bf361ba047c4dcad255461624c6f3a505eaa282c16e42",
+    "parser_version": "variational-swap-doc-v1",
+    "document_market_count": 11,
+    "swap_count": 6,
+    "auto_verified_count": 6,
+    "unresolved_tickers": [],
+    "validation_status": "PASS"
+  }
+}

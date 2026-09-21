@@ -1,0 +1,22 @@
+[Unit]
+Description=CarryScope one-shot job %i
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/carryscope
+EnvironmentFile=/opt/carryscope/.env
+Environment=OLP_LOG_MAX_CHUNKS_OVERRIDE=12
+ExecStart=/opt/carryscope/infra/scripts/run-job.sh %i
+ExecStopPost=-/usr/bin/docker rm -f carryscope-job-%i
+TimeoutStartSec=90min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/carryscope/backups

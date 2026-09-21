@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope Rolling 30D opportunity creation
+
+[Timer]
+OnCalendar=*-*-* 00:05:00 UTC
+Persistent=true
+Unit=carryscope-job@rolling-create.service
+
+[Install]
+WantedBy=timers.target
+

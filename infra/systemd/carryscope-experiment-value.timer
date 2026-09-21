@@ -1,0 +1,9 @@
+[Unit]
+Description=Value active CarryScope experiment positions
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=180
+Persistent=true
+Unit=carryscope-job@experiment-value.service
+[Install]
+WantedBy=timers.target

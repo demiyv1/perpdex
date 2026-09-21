@@ -1,0 +1,55 @@
+{
+  "provider": "Variational",
+  "endpoint": "https://omni-client-api.prod.ap-northeast-1.variational.io/metadata/stats",
+  "observed_at": "2026-09-12T18:50:44.461093Z",
+  "content_hash": "b00d2e87e04797345040df38d973362f0a0e4f9de35ce50a5b025c0a680ae77c",
+  "schema_fingerprint": "0bce5b280223d672377712d5164c956a00b3a056b015f6be14faf38e3ff5da56",
+  "safe_response_headers": {
+    "date": "Sat, 12 Sep 2026 18:50:44 GMT",
+    "last-modified": "Sat, 12 Sep 2026 18:50:00 GMT",
+    "cache-control": "public, s-maxage=60, max-age=30",
+    "content-type": "application/json"
+  },
+  "top_level_fields": [
+    "cumulative_volume",
+    "listings",
+    "loss_refund",
+    "num_markets",
+    "open_interest",
+    "total_volume_24h",
+    "tvl"
+  ],
+  "listing_count": 553,
+  "declared_market_count": 553,
+  "detailed_oi_listing_count": 553,
+  "oi_direction_counts": {
+    "LONG": 345,
+    "SHORT": 208,
+    "BALANCED": 0
+  },
+  "upstream_request_count": 1,
+  "upstream_rate_limit_count": 0,
+  "swap_name_prefix_count": 6,
+  "swap_tickers_observed": [
+    "UKOILP",
+    "US500S",
+    "US100S",
+    "USOILP",
+    "XAGS",
+    "XAUS"
+  ],
+  "validation": {
+    "public_api_reachability": "PASS",
+    "metadata_schema": "PASS",
+    "detailed_oi_schema": "PASS",
+    "swap_classification": "PARTIAL",
+    "swap_funding_direction": "PARTIAL",
+    "swap_executable_quotes": "NOT_TESTED"
+  },
+  "notes": [
+    "Swap classification is limited to names beginning with 'Swap on '.",
+    "funding_interval_s=0 and ticker suffixes are not classification evidence.",
+    "A single funding_rate is never converted into directional carry.",
+    "Missing quotes mean QUOTE_UNAVAILABLE, not CLOSED."
+  ]
+}

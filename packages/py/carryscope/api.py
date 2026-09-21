@@ -1,0 +1,1299 @@
+import base64
+import binascii
+import hashlib
+import json
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal, cast
+
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse
+from sqlalchemy.exc import SQLAlchemyError
+
+from .config import get_settings
+from .fixtures import meta as fixture_meta
+from .formulas import netting_metrics
+from .long_hold import EXPERIMENT_VERSION, TRADE_XYZ_MAPPINGS, cost_events_csv
+from .market_data import assets_from_snapshot, markets_from_snapshot, snapshot_meta
+from .olp_monitor import CALCULATION_VERSION as OLP_CALCULATION_VERSION
+from .olp_monitor import OLPReader
+from .olp_vault import ArbitrumOLPVaultProvider
+from .providers import ProviderSnapshot, ProviderUnavailable, VariationalPublicProvider
+from .repository import DatabaseRepository, paginate, repository_for
+from .security import redact
+from .trading_hours import SWAP_SCHEDULES, swap_schedule_coverage
+
+settings = get_settings()
+repository = repository_for(settings)
+live_market_provider = VariationalPublicProvider(settings) if settings.data_mode == "live" else None
+olp_vault_provider = ArbitrumOLPVaultProvider(settings) if settings.data_mode == "live" else None
+app = FastAPI(
+    title="CarryScope Public Read-Only API",
+    version="0.1.0",
+    description="Fixture-first research API. Production launch remains blocked until live evidence passes.",
+)
+
+
+def _olp_reader() -> OLPReader | None:
+    return (
+        OLPReader(
+            repository.engine,
+            settings.olp_backfill_start_block,
+            settings.olp_data_scope,
+        )
+        if isinstance(repository, DatabaseRepository)
+        else None
+    )
+
+
+def _olp_meta(data: Any, *, sample_size: int = 0) -> dict[str, Any]:
+    now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    timestamp = data.get("timestamp") if isinstance(data, dict) else None
+    status = data.get("publication_status") if isinstance(data, dict) else None
+    return {
+        "as_of": timestamp or now,
+        "source_timestamp": timestamp,
+        "retrieved_at": now,
+        "calculation_version": OLP_CALCULATION_VERSION,
+        "data_confidence": "VERIFIED" if status == "READY_FOR_TEST_PUBLICATION" else "INCOMPLETE",
+        "validation_status": "PASS" if status == "READY_FOR_TEST_PUBLICATION" else "NOT_TESTED",
+        "sample_size": sample_size,
+        "na_reason": None if status == "READY_FOR_TEST_PUBLICATION" else "CHAIN_BACKFILL_OR_RECONCILIATION_INCOMPLETE",
+        "data_mode": settings.data_mode,
+        "notice": "OLP Monitor is an independent verification layer, not an official Variational product.",
+    }
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "HEAD", "OPTIONS"],
+    allow_headers=["Accept", "Content-Type", "If-None-Match", "X-Request-ID"],
+)
+
+
+def api_get(path: str, **kwargs: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    def decorator(function: Callable[..., Any]) -> Callable[..., Any]:
+        app.get(path, **kwargs)(function)
+        app.head(path, include_in_schema=False)(function)
+        return function
+
+    return decorator
+
+
+def response_meta(sample_size: int | None = None) -> dict[str, Any]:
+    if settings.data_mode == "fixture":
+        return fixture_meta(sample_size)
+    now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return {
+        "as_of": now,
+        "source_timestamp": None,
+        "retrieved_at": now,
+        "calculation_version": None,
+        "data_confidence": "UNVERIFIED",
+        "validation_status": "NOT_TESTED",
+        "sample_size": sample_size,
+        "na_reason": "LIVE_VALIDATION_EVIDENCE_INCOMPLETE",
+        "data_mode": "live",
+        "notice": "实时数据链路尚未形成完整生产验证证据",
+    }
+
+
+def api_response(
+    data: Any,
+    sample_size: int | None = None,
+    cache_seconds: int = 60,
+    meta: dict[str, Any] | None = None,
+) -> JSONResponse:
+    payload = jsonable_encoder({"data": data, "meta": meta or response_meta(sample_size)})
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    etag = '"' + hashlib.sha256(canonical.encode()).hexdigest() + '"'
+    return JSONResponse(
+        payload,
+        headers={
+            "Cache-Control": f"public, max-age={cache_seconds}, stale-while-revalidate=30",
+            "ETag": etag,
+            "X-Data-Mode": settings.data_mode,
+        },
+    )
+
+
+@app.middleware("http")
+async def readonly_and_request_id(request: Request, call_next: Callable[..., Any]) -> Response:
+    request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        return JSONResponse(
+            status_code=405,
+            content={
+                "error": {
+                    "code": "READ_ONLY_API",
+                    "message": "公开 API 仅允许读取",
+                    "reason": "METHOD_NOT_ALLOWED",
+                    "retryable": False,
+                    "request_id": request_id,
+                }
+            },
+            headers={"Allow": "GET, HEAD, OPTIONS", "X-Request-ID": request_id},
+        )
+    response = cast(Response, await call_next(request))
+    if_none_match = request.headers.get("If-None-Match")
+    if if_none_match and if_none_match == response.headers.get("ETag"):
+        response = Response(
+            status_code=304,
+            headers={
+                "ETag": if_none_match,
+                "Cache-Control": response.headers.get("Cache-Control", "public, max-age=60"),
+            },
+        )
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    return response
+
+
+@app.exception_handler(HTTPException)
+async def structured_http_error(request: Request, exc: HTTPException) -> JSONResponse:
+    if isinstance(exc.detail, dict) and "error" in exc.detail:
+        detail = cast(dict[str, Any], exc.detail)
+        error = cast(dict[str, Any], detail["error"])
+        error.setdefault("request_id", request.headers.get("X-Request-ID", "unavailable"))
+        return JSONResponse(status_code=exc.status_code, content=detail)
+    request_id = request.headers.get("X-Request-ID", "unavailable")
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": "HTTP_ERROR",
+                "message": str(exc.detail),
+                "reason": "REQUEST_REJECTED",
+                "retryable": False,
+                "request_id": request_id,
+            }
+        },
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def structured_validation_error(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    request_id = request.headers.get("X-Request-ID", "unavailable")
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "请求参数不符合公开 API 约束",
+                "reason": "INVALID_PARAMETER",
+                "retryable": False,
+                "request_id": request_id,
+                "details": jsonable_encoder(exc.errors()),
+            }
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def structured_internal_error(request: Request, exc: Exception) -> JSONResponse:
+    request_id = request.headers.get("X-Request-ID", "unavailable")
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": {
+                "code": "INTERNAL_ERROR",
+                "message": "服务暂时不可用",
+                "reason": "UNEXPECTED_FAILURE",
+                "retryable": True,
+                "request_id": request_id,
+            }
+        },
+    )
+
+
+@app.options("/{path:path}", include_in_schema=False)
+def options(path: str) -> Response:
+    return Response(status_code=204, headers={"Allow": "GET, HEAD, OPTIONS"})
+
+
+@api_get("/health/live", tags=["health"])
+def health_live() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@api_get("/health/ready", tags=["health"])
+def health_ready() -> dict[str, Any]:
+    if isinstance(repository, DatabaseRepository):
+        try:
+            repository.ping()
+        except Exception as error:
+            raise HTTPException(503, "database is not ready") from error
+    return {
+        "status": "ready",
+        "data_mode": settings.data_mode,
+        "production_launch": (
+            "BLOCKED" if settings.data_mode == "fixture" else "PENDING_VALIDATION"
+        ),
+    }
+
+
+@api_get("/api/v1/summary", tags=["research"])
+def summary() -> JSONResponse:
+    return api_response(repository.summary(), sample_size=0)
+
+
+@api_get("/api/v1/platform-stats", tags=["markets"])
+def platform_stats() -> JSONResponse:
+    """Return platform-wide metrics without conflating user and OLP exposure."""
+    if live_market_provider is None:
+        return api_response(
+            {
+                "user_open_interest_usd": None,
+                "user_open_interest_basis": "SUM_LISTING_LONG_PLUS_SHORT",
+                "excludes_olp_counterparty": True,
+                "reported_total_open_interest_usd": None,
+                "olp_counterparty_open_interest_usd": None,
+                "total_volume_24h_usd": None,
+                "protocol_tvl_usd": None,
+                "protocol_tvl_scope": "SETTLEMENT_POOLS_PLUS_OLP_VAULT",
+                "olp_capacity_usd": None,
+                "olp_capacity_status": "NOT_AVAILABLE",
+                "olp_capacity_na_reason": "OFFICIAL_PUBLIC_API_FIELD_UNAVAILABLE",
+                "olp_vault_balance_usdc": None,
+                "olp_vault_balance_label": "Arbitrum OLP金库余额（不包含正在对冲部分）",
+                "olp_vault_balance_scope": "ONCHAIN_WALLET_USDC_ONLY",
+                "olp_vault_chain": "arbitrum",
+                "olp_vault_address": settings.olp_vault_address.lower(),
+                "olp_usdc_contract": settings.olp_usdc_contract.lower(),
+                "olp_vault_block_number": None,
+                "olp_vault_retrieved_at": None,
+                "olp_vault_source": "ARBITRUM_RPC_ETH_CALL",
+                "olp_vault_data_status": "NOT_TESTED",
+                "olp_vault_na_reason": "FIXTURE_MODE",
+            },
+            sample_size=0,
+        )
+
+    snapshot = _live_snapshot()
+    user_open_interest = sum(
+        (
+            listing.open_interest.long_open_interest
+            + listing.open_interest.short_open_interest
+            for listing in snapshot.stats.listings
+        ),
+        Decimal("0"),
+    )
+    reported_total_open_interest = snapshot.stats.open_interest
+    residual_counterparty_open_interest = reported_total_open_interest - user_open_interest
+    vault_snapshot = None
+    vault_na_reason = None
+    if olp_vault_provider is None:
+        vault_na_reason = "OLP_VAULT_PROVIDER_UNAVAILABLE"
+    else:
+        try:
+            vault_snapshot = olp_vault_provider.snapshot()
+        except ProviderUnavailable as error:
+            vault_na_reason = str(error)
+    meta = snapshot_meta(snapshot, len(snapshot.stats.listings))
+    meta.update(
+        {
+            "calculation_version": "variational-platform-stats-v2",
+            "olp_vault_validation_status": (
+                "PASS"
+                if vault_snapshot is not None and vault_snapshot.cache_status == "FRESH"
+                else "PARTIAL"
+                if vault_snapshot is not None
+                else "NOT_TESTED"
+            ),
+            "notice": (
+                "用户 OI 为逐市场 Long + Short 汇总，不含 OLP 对手方一侧；"
+                "TVL 为官方合并口径；OLP 金库余额为指定 Arbitrum 地址的链上 USDC，"
+                "不包含正在对冲部分，且不等同于完整 OLP Capacity"
+            ),
+        }
+    )
+    return api_response(
+        {
+            "user_open_interest_usd": str(user_open_interest),
+            "user_open_interest_basis": "SUM_LISTING_LONG_PLUS_SHORT",
+            "excludes_olp_counterparty": True,
+            "reported_total_open_interest_usd": str(reported_total_open_interest),
+            "olp_counterparty_open_interest_usd": str(
+                max(residual_counterparty_open_interest, Decimal("0"))
+            ),
+            "total_volume_24h_usd": str(snapshot.stats.total_volume_24h),
+            "protocol_tvl_usd": str(snapshot.stats.tvl),
+            "protocol_tvl_scope": "SETTLEMENT_POOLS_PLUS_OLP_VAULT",
+            "olp_capacity_usd": None,
+            "olp_capacity_status": "NOT_AVAILABLE",
+            "olp_capacity_na_reason": "OFFICIAL_PUBLIC_API_FIELD_UNAVAILABLE",
+            "olp_vault_balance_usdc": (
+                str(vault_snapshot.balance_usdc) if vault_snapshot is not None else None
+            ),
+            "olp_vault_balance_label": "Arbitrum OLP金库余额（不包含正在对冲部分）",
+            "olp_vault_balance_scope": "ONCHAIN_WALLET_USDC_ONLY",
+            "olp_vault_chain": "arbitrum",
+            "olp_vault_address": settings.olp_vault_address.lower(),
+            "olp_usdc_contract": settings.olp_usdc_contract.lower(),
+            "olp_vault_block_number": (
+                vault_snapshot.block_number if vault_snapshot is not None else None
+            ),
+            "olp_vault_retrieved_at": (
+                vault_snapshot.retrieved_at.isoformat().replace("+00:00", "Z")
+                if vault_snapshot is not None
+                else None
+            ),
+            "olp_vault_source": "ARBITRUM_RPC_ETH_CALL",
+            "olp_vault_data_status": (
+                vault_snapshot.cache_status if vault_snapshot is not None else "UNAVAILABLE"
+            ),
+            "olp_vault_na_reason": (
+                vault_snapshot.stale_reason if vault_snapshot is not None else vault_na_reason
+            ),
+        },
+        sample_size=len(snapshot.stats.listings),
+        meta=meta,
+    )
+
+
+@api_get("/api/v1/protocol-vault", tags=["research"])
+def protocol_vault(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
+    """Return immutable daily native-USDC wallet balances for the protocol vault."""
+    series = repository.protocol_vault_history(days)
+    latest = series[-1] if series else None
+    meta = response_meta(len(series))
+    meta.update(
+        {
+            "as_of": latest["retrieved_at"] if latest else None,
+            "source_timestamp": latest["retrieved_at"] if latest else None,
+            "retrieved_at": latest["retrieved_at"] if latest else None,
+            "calculation_version": "protocol-vault-balance-v1",
+            "validation_status": latest["data_quality"] if latest else "NOT_TESTED",
+            "na_reason": None if latest else "NO_DAILY_SNAPSHOT",
+        }
+    )
+    if settings.data_mode == "live":
+        meta["notice"] = (
+            "协议金库（净收入）为产品标签；底层指标是指定地址的 Arbitrum "
+            "原生 USDC 日余额，不等同于会计净收入。"
+        )
+    return api_response(
+        {
+            "label": "协议金库（净收入）",
+            "metric_definition": "ARBITRUM_NATIVE_USDC_WALLET_BALANCE",
+            "accounting_income": False,
+            "scope_notice": (
+                "钱包 USDC 余额存量，不等同于会计净收入；充值、转出及资金调拨均会影响余额"
+            ),
+            "wallet_address": settings.protocol_vault_address.lower(),
+            "token_contract": settings.olp_usdc_contract.lower(),
+            "chain": "arbitrum",
+            "unit": "USDC",
+            "update_schedule": "00:00 UTC DAILY",
+            "latest": latest,
+            "series": series,
+        },
+        sample_size=len(series),
+        cache_seconds=60,
+        meta=meta,
+    )
+
+
+@api_get("/api/v1/platform-stats/history", tags=["markets"])
+def platform_stats_history(days: int = Query(30, ge=1, le=30)) -> JSONResponse:
+    """Return at most 30 immutable UTC-day user-OI and trailing-volume points."""
+    series = repository.platform_metric_history(days)
+    latest = series[-1] if series else None
+    meta = response_meta(len(series))
+    meta.update(
+        {
+            "as_of": latest["retrieved_at"] if latest else None,
+            "source_timestamp": latest["retrieved_at"] if latest else None,
+            "retrieved_at": latest["retrieved_at"] if latest else None,
+            "calculation_version": "platform-metrics-daily-v1",
+            "validation_status": latest["data_quality"] if latest else "NOT_TESTED",
+            "na_reason": None if latest else "NO_DAILY_PLATFORM_SNAPSHOT",
+        }
+    )
+    if settings.data_mode == "live":
+        meta["notice"] = (
+            "每日 00:00 UTC 固化；用户 OI 为逐市场 Long + Short 且不含 OLP 对手方，"
+            "成交额为抓取时官方 trailing 24H 值"
+        )
+    return api_response(
+        {
+            "window_days": 30,
+            "update_schedule": "00:00 UTC DAILY",
+            "user_open_interest_basis": "SUM_LISTING_LONG_PLUS_SHORT",
+            "excludes_olp_counterparty": True,
+            "volume_basis": "TRAILING_24H_AT_SNAPSHOT",
+            "latest": latest,
+            "series": series,
+        },
+        sample_size=len(series),
+        cache_seconds=60,
+        meta=meta,
+    )
+
+
+@api_get("/api/v1/assets", tags=["markets"])
+def assets(
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    platform: str | None = None,
+    search: str | None = Query(None, max_length=100),
+    asset_class: str | None = None,
+    mapping_status: str | None = None,
+    sort: Literal[
+        "symbol", "gross_oi", "long_oi", "short_oi", "net_oi", "volume_24h", "netting"
+    ] = "gross_oi",
+    order: Literal["asc", "desc"] = "desc",
+) -> JSONResponse:
+    records, source_meta = _market_source("assets")
+    if platform:
+        records = [item for item in records if item.get("platform") == platform]
+    records = _search(records, search)
+    if asset_class:
+        records = [item for item in records if item["asset_class"] == asset_class]
+    if mapping_status:
+        records = [item for item in records if item["mapping_status"] == mapping_status]
+    records = _sort_records(records, sort, order)
+    if source_meta is not None:
+        source_meta["sample_size"] = len(records)
+    return paginated_response(records, cursor, limit, cache_seconds=60, meta=source_meta)
+
+
+def paginated_response(
+    records: list[dict[str, Any]],
+    cursor: str | None,
+    limit: int,
+    cache_seconds: int = 60,
+    meta: dict[str, Any] | None = None,
+) -> JSONResponse:
+    try:
+        page = paginate(records, cursor, min(limit, settings.max_page_size))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    return api_response(
+        page,
+        sample_size=len(records),
+        cache_seconds=cache_seconds,
+        meta=meta,
+    )
+
+
+def _live_snapshot() -> ProviderSnapshot:
+    if live_market_provider is None:
+        raise HTTPException(503, "live market provider is not configured")
+    try:
+        return live_market_provider.snapshot()
+    except ProviderUnavailable as error:
+        raise HTTPException(
+            503,
+            {
+                "error": {
+                    "code": "UPSTREAM_UNAVAILABLE",
+                    "message": "Variational 公开市场数据暂时不可用",
+                    "reason": "NO_FRESH_OR_STALE_SNAPSHOT",
+                    "retryable": True,
+                }
+            },
+        ) from error
+
+
+def _perp_holding_rate(item: dict[str, Any]) -> dict[str, Any]:
+    raw_rate = item.get("raw_funding_rate")
+    period_seconds = item.get("funding_interval_seconds")
+    period_label = None
+    if isinstance(period_seconds, int) and period_seconds > 0:
+        period_label = (
+            f"{period_seconds // 3600}h interval · NOT_ANNUALIZED"
+            if period_seconds % 3600 == 0
+            else f"{period_seconds}s interval · NOT_ANNUALIZED"
+        )
+    return {
+        "rate_type": "PERP_FUNDING",
+        "raw_rate": raw_rate,
+        "long_rate": None,
+        "short_rate": None,
+        "long_rate_direction": "UNKNOWN",
+        "short_rate_direction": "UNKNOWN",
+        "rate_unit": "RAW_DECIMAL_PER_PERIOD",
+        "rate_period_seconds": period_seconds,
+        "rate_period_label": period_label,
+        "rate_event_stage": "LIVE_RAW",
+        "rate_source_timestamp": item.get("oi_updated_at") or item.get("updated_at"),
+        "rate_retrieved_at": item.get("retrieved_at"),
+        "rate_validation_status": "PARTIAL" if raw_rate is not None else "NOT_TESTED",
+        "rate_na_reason": (
+            "FUNDING_DIRECTION_UNVERIFIED" if raw_rate is not None else "RATE_UNAVAILABLE"
+        ),
+        "rate_source": "VARIATIONAL_METADATA_STATS",
+        "rate_settlement_verified": False,
+        "rate_sign_convention": "SOURCE_RAW_DIRECTION_UNVERIFIED",
+    }
+
+
+def _empty_swap_holding_rate(reason: str = "SWAP_FINANCING_CAPTURE_UNAVAILABLE") -> dict[str, Any]:
+    return {
+        "rate_type": "SWAP_FINANCING",
+        "raw_rate": None,
+        "long_rate": None,
+        "short_rate": None,
+        "long_rate_direction": "UNKNOWN",
+        "short_rate_direction": "UNKNOWN",
+        "rate_unit": None,
+        "rate_period_seconds": None,
+        "rate_period_label": None,
+        "rate_event_stage": "NOT_TESTED",
+        "rate_source_timestamp": None,
+        "rate_retrieved_at": None,
+        "rate_validation_status": "NOT_TESTED",
+        "rate_na_reason": reason,
+        "rate_source": "LONG_HOLD_EXPERIMENT_CAPTURE",
+        "rate_settlement_verified": False,
+        "rate_sign_convention": "POSITIVE_IS_COST_NEGATIVE_IS_INCOME",
+    }
+
+
+def _attach_holding_rates(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    swap_symbols = [
+        str(item.get("symbol"))
+        for item in records
+        if item.get("instrument_type") == "SWAP" and item.get("symbol")
+    ]
+    swap_rates: dict[str, dict[str, Any]] = {}
+    lookup_failed = False
+    if isinstance(repository, DatabaseRepository) and swap_symbols:
+        try:
+            swap_rates = repository.latest_swap_holding_rates(swap_symbols)
+        except SQLAlchemyError:
+            lookup_failed = True
+    for item in records:
+        if item.get("instrument_type") == "SWAP":
+            item.update(
+                swap_rates.get(
+                    str(item.get("symbol")),
+                    _empty_swap_holding_rate(
+                        "SWAP_FINANCING_LOOKUP_FAILED"
+                        if lookup_failed
+                        else "SWAP_FINANCING_CAPTURE_UNAVAILABLE"
+                    ),
+                )
+            )
+        else:
+            item.update(_perp_holding_rate(item))
+    return records
+
+
+def _market_source(
+    kind: Literal["assets", "markets"],
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    if settings.data_mode != "live":
+        records = repository.assets() if kind == "assets" else repository.markets()
+        return _attach_holding_rates(records), None
+    try:
+        snapshot = _live_snapshot()
+        try:
+            schedules = repository.swap_schedules()
+        except Exception:
+            schedules = dict(SWAP_SCHEDULES)
+        records = (
+            assets_from_snapshot(snapshot, schedules=schedules)
+            if kind == "assets"
+            else markets_from_snapshot(snapshot, schedules=schedules)
+        )
+        return _attach_holding_rates(records), snapshot_meta(snapshot, len(records))
+    except HTTPException as upstream_error:
+        if not isinstance(repository, DatabaseRepository):
+            raise
+        try:
+            records = repository.assets() if kind == "assets" else repository.markets()
+        except Exception:
+            raise upstream_error from None
+        if not records:
+            raise upstream_error
+        retrieved_values = [
+            str(item["retrieved_at"]) for item in records if item.get("retrieved_at") is not None
+        ]
+        fallback_meta = response_meta(len(records))
+        fallback_meta.update(
+            {
+                "as_of": max(retrieved_values) if retrieved_values else None,
+                "source_timestamp": None,
+                "retrieved_at": max(retrieved_values) if retrieved_values else None,
+                "calculation_version": "variational-market-v2",
+                "data_confidence": "PARTIAL",
+                "validation_status": "PARTIAL",
+                "na_reason": "UPSTREAM_UNAVAILABLE_USING_PERSISTED_OBSERVATION",
+                "cache_status": "STALE_PERSISTED",
+                "notice": "Variational 上游不可用；当前展示最近一份持久化观察",
+            }
+        )
+        return _attach_holding_rates(records), fallback_meta
+
+
+def _search(records: list[dict[str, Any]], search: str | None) -> list[dict[str, Any]]:
+    if not search:
+        return records
+    needle = search.casefold().strip()
+    return [
+        item
+        for item in records
+        if needle in str(item.get("symbol", "")).casefold()
+        or needle in str(item.get("name", "")).casefold()
+    ]
+
+
+def _sort_records(
+    records: list[dict[str, Any]],
+    sort: str,
+    order: Literal["asc", "desc"],
+) -> list[dict[str, Any]]:
+    key_by_sort = {
+        "symbol": "symbol",
+        "gross_oi": "gross_open_interest",
+        "long_oi": "long_open_interest",
+        "short_oi": "short_open_interest",
+        "net_oi": "net_open_interest_abs",
+        "volume_24h": "volume_24h",
+        "netting": "natural_netting_ratio",
+    }
+    key = key_by_sort[sort]
+    reverse = order == "desc"
+    if sort == "symbol":
+        return sorted(records, key=lambda item: str(item.get(key, "")).casefold(), reverse=reverse)
+
+    def decimal_key(item: dict[str, Any]) -> Decimal:
+        try:
+            return Decimal(str(item.get(key) or "0"))
+        except InvalidOperation:
+            return Decimal("0")
+
+    return sorted(records, key=decimal_key, reverse=reverse)
+
+
+@api_get("/api/v1/assets/{asset_id}", tags=["markets"])
+def asset_detail(asset_id: str) -> JSONResponse:
+    records, source_meta = _market_source("assets")
+    asset = next((item for item in records if item["id"] == asset_id), None)
+    if asset is None:
+        raise HTTPException(404, "asset not found")
+    if source_meta is not None:
+        source_meta["sample_size"] = 1
+    return api_response(asset, sample_size=1, meta=source_meta)
+
+
+@api_get("/api/v1/markets", tags=["markets"])
+def markets(
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    platform: str | None = None,
+    instrument_type: Literal["SWAP", "UNKNOWN"] | None = None,
+    search: str | None = Query(None, max_length=100),
+    status: str | None = None,
+    trading_status: Literal["OPEN", "CLOSED", "UNKNOWN"] | None = None,
+    sort: Literal[
+        "symbol", "gross_oi", "long_oi", "short_oi", "net_oi", "volume_24h", "netting"
+    ] = "gross_oi",
+    order: Literal["asc", "desc"] = "desc",
+) -> JSONResponse:
+    records, source_meta = _market_source("markets")
+    experiment_by_asset = {item["asset"]: item for item in repository.long_hold_experiments()}
+    for item in records:
+        if item.get("instrument_type") != "SWAP":
+            item.update(
+                {
+                    "experiment_id": None,
+                    "experiment_status": "NOT_APPLICABLE",
+                    "experiment_opened_at": None,
+                    "variational_leg_status": "NOT_APPLICABLE",
+                    "tradexyz_leg_status": "NOT_APPLICABLE",
+                    "experiment_na_reason": None,
+                }
+            )
+            continue
+        experiment = experiment_by_asset.get(str(item.get("symbol")))
+        if experiment:
+            item.update(
+                {
+                    "experiment_id": experiment["id"],
+                    "experiment_status": experiment["status"],
+                    "experiment_opened_at": experiment.get("opened_at"),
+                    "variational_leg_status": "WAITING"
+                    if not experiment.get("opened_at")
+                    else "ACTIVE",
+                    "tradexyz_leg_status": "WAITING"
+                    if not experiment.get("opened_at")
+                    else "ACTIVE",
+                    "experiment_na_reason": experiment.get("experiment_na_reason"),
+                }
+            )
+        else:
+            reason = (
+                "WAITING_TRADEXYZ_MAPPING"
+                if str(item.get("symbol")) not in TRADE_XYZ_MAPPINGS
+                else "WAITING_EXPERIMENT_DISCOVERY"
+            )
+            item.update(
+                {
+                    "experiment_id": None,
+                    "experiment_status": reason,
+                    "experiment_opened_at": None,
+                    "variational_leg_status": "WAITING",
+                    "tradexyz_leg_status": "WAITING",
+                    "experiment_na_reason": reason,
+                }
+            )
+    if platform:
+        records = [item for item in records if item["platform"] == platform]
+    if instrument_type:
+        records = [item for item in records if item.get("instrument_type") == instrument_type]
+    records = _search(records, search)
+    if status:
+        records = [
+            item for item in records if item.get("market_status", item.get("status")) == status
+        ]
+    if trading_status:
+        records = [item for item in records if item.get("trading_status") == trading_status]
+    records = _sort_records(records, sort, order)
+    if source_meta is not None:
+        source_meta["sample_size"] = len(records)
+    return paginated_response(records, cursor, limit, meta=source_meta)
+
+
+@api_get("/api/v1/experiments/long-hold", tags=["experiments"])
+def long_hold_experiments(
+    cursor: str | None = None, limit: int = Query(50, ge=1, le=100)
+) -> JSONResponse:
+    records = repository.long_hold_experiments()
+    meta = response_meta(len(records))
+    meta.update(
+        {
+            "calculation_version": EXPERIMENT_VERSION,
+            "validation": "PRESTART_CAPTURE_AND_VALIDATED_EXPERIMENT",
+            "validation_status": (
+                "NOT_TESTED"
+                if settings.data_mode == "fixture"
+                else "PARTIAL"
+                if records
+                else "NOT_TESTED"
+            ),
+            "na_reason": None if records else "NO_EXPERIMENT_CANDIDATES",
+        }
+    )
+    return paginated_response(records, cursor, limit, cache_seconds=60, meta=meta)
+
+
+@api_get("/api/v1/experiments/long-hold/health", tags=["experiments"])
+def long_hold_health() -> JSONResponse:
+    data = repository.long_hold_health()
+    overall = data["overall"]
+    meta = response_meta(data["candidate_count"])
+    meta.update(
+        {
+            "calculation_version": EXPERIMENT_VERSION,
+            "data_confidence": "PARTIAL" if overall == "PARTIAL" else overall,
+            "validation_status": overall,
+            "na_reason": (
+                None
+                if overall == "PASS"
+                else ",".join(data["blocked_reasons"])
+                if data["blocked_reasons"]
+                else "EXPERIMENT_JOB_EVIDENCE_INCOMPLETE"
+            ),
+        }
+    )
+    return api_response(data, cache_seconds=30, meta=meta)
+
+
+@api_get("/api/v1/experiments/long-hold/{experiment_id}", tags=["experiments"])
+def long_hold_experiment(experiment_id: str) -> JSONResponse:
+    record = repository.long_hold_experiment(experiment_id)
+    if record is None:
+        raise HTTPException(404, "long-hold experiment not found")
+    return api_response(record, sample_size=1)
+
+
+@api_get("/api/v1/experiments/long-hold/{experiment_id}/positions", tags=["experiments"])
+def long_hold_positions(experiment_id: str) -> JSONResponse:
+    if repository.long_hold_experiment(experiment_id) is None:
+        raise HTTPException(404, "long-hold experiment not found")
+    records = repository.long_hold_positions(experiment_id)
+    return api_response(records, sample_size=len(records))
+
+
+@api_get("/api/v1/experiments/long-hold/{experiment_id}/series", tags=["experiments"])
+def long_hold_series(experiment_id: str) -> JSONResponse:
+    if repository.long_hold_experiment(experiment_id) is None:
+        raise HTTPException(404, "long-hold experiment not found")
+    records = repository.long_hold_series(experiment_id)
+    return api_response(records, sample_size=len(records))
+
+
+@api_get("/api/v1/experiments/long-hold/{experiment_id}/cost-events", tags=["experiments"])
+def long_hold_cost_events(
+    experiment_id: str, cursor: str | None = None, limit: int = Query(100, ge=1, le=100)
+) -> JSONResponse:
+    if repository.long_hold_experiment(experiment_id) is None:
+        raise HTTPException(404, "long-hold experiment not found")
+    return paginated_response(
+        repository.long_hold_cost_events(experiment_id), cursor, limit, cache_seconds=60
+    )
+
+
+@api_get(
+    "/api/v1/experiments/long-hold/{experiment_id}/cost-events.csv",
+    tags=["experiments"],
+    response_class=PlainTextResponse,
+)
+def long_hold_cost_events_download(experiment_id: str) -> PlainTextResponse:
+    if repository.long_hold_experiment(experiment_id) is None:
+        raise HTTPException(404, "long-hold experiment not found")
+    content = cost_events_csv(repository.long_hold_cost_events(experiment_id))
+    return PlainTextResponse(
+        content,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="carryscope-{experiment_id}-cost-events.csv"',
+            "Cache-Control": "public, max-age=60",
+        },
+    )
+
+
+@api_get("/api/v1/observations", tags=["research"])
+def observations(
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    market_id: str | None = None,
+    metric: str | None = None,
+) -> JSONResponse:
+    records = repository.observations()
+    if market_id:
+        records = [item for item in records if item["market_id"] == market_id]
+    if metric:
+        records = [item for item in records if item["metric"] == metric]
+    return paginated_response(records, cursor, limit)
+
+
+@api_get("/api/v1/listings", tags=["research"])
+def listings(
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    event: str | None = None,
+    platform: str | None = None,
+    search: str | None = Query(None, max_length=100),
+) -> JSONResponse:
+    all_records = repository.listings()
+    event_counts: dict[str, int] = {}
+    for item in all_records:
+        event_name = str(item.get("event", "UNKNOWN"))
+        event_counts[event_name] = event_counts.get(event_name, 0) + 1
+    records = all_records
+    if event:
+        records = [item for item in records if item["event"] == event]
+    if platform:
+        records = [item for item in records if item.get("platform") == platform]
+    if search:
+        needle = search.strip().casefold()
+        records = [
+            item
+            for item in records
+            if needle in str(item.get("symbol", "")).casefold()
+            or needle in str(item.get("name", "")).casefold()
+        ]
+    meta = response_meta(len(records))
+    if settings.data_mode == "live":
+        coverage_values = [
+            str(item["first_seen_at"])
+            for item in all_records
+            if item.get("first_seen_at") is not None
+        ]
+        detected_values = [
+            str(item["detected_at"]) for item in all_records if item.get("detected_at") is not None
+        ]
+        last_seen_values = [
+            str(item["last_seen_at"]) for item in all_records if item.get("last_seen_at") is not None
+        ]
+        meta.update(
+            {
+                "as_of": max(last_seen_values) if last_seen_values else meta["as_of"],
+                "source_timestamp": max(last_seen_values) if last_seen_values else None,
+                "retrieved_at": max(last_seen_values) if last_seen_values else meta["retrieved_at"],
+                "latest_event_at": max(detected_values) if detected_values else None,
+                "calculation_version": "listing-monitor-v1",
+                "data_confidence": "PARTIALLY_VERIFIED",
+                "validation_status": "PARTIAL",
+                "sample_size": len(records),
+                "na_reason": "OFFICIAL_LISTING_TIME_UNAVAILABLE",
+                "notice": ("CarryScope 自监测起点记录的市场变化；首次发现时间不等同于官方上市时间"),
+                "monitoring_started_at": min(coverage_values) if coverage_values else None,
+                "event_counts": event_counts,
+                "tracked_market_count": len(
+                    {str(item["market_id"]) for item in all_records if item.get("market_id")}
+                ),
+            }
+        )
+    return paginated_response(records, cursor, limit, cache_seconds=60, meta=meta)
+
+
+@api_get("/api/v1/netting", tags=["research"])
+def netting() -> JSONResponse:
+    rows = []
+    for market in repository.markets():
+        if (
+            market["platform"] != "Variational"
+            or market.get("long_oi") is None
+            or market.get("short_oi") is None
+        ):
+            continue
+        metrics = netting_metrics(market["long_oi"], market["short_oi"])
+        rows.append(
+            {
+                "market_id": market["id"],
+                "symbol": market["symbol"],
+                "gross_oi": str(metrics.gross_oi),
+                "user_net_oi": str(metrics.user_net_oi),
+                "net_open_interest_signed": str(metrics.user_net_oi),
+                "net_open_interest_abs": str(metrics.net_exposure_abs),
+                "net_open_interest_direction": metrics.net_exposure_direction.value,
+                "net_exposure_ratio": str(metrics.net_exposure_ratio)
+                if metrics.net_exposure_ratio is not None
+                else None,
+                "natural_netting_ratio": str(metrics.natural_netting_ratio)
+                if metrics.natural_netting_ratio is not None
+                else None,
+            }
+        )
+    return api_response(rows, sample_size=len(rows))
+
+
+@api_get("/api/v1/funding/status", tags=["research"])
+def funding_status() -> JSONResponse:
+    rows = [
+        {
+            "platform": "Variational",
+            "market": asset["symbol"],
+            "direction_model": "SINGLE_RATE_AMBIGUOUS",
+            "validation_status": "PAUSED",
+            "raw_rate_available": settings.data_mode == "fixture",
+            "directional_carry_available": False,
+            "na_reason": "FUNDING_SCHEMA_UNVERIFIED",
+        }
+        for asset in repository.assets()
+    ]
+    rows.append(
+        {
+            "platform": "TradeXYZ",
+            "market": "dynamic DEX",
+            "direction_model": "SINGLE_RATE_AMBIGUOUS",
+            "validation_status": "NOT_TESTED",
+            "raw_rate_available": settings.data_mode == "fixture",
+            "directional_carry_available": False,
+            "na_reason": "LIVE_API_NOT_CONNECTED",
+        }
+    )
+    return api_response(rows, sample_size=len(rows))
+
+
+@api_get("/api/v1/cohorts", tags=["cohorts"])
+def cohorts(
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    type: str | None = None,
+    status: str | None = None,
+    eligibility: bool | None = None,
+    run_class: str | None = None,
+) -> JSONResponse:
+    records = repository.cohorts()
+    filters = {
+        "cohort_type": type,
+        "status": status,
+        "eligibility": eligibility,
+        "run_class": run_class,
+    }
+    for key, expected in filters.items():
+        if expected is not None:
+            records = [item for item in records if item[key] == expected]
+    return paginated_response(records, cursor, limit)
+
+
+@api_get("/api/v1/cohorts/{cohort_id}", tags=["cohorts"])
+def cohort_detail(cohort_id: str) -> JSONResponse:
+    cohort = repository.cohort(cohort_id)
+    if cohort is None:
+        raise HTTPException(404, "cohort not found")
+    return api_response(cohort, sample_size=1)
+
+
+@api_get("/api/v1/cohorts/{cohort_id}/evidence", tags=["cohorts"])
+def cohort_evidence(
+    cohort_id: str, cursor: str | None = None, limit: int = Query(50, ge=1, le=100)
+) -> JSONResponse:
+    if repository.cohort(cohort_id) is None:
+        raise HTTPException(404, "cohort not found")
+    records = redact(repository.evidence(cohort_id))
+    return paginated_response(records, cursor, limit, cache_seconds=30)
+
+
+@api_get("/api/v1/rolling/stats", tags=["rolling"])
+def rolling_stats() -> JSONResponse:
+    data = repository.rolling_stats()
+    return api_response(data, sample_size=data["sample_size"], cache_seconds=300)
+
+
+@api_get("/api/v1/rolling/reliability", tags=["rolling"])
+def rolling_reliability() -> JSONResponse:
+    return api_response(repository.reliability(), sample_size=0, cache_seconds=300)
+
+
+def _olp_backfilling() -> dict[str, Any]:
+    return {"timestamp": None, "publication_status": "BACKFILLING", "na_reason": "CHAIN_BACKFILL_OR_RECONCILIATION_INCOMPLETE"}
+
+
+def _olp_cursor_offset(cursor: str | None) -> int:
+    if cursor is None:
+        return 0
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        return max(0, int(base64.urlsafe_b64decode(padded).decode()))
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        raise HTTPException(400, "invalid cursor") from None
+
+
+def _olp_cursor(offset: int) -> str:
+    return base64.urlsafe_b64encode(str(offset).encode()).decode().rstrip("=")
+
+
+@api_get("/api/v1/olp/overview", tags=["olp"])
+def olp_overview() -> JSONResponse:
+    reader = _olp_reader()
+    data = reader.overview() if reader else _olp_backfilling()
+    sample_size = int(data.get("total_pools", 0))
+    return api_response(data, sample_size=sample_size, meta=_olp_meta(data, sample_size=sample_size))
+
+
+@api_get("/api/v1/olp/tvl/history", tags=["olp"])
+def olp_tvl_history(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
+    reader = _olp_reader()
+    data = reader.metric_history(["onchain_verified_tvl", "official_tvl", "settlement_pool_tvl"], days) if reader else []
+    return api_response(data, sample_size=len(data), cache_seconds=300)
+
+
+@api_get("/api/v1/olp/vault/history", tags=["olp"])
+def olp_vault_history(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
+    reader = _olp_reader()
+    data = reader.metric_history(["core_olp_vault", "loss_refund_verified"], days) if reader else []
+    return api_response(data, sample_size=len(data), cache_seconds=300)
+
+
+@api_get("/api/v1/olp/flows", tags=["olp"])
+def olp_flows(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
+    reader = _olp_reader()
+    data = reader.metric_history(["core_olp_injection_24h", "pool_to_core_olp_24h", "net_pool_deployment_24h"], days) if reader else []
+    return api_response(data, sample_size=len(data), cache_seconds=300)
+
+
+@api_get("/api/v1/olp/pools", tags=["olp"])
+def olp_pools(
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    search: str | None = Query(None, max_length=128),
+    sort: Literal["balance", "created"] = "balance",
+) -> JSONResponse:
+    reader = _olp_reader()
+    page_limit = min(limit, settings.max_page_size)
+    offset = _olp_cursor_offset(cursor)
+    rows, total = reader.pool_page(
+        search=search,
+        sort=sort,
+        offset=offset,
+        limit=page_limit,
+    ) if reader else ([], 0)
+    next_offset = offset + len(rows)
+    page = {
+        "items": rows,
+        "page": {
+            "limit": page_limit,
+            "next_cursor": _olp_cursor(next_offset) if next_offset < total else None,
+            "has_more": next_offset < total,
+        },
+    }
+    return api_response(page, sample_size=total, cache_seconds=60)
+
+
+@api_get("/api/v1/olp/pools/{address}", tags=["olp"])
+def olp_pool_detail(address: str) -> JSONResponse:
+    normalized = address.lower()
+    try:
+        if len(normalized) != 42 or not normalized.startswith("0x"):
+            raise ValueError
+        int(normalized[2:], 16)
+    except ValueError as error:
+        raise HTTPException(422, "invalid pool address") from error
+    reader = _olp_reader()
+    row = reader.pool(normalized) if reader else None
+    if row is None:
+        raise HTTPException(404, "pool not found")
+    return api_response(row, sample_size=1, cache_seconds=60)
+
+
+@api_get("/api/v1/olp/settlements", tags=["olp"])
+def olp_settlements(cursor: str | None = None, limit: int = Query(50, ge=1, le=100)) -> JSONResponse:
+    reader = _olp_reader()
+    rows = reader.settlements() if reader else []
+    return api_response(paginate(rows, cursor, limit), sample_size=len(rows), cache_seconds=60)
+
+
+@api_get("/api/v1/olp/risk", tags=["olp"])
+def olp_risk() -> JSONResponse:
+    reader = _olp_reader()
+    overview = reader.overview() if reader else _olp_backfilling()
+    markets = reader.risk_markets() if reader else []
+    core = Decimal(str(overview.get("core_olp_vault") or "0"))
+    gross = Decimal(str(overview.get("gross_implied_olp_exposure") or "0"))
+    largest_imbalance = max(
+        markets,
+        key=lambda item: Decimal(str(item.get("imbalance_ratio") or "-1")),
+        default=None,
+    )
+    data = {"timestamp": overview.get("timestamp"), "publication_status": overview.get("publication_status", "BACKFILLING"), "total_oi": overview.get("total_oi"), "gross_implied_olp_exposure": overview.get("gross_implied_olp_exposure"), "core_olp_vault": overview.get("core_olp_vault"), "vault_to_gross_implied_exposure": str(core / gross) if gross else None, "vault_to_exposure_classification": "EXPERIMENTAL", "largest_market_imbalance": largest_imbalance}
+    return api_response(data, sample_size=len(markets), meta=_olp_meta(data, sample_size=len(markets)))
+
+
+@api_get("/api/v1/olp/risk/history", tags=["olp"])
+def olp_risk_history(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
+    reader = _olp_reader()
+    data = reader.metric_history(["gross_implied_olp_exposure", "total_oi"], days) if reader else []
+    return api_response(data, sample_size=len(data), cache_seconds=300)
+
+
+@api_get("/api/v1/olp/risk/markets", tags=["olp"])
+def olp_risk_markets(cursor: str | None = None, limit: int = Query(50, ge=1, le=100)) -> JSONResponse:
+    reader = _olp_reader()
+    rows = reader.risk_markets() if reader else []
+    return api_response(paginate(rows, cursor, limit), sample_size=len(rows), cache_seconds=60)
+
+
+@api_get("/api/v1/olp/loss-refund", tags=["olp"])
+def olp_loss_refund() -> JSONResponse:
+    reader = _olp_reader()
+    overview = reader.overview() if reader else _olp_backfilling()
+    verified, official = overview.get("loss_refund_verified"), overview.get("loss_refund_official")
+    data = {"timestamp": overview.get("timestamp"), "verified_balance": verified, "official_balance": official, "difference": str(Decimal(str(verified)) - Decimal(str(official))) if verified is not None and official is not None else None, "refunded_24h": overview.get("loss_refunded_24h"), "publication_status": overview.get("publication_status", "BACKFILLING")}
+    return api_response(data, sample_size=1, meta=_olp_meta(data, sample_size=1))
+
+
+@api_get("/api/v1/olp/anomalies", tags=["olp"])
+def olp_anomalies(cursor: str | None = None, limit: int = Query(50, ge=1, le=100)) -> JSONResponse:
+    reader = _olp_reader()
+    rows = reader.anomalies() if reader else []
+    return api_response(paginate(rows, cursor, limit), sample_size=len(rows), cache_seconds=60)
+
+
+@api_get("/api/v1/olp/methodology", tags=["olp"])
+def olp_methodology() -> JSONResponse:
+    return api_response({"version": OLP_CALCULATION_VERSION, "data_scope": "OLP_CORE_LEDGER" if settings.olp_data_scope == "core" else "FULL_SETTLEMENT", "retained_chain_data": ["PoolCreated registry", "OLPToPoolTransfer", "Pool to Core OLP USDC returns", "OLP-related reconciliation evidence", "wallet and pool balance snapshots"], "excluded_chain_data": ["DepositedAtomic", "BatchDepositedAtomic", "ordinary Deposited and Withdrawn", "OtherPartyAdded event history", "counterparty receipt-flow history"], "source_classes": {"ONCHAIN_VERIFIED": "Direct Arbitrum balances, confirmed OLP events and native USDC transfers.", "OFFICIAL_API": "Variational public metadata statistics.", "DERIVED": "Deterministic CarryScope calculation from verified chain or official API inputs.", "EXPERIMENTAL": "Research context that cannot yet be independently and completely verified."}, "formulas": {"verified_tvl": "settlement_pool_tvl + core_olp_vault", "net_pool_deployment": "core_olp_to_pools - pools_to_core_olp", "net_user_exposure": "long_oi - short_oi", "implied_olp_exposure": "short_oi - long_oi", "gross_implied_olp_exposure": "sum(abs(long_oi - short_oi))"}, "prohibited_inferences": ["Pool balance is not OLP equity.", "Implied OLP exposure is not an observed external hedge position.", "Hedging wallet balance is not hedge notional.", "Vault divided by exposure is not a solvency ratio."]}, sample_size=0, cache_seconds=3600)
+
+
+@api_get("/api/v1/data-health", tags=["operations"])
+def data_health() -> JSONResponse:
+    try:
+        health = repository.data_health()
+    except Exception:
+        health = {
+            "overall": "PARTIAL",
+            "sources": [],
+            "open_alerts": ["DATABASE_HEALTH_UNAVAILABLE"],
+            "na_reason": "DATABASE_HEALTH_UNAVAILABLE",
+        }
+    records, source_meta = _market_source("markets")
+    schedule = swap_schedule_coverage(records)
+    try:
+        schedule.update(repository.swap_schedule_health())
+    except Exception:
+        schedule.update(
+            {
+                "last_document_sync": None,
+                "document_freshness": "UNAVAILABLE",
+                "parser_status": "NOT_TESTED",
+                "auto_verified_count": 0,
+                "unresolved_tickers": schedule["unmapped_tickers"],
+                "active_version": "BUNDLED_VERIFIED_V1",
+            }
+        )
+    health["swap_schedule"] = schedule
+    try:
+        reader = _olp_reader()
+        health["olp_monitor"] = reader.health() if reader else {
+            "overall": "NOT_TESTED",
+            "publication_gate": "BACKFILLING",
+            "checkpoints": [],
+        }
+    except Exception:
+        health["olp_monitor"] = {
+            "overall": "UNAVAILABLE",
+            "publication_gate": "BACKFILLING",
+            "checkpoints": [],
+        }
+    try:
+        health["long_hold_experiment"] = repository.long_hold_health()
+    except Exception:
+        health["long_hold_experiment"] = {
+            "overall": "UNAVAILABLE",
+            "blocked_reasons": ["EXPERIMENT_HEALTH_UNAVAILABLE"],
+        }
+    if schedule["unmapped_swaps"]:
+        alerts = list(health.get("open_alerts", []))
+        if "UNMAPPED_SWAP_SCHEDULE" not in alerts:
+            alerts.append("UNMAPPED_SWAP_SCHEDULE")
+        health["open_alerts"] = alerts
+    if source_meta is not None:
+        source_meta["sample_size"] = schedule["classified_swaps"]
+    return api_response(health, sample_size=0, cache_seconds=30, meta=source_meta)
+
+
+@api_get("/api/v1/methodology", tags=["research"])
+def methodology() -> JSONResponse:
+    return api_response(
+        {
+            "title": "CarryScope 数据方法论",
+            "olp_vault_balance": {
+                "chain": "arbitrum",
+                "wallet_address": settings.olp_vault_address.lower(),
+                "token_contract": settings.olp_usdc_contract.lower(),
+                "method": "ERC20 balanceOf at a fixed block with verified decimals=6",
+                "label": "Arbitrum OLP金库余额（不包含正在对冲部分）",
+                "scope": "ONCHAIN_WALLET_USDC_ONLY_NOT_TOTAL_OLP_CAPACITY",
+                "cache_seconds": settings.olp_vault_cache_seconds,
+                "stale_max_seconds": settings.olp_vault_stale_max_seconds,
+            },
+            "sign_convention": "cost_usd > 0 表示用户支付；advantage = TradeXYZ cost - Variational cost",
+            "notional_usd": "100000",
+            "funding_gate": "单一费率默认 SINGLE_RATE_AMBIGUOUS；无证据不计算方向 carry",
+            "execution": "TradeXYZ 逐层消费 L2；退出使用固定数量和新盘口",
+            "sample_gate": "n < 10 不进入首页排名或胜率结论",
+            "long_hold_experiment": {
+                "version": EXPERIMENT_VERSION,
+                "entry_quantity": "四腿按同一参考价格建立相同底层数量；各腿实际成交金额允许因盘口产生差异",
+                "cashflow_sign": "cashflow_usd > 0 表示账户收到；cost_usd = -cashflow_usd",
+                "pnl_basis": "PnL 使用 entry reference mark；entry spread/slippage 单独扣除一次",
+                "preliminary_gate": "至少 30 个重叠完整日才显示初步统计",
+                "comparison_gate": "至少 90 个重叠完整日且覆盖率不低于 95% 才比较稳定性",
+                "liquidation_policy": "反事实永不清算；负权益不代表真实可执行仓位",
+                "scope": "融资、执行、手续费及有机器可读证据的 cash adjustment",
+            },
+            "independence": "CarryScope 是独立研究项目，与 Variational 或 Hyperliquid 无隶属关系",
+            "limitations": [
+                "fixture-only" if settings.data_mode == "fixture" else "live validation incomplete",
+                "live provider NOT_TESTED",
+                "production launch BLOCKED",
+            ],
+        },
+        sample_size=0,
+        cache_seconds=3600,
+    )

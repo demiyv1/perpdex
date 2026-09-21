@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope OLP Pool-to-Core return backfill
+
+[Timer]
+OnCalendar=*-*-* *:5/10:30 UTC
+Persistent=true
+RandomizedDelaySec=3
+Unit=carryscope-job@olp-pool-returns.service
+
+[Install]
+WantedBy=timers.target

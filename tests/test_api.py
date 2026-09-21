@@ -1,0 +1,266 @@
+import json
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import carryscope.api as api_module
+from carryscope.api import app
+from carryscope.config import Settings
+from carryscope.olp_vault import OLPVaultSnapshot
+from carryscope.providers import VariationalPublicProvider
+
+client = TestClient(app)
+
+
+PUBLIC_ENDPOINTS = [
+    "/health/live",
+    "/health/ready",
+    "/api/v1/summary",
+    "/api/v1/platform-stats",
+    "/api/v1/platform-stats/history",
+    "/api/v1/protocol-vault",
+    "/api/v1/assets",
+    "/api/v1/assets/asset-brent",
+    "/api/v1/markets",
+    "/api/v1/observations",
+    "/api/v1/listings",
+    "/api/v1/netting",
+    "/api/v1/funding/status",
+    "/api/v1/cohorts",
+    "/api/v1/cohorts/listing-brent",
+    "/api/v1/cohorts/listing-brent/evidence",
+    "/api/v1/rolling/stats",
+    "/api/v1/rolling/reliability",
+    "/api/v1/data-health",
+    "/api/v1/methodology",
+    "/api/v1/experiments/long-hold",
+    "/api/v1/experiments/long-hold/health",
+    "/api/v1/experiments/long-hold/long-hold-xaus",
+    "/api/v1/experiments/long-hold/long-hold-xaus/positions",
+    "/api/v1/experiments/long-hold/long-hold-xaus/series",
+    "/api/v1/experiments/long-hold/long-hold-xaus/cost-events",
+    "/api/v1/experiments/long-hold/long-hold-xaus/cost-events.csv",
+]
+
+
+def test_all_public_endpoints_are_readable() -> None:
+    for endpoint in PUBLIC_ENDPOINTS:
+        response = client.get(endpoint)
+        assert response.status_code == 200, endpoint
+        if endpoint.startswith("/api/") and not endpoint.endswith(".csv"):
+            assert response.json()["meta"]["notice"] == "演示数据，非真实市场状态或研究结论"
+            assert response.json()["meta"]["validation_status"] == "NOT_TESTED"
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_public_api_rejects_writes(method: str) -> None:
+    response = client.request(method, "/api/v1/assets", json={"symbol": "NOPE"})
+    assert response.status_code == 405
+    assert response.json()["error"]["code"] == "READ_ONLY_API"
+
+
+def test_openapi_has_no_write_operations() -> None:
+    for operations in client.get("/openapi.json").json()["paths"].values():
+        assert not ({"post", "put", "patch", "delete"} & set(operations))
+
+
+def test_olp_monitor_is_read_only_and_explicitly_backfilling_in_fixture_mode() -> None:
+    overview = client.get("/api/v1/olp/overview")
+    assert overview.status_code == 200
+    assert overview.json()["data"]["publication_status"] == "BACKFILLING"
+    assert overview.json()["meta"]["validation_status"] == "NOT_TESTED"
+    methodology = client.get("/api/v1/olp/methodology")
+    assert methodology.status_code == 200
+    assert set(methodology.json()["data"]["source_classes"]) == {
+        "ONCHAIN_VERIFIED",
+        "OFFICIAL_API",
+        "DERIVED",
+        "EXPERIMENTAL",
+    }
+    assert client.post("/api/v1/olp/overview").status_code == 405
+
+
+def test_head_options_and_parameter_bounds() -> None:
+    head = client.head("/api/v1/summary")
+    assert head.status_code == 200
+    assert head.content == b""
+    options = client.options("/api/v1/summary")
+    assert options.status_code == 204
+    invalid = client.get("/api/v1/assets", params={"limit": 101})
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_cursor_pagination_and_invalid_cursor() -> None:
+    first = client.get("/api/v1/assets", params={"limit": 1})
+    page = first.json()["data"]["page"]
+    assert page["has_more"] is True
+    second = client.get("/api/v1/assets", params={"limit": 1, "cursor": page["next_cursor"]})
+    assert second.json()["data"]["items"][0]["id"] != first.json()["data"]["items"][0]["id"]
+    assert client.get("/api/v1/markets", params={"cursor": "bad"}).status_code == 400
+
+
+def test_etag_returns_not_modified() -> None:
+    first = client.get("/api/v1/summary")
+    second = client.get("/api/v1/summary", headers={"If-None-Match": first.headers["etag"]})
+    assert second.status_code == 304
+    assert second.content == b""
+
+
+def test_evidence_does_not_expose_sensitive_fields() -> None:
+    response = client.get("/api/v1/cohorts/listing-brent/evidence")
+    serialized = response.text.lower()
+    assert "authorization" not in serialized
+    assert "cookie" not in serialized
+    assert "api_key" not in serialized
+
+
+def test_sample_threshold_blocks_fixture_ranking() -> None:
+    summary = client.get("/api/v1/summary").json()["data"]
+    stats = client.get("/api/v1/rolling/stats").json()["data"]
+    assert summary["ranking"] is None
+    assert stats["ranking_allowed"] is False
+
+
+def test_long_hold_fixture_is_explicitly_waiting_and_csv_is_downloadable() -> None:
+    experiments = client.get("/api/v1/experiments/long-hold").json()["data"]["items"]
+    assert len(experiments) == 6
+    assert all(item["status"] == "WAITING_VARIATIONAL_RATE_SOURCE" for item in experiments)
+    detail = client.get("/api/v1/experiments/long-hold/long-hold-xaus").json()["data"]
+    assert len(detail["legs"]) == 4
+    assert all(leg["opened_at"] is None for leg in detail["legs"])
+    assert all("cumulative_entry_slippage_usd" in leg for leg in detail["legs"])
+    assert all("cumulative_trading_fee_usd" in leg for leg in detail["legs"])
+    csv_response = client.get("/api/v1/experiments/long-hold/long-hold-xaus/cost-events.csv")
+    assert csv_response.status_code == 200
+    assert csv_response.headers["content-type"].startswith("text/csv")
+    assert csv_response.text.startswith("event_id,experiment_id,leg_id")
+    assert (
+        "superseded_by_event_id,is_effective,evidence_status" in csv_response.text.splitlines()[0]
+    )
+
+
+def test_live_market_routes_support_aggregate_and_strict_swap_views(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = json.loads(
+        (Path(__file__).parent / "fixtures" / "variational_live_stats.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    settings = Settings(data_mode="live")
+    provider = VariationalPublicProvider(
+        settings,
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload, request=request)
+        ),
+        clock=lambda: datetime(2026, 9, 12, 0, 15, tzinfo=UTC),
+    )
+    monkeypatch.setattr(api_module, "settings", settings)
+    monkeypatch.setattr(api_module, "live_market_provider", provider)
+
+    class VaultProvider:
+        def snapshot(self) -> OLPVaultSnapshot:
+            return OLPVaultSnapshot(
+                balance_usdc=Decimal("12223955.135637"),
+                block_number=506_098_837,
+                retrieved_at=datetime(2026, 9, 12, 0, 16, tzinfo=UTC),
+                wallet_address="0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd",
+                token_address="0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+                token_decimals=6,
+            )
+
+    monkeypatch.setattr(api_module, "olp_vault_provider", VaultProvider())
+
+    platform_response = client.get("/api/v1/platform-stats")
+    assert platform_response.status_code == 200
+    platform = platform_response.json()["data"]
+    assert platform["user_open_interest_usd"] == "220000.125"
+    assert platform["reported_total_open_interest_usd"] == "220000.125"
+    assert platform["olp_counterparty_open_interest_usd"] == "0.000"
+    assert platform["total_volume_24h_usd"] == "1234567.8901"
+    assert platform["protocol_tvl_usd"] == "500000.00"
+    assert platform["protocol_tvl_scope"] == "SETTLEMENT_POOLS_PLUS_OLP_VAULT"
+    assert platform["olp_capacity_usd"] is None
+    assert platform["olp_capacity_na_reason"] == "OFFICIAL_PUBLIC_API_FIELD_UNAVAILABLE"
+    assert platform["olp_vault_balance_usdc"] == "12223955.135637"
+    assert platform["olp_vault_balance_label"] == "Arbitrum OLP金库余额（不包含正在对冲部分）"
+    assert platform["olp_vault_block_number"] == 506_098_837
+    assert platform["olp_vault_data_status"] == "FRESH"
+
+    assets_response = client.get(
+        "/api/v1/assets",
+        params={"platform": "Variational", "search": "test", "limit": 10},
+    )
+    assert assets_response.status_code == 200
+    assert assets_response.json()["meta"]["data_mode"] == "live"
+    asset = assets_response.json()["data"]["items"][0]
+    assert asset["symbol"] == "XTESTS"
+    assert asset["long_open_interest"] == "120000.125"
+    assert asset["short_open_interest"] == "100000"
+    assert asset["net_open_interest_direction"] == "LONG"
+    assert asset["net_open_interest_signed"] == asset["user_net_exposure"]
+    assert asset["rate_type"] == "SWAP_FINANCING"
+    assert asset["long_rate"] is None
+    assert asset["rate_na_reason"] == "SWAP_FINANCING_CAPTURE_UNAVAILABLE"
+
+    all_assets = client.get(
+        "/api/v1/assets",
+        params={"platform": "Variational", "sort": "short_oi", "limit": 10},
+    )
+    assert all_assets.status_code == 200
+    assert all_assets.json()["meta"]["sample_size"] == 4
+    assert len(all_assets.json()["data"]["items"]) == 4
+
+    net_sorted = client.get(
+        "/api/v1/assets",
+        params={"platform": "Variational", "sort": "net_oi", "limit": 10},
+    )
+    assert net_sorted.status_code == 200
+    assert net_sorted.json()["data"]["items"][0]["symbol"] == "XTESTS"
+
+    swaps_response = client.get(
+        "/api/v1/markets",
+        params={"platform": "Variational", "instrument_type": "SWAP", "limit": 10},
+    )
+    assert swaps_response.status_code == 200
+    swaps = swaps_response.json()["data"]["items"]
+    assert [item["symbol"] for item in swaps] == ["XTESTS"]
+    assert swaps[0]["classification_basis"] == "NAME_PREFIX"
+    assert swaps[0]["na_reason"] == "QUOTE_UNAVAILABLE"
+    assert swaps[0]["trading_status"] == "UNKNOWN"
+    assert swaps[0]["trading_status_reason"] == "UNMAPPED_SWAP_SCHEDULE"
+
+    perps_response = client.get(
+        "/api/v1/markets",
+        params={"platform": "Variational", "search": "BTC", "limit": 10},
+    )
+    assert perps_response.status_code == 200
+    perp = perps_response.json()["data"]["items"][0]
+    assert perp["rate_type"] == "PERP_FUNDING"
+    assert perp["raw_rate"] == "0.0001"
+    assert perp["rate_period_seconds"] == 3600
+    assert perp["rate_period_label"] == "1h interval · NOT_ANNUALIZED"
+    assert perp["long_rate"] is None
+    assert perp["rate_na_reason"] == "FUNDING_DIRECTION_UNVERIFIED"
+
+    unknown_status = client.get(
+        "/api/v1/markets",
+        params={
+            "platform": "Variational",
+            "instrument_type": "SWAP",
+            "trading_status": "UNKNOWN",
+            "limit": 10,
+        },
+    )
+    assert unknown_status.status_code == 200
+    assert [item["symbol"] for item in unknown_status.json()["data"]["items"]] == ["XTESTS"]
+
+    assert (
+        client.get("/api/v1/markets", params={"trading_status": "NOT_APPLICABLE"}).status_code
+        == 422
+    )

@@ -1,0 +1,12 @@
+[Unit]
+Description=CarryScope maturity finalizer
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+Unit=carryscope-job@maturity.service
+
+[Install]
+WantedBy=timers.target
+

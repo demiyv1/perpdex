@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope official UTC daily snapshot
+
+[Timer]
+OnCalendar=*-*-* 00:00:00 UTC
+Persistent=true
+Unit=carryscope-job@daily-snapshot.service
+
+[Install]
+WantedBy=timers.target
+

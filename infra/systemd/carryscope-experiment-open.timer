@@ -1,0 +1,9 @@
+[Unit]
+Description=Attempt atomic four-leg CarryScope experiment entry
+[Timer]
+OnCalendar=*-*-* *:2/5:00 UTC
+RandomizedDelaySec=45
+Persistent=true
+Unit=carryscope-job@experiment-open.service
+[Install]
+WantedBy=timers.target

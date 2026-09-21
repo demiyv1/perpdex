@@ -1,0 +1,150 @@
+#!/bin/sh
+set -eu
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH LC_ALL=C PAGER=cat SYSTEMD_PAGER=cat SYSTEMD_COLORS=0
+
+if [ "$#" -gt 1 ]; then
+    echo "usage: sudo carryscope-audit-readonly [overview|ssh|firewall|services|packages|docker|database|secrets|web]" >&2
+    exit 64
+fi
+
+section() {
+    printf '\n===== %s =====\n' "$1"
+}
+
+overview() {
+    section "HOST"
+    hostnamectl
+    uname -a
+    uptime
+    timedatectl
+    section "CAPACITY"
+    df -hT
+    free -h
+    lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS
+    section "LISTENERS"
+    ss -lntup
+}
+
+ssh_audit() {
+    section "EFFECTIVE SSHD POLICY"
+    sshd -T | grep -E '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication|pubkeyauthentication|authenticationmethods|allowtcpforwarding|allowagentforwarding|x11forwarding|permittunnel|permituserenvironment|maxauthtries|maxsessions)'
+    section "FAIL2BAN"
+    fail2ban-client status || true
+    fail2ban-client status sshd || true
+    section "RECENT SSH SECURITY LOG"
+    journalctl -u ssh -u sshd --since '-4 hours' -n 300 --no-pager -o short-iso
+}
+
+firewall_audit() {
+    section "UFW"
+    ufw status verbose
+    section "NFTABLES"
+    nft list ruleset
+}
+
+services_audit() {
+    section "FAILED SERVICES"
+    systemctl --failed --no-pager
+    section "RUNNING SERVICES"
+    systemctl list-units --type=service --state=running --no-pager
+    section "TIMERS"
+    systemctl list-timers --all --no-pager
+}
+
+packages_audit() {
+    section "INSTALLED PACKAGES"
+    dpkg-query -W -f='${binary:Package}\t${Version}\n'
+    section "UPGRADABLE FROM CURRENT APT CACHE"
+    apt list --upgradable 2>/dev/null || true
+}
+
+docker_audit() {
+    section "CONTAINERS"
+    docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+    section "IMAGES"
+    docker image ls --format 'table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.CreatedSince}}\t{{.Size}}'
+    section "DISK"
+    docker system df
+}
+
+database_audit() {
+    section "POSTGRESQL SECURITY METADATA"
+    cd /opt/carryscope
+    docker compose exec -T postgres psql -U postgres -d carryscope -P pager=off <<'SQL'
+SELECT version();
+SELECT current_setting('listen_addresses') AS listen_addresses,
+       current_setting('ssl') AS ssl,
+       current_setting('password_encryption') AS password_encryption,
+       current_setting('log_connections') AS log_connections;
+SELECT rolname, rolsuper, rolcreaterole, rolcreatedb, rolcanlogin,
+       rolreplication, rolbypassrls
+FROM pg_roles
+ORDER BY rolname;
+SELECT datname, pg_size_pretty(pg_database_size(datname)) AS size
+FROM pg_database
+WHERE datistemplate IS FALSE
+ORDER BY datname;
+SELECT extname, extversion FROM pg_extension ORDER BY extname;
+SELECT grantee, table_schema, privilege_type, count(*) AS object_count
+FROM information_schema.role_table_grants
+WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+GROUP BY grantee, table_schema, privilege_type
+ORDER BY grantee, table_schema, privilege_type;
+SELECT line_number, type, database, user_name, address, auth_method, error
+FROM pg_hba_file_rules
+ORDER BY line_number;
+SQL
+}
+
+secret_permissions_audit() {
+    section "SECRET FILE PERMISSIONS (CONTENTS ARE NOT READ)"
+    namei -l /opt/carryscope/.env
+    find /etc/carryscope /etc/ssh -maxdepth 3 -type f \
+        \( -name '*.key' -o -name '*.pem' -o -name 'authorized_keys' \) \
+        -printf '%M %u:%g %p\n' 2>/dev/null | sort
+    section "DOCKER SOCKET PERMISSIONS"
+    stat -c '%A %U:%G %n' /var/run/docker.sock
+}
+
+web_audit() {
+    section "LOCAL HTTPS HEADERS"
+    curl -ksSI --resolve varscope.xyz:443:127.0.0.1 --max-time 15 https://varscope.xyz/
+    section "TLS CERTIFICATE"
+    printf '' | openssl s_client -connect 127.0.0.1:443 -servername varscope.xyz 2>/dev/null \
+        | openssl x509 -noout -subject -issuer -serial -dates -fingerprint -sha256
+}
+
+help_text() {
+    printf '%s\n' \
+        'Temporary CarryScope credentialed audit entry point.' \
+        'Run one of:' \
+        '  sudo carryscope-audit-readonly overview' \
+        '  sudo carryscope-audit-readonly ssh' \
+        '  sudo carryscope-audit-readonly firewall' \
+        '  sudo carryscope-audit-readonly services' \
+        '  sudo carryscope-audit-readonly packages' \
+        '  sudo carryscope-audit-readonly docker' \
+        '  sudo carryscope-audit-readonly database' \
+        '  sudo carryscope-audit-readonly secrets' \
+        '  sudo carryscope-audit-readonly web'
+}
+
+case "${1:-help}" in
+    overview) overview ;;
+    ssh) ssh_audit ;;
+    firewall) firewall_audit ;;
+    services) services_audit ;;
+    packages) packages_audit ;;
+    docker) docker_audit ;;
+    database) database_audit ;;
+    secrets) secret_permissions_audit ;;
+    web) web_audit ;;
+    help|-h|--help) help_text ;;
+    *)
+        echo "unknown audit section: $1" >&2
+        help_text >&2
+        exit 64
+        ;;
+esac

@@ -1,0 +1,1947 @@
+from __future__ import annotations
+
+import ipaddress
+import json
+import time
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any, cast
+from urllib.parse import urlparse
+
+import httpx
+from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session, object_session
+from sqlalchemy.pool import NullPool
+
+from .config import Settings
+from .models import (
+    ClearingEvent,
+    ERC20Flow,
+    OLPAnomaly,
+    OLPIndexerCheckpoint,
+    OLPMetricSnapshot,
+    OLPReconciliationResult,
+    OLPSnapshotRun,
+    PoolBalanceSnapshot,
+    PoolCurrentBalance,
+    SettlementPool,
+    SettlementPoolParty,
+    VariationalListingCurrent,
+    VariationalListingSnapshot,
+    VariationalStatsCurrent,
+    VariationalStatsSnapshot,
+    WalletBalanceSnapshot,
+    WalletRegistry,
+)
+from .providers import VariationalPublicProvider
+
+USDC_DECIMALS = 6
+USDC_SCALE = Decimal(10) ** USDC_DECIMALS
+PARSER_VERSION = "olp-chain-v1"
+CORE_LEDGER_PARSER_VERSION = "olp-core-ledger-v1"
+CALCULATION_VERSION = "olp-monitor-p0-v3"
+RECONCILIATION_VERSION = "olp-transfer-reconciliation-v2"
+
+POOL_CREATED_TOPIC = "0x0b33722ea9d97f05fb7128e0987e4060c182350308a3d0a19f8ec53512fe1493"
+OLP_TO_POOL_TOPIC = "0xaee17f268cfda6c6787f3e0e75b314686950a24b91678e628274c9f73cdccb3c"
+DEPOSITED_ATOMIC_TOPIC = "0x8ce2f45dc19f8ac1e52e3ef7c23c279a26f1571a7999600919409765a05f1889"
+BATCH_DEPOSITED_ATOMIC_TOPIC = "0xccce971588c1d13807a67e1b97a6f127422e602b2364a400cacbf052649252a5"
+DEPOSITED_TOPIC = "0x6f7c6475a03ea665d7b001b4a434f753ce3aeb4927db94002435b25d7a1f65d0"
+WITHDRAWN_TOPIC = "0x8bb469d5860a7e137df4a637fa11c38b03b3931d2802c0aeecc1542921239dbb"
+OTHER_PARTY_ADDED_TOPIC = "0x4e29be303ee87985fe51fe881807224f36af654c51b531b1ca15661249c632c0"
+TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+BALANCE_OF_SELECTOR = "70a08231"
+DECIMALS_SELECTOR = "313ce567"
+TRY_AGGREGATE_SELECTOR = "bce38bd7"
+
+
+class OLPProviderError(RuntimeError):
+    pass
+
+
+def normalize_address(value: str) -> str:
+    normalized = value.strip().lower()
+    if not normalized.startswith("0x") or len(normalized) != 42:
+        raise ValueError(f"invalid EVM address: {value}")
+    int(normalized[2:], 16)
+    return normalized
+
+
+def uint128_to_uuid(value: int) -> str | None:
+    if value == 0:
+        return None
+    if value < 0 or value >= 2**128:
+        raise ValueError("UUID value must fit uint128")
+    raw = f"{value:032x}"
+    return "-".join((raw[:8], raw[8:12], raw[12:16], raw[16:20], raw[20:]))
+
+
+def uuid_to_uint128(value: str) -> int:
+    compact = value.replace("-", "")
+    if len(compact) != 32:
+        raise ValueError("invalid UUID")
+    parsed = int(compact, 16)
+    if uint128_to_uuid(parsed) != value.lower():
+        raise ValueError("UUID is not canonical")
+    return parsed
+
+
+def raw_usdc(value: int) -> Decimal:
+    if value < 0:
+        raise ValueError("USDC amount cannot be negative")
+    return Decimal(value) / USDC_SCALE
+
+
+def reconcile_olp_transfers(
+    transfers: Sequence[dict[str, Any]],
+    *,
+    source: str,
+    pool: str,
+    oracle: str,
+    expected_amount_raw: int,
+    receipt_status: str | int | None,
+    receipt_to: str | None,
+) -> dict[str, Any]:
+    """Reconcile one OLPToPoolTransfer against strict USDC receipt paths."""
+    source_address = normalize_address(source)
+    pool_address = normalize_address(pool)
+    oracle_address = normalize_address(oracle)
+    normalized_receipt_to = normalize_address(receipt_to) if receipt_to else None
+    direct = sum(
+        int(item["amount_raw"])
+        for item in transfers
+        if item["from_address"] == source_address and item["to_address"] == pool_address
+    )
+    source_to_oracle = sum(
+        int(item["amount_raw"])
+        for item in transfers
+        if item["from_address"] == source_address and item["to_address"] == oracle_address
+    )
+    oracle_to_pool = sum(
+        int(item["amount_raw"])
+        for item in transfers
+        if item["from_address"] == oracle_address and item["to_address"] == pool_address
+    )
+    receipt_ok = receipt_status in {"0x1", "1", 1}
+    direct_ok = receipt_ok and abs(direct - expected_amount_raw) <= 1
+    oracle_ok = (
+        receipt_ok
+        and normalized_receipt_to == oracle_address
+        and abs(source_to_oracle - expected_amount_raw) <= 1
+        and abs(oracle_to_pool - expected_amount_raw) <= 1
+    )
+    if direct_ok:
+        path = "DIRECT"
+        matched = direct
+    elif oracle_ok:
+        path = "VIA_VARIATIONAL_ORACLE"
+        matched = oracle_to_pool
+    else:
+        path = "UNMATCHED"
+        matched = direct if direct else oracle_to_pool
+    return {
+        "status": "PASS" if path != "UNMATCHED" else "FAIL",
+        "reconciliation_path": path,
+        "expected_amount_raw": expected_amount_raw,
+        "matched_amount_raw": matched,
+        "direct_amount_raw": direct,
+        "source_to_oracle_amount_raw": source_to_oracle,
+        "oracle_to_pool_amount_raw": oracle_to_pool,
+        "difference_raw": matched - expected_amount_raw,
+        "receipt_status": str(receipt_status) if receipt_status is not None else None,
+        "receipt_to": normalized_receipt_to,
+        "transfer_count": len(transfers),
+    }
+
+
+def tvl_metrics(settlement_pool_tvl: Decimal, core_olp_vault: Decimal, official_tvl: Decimal | None) -> dict[str, Decimal | None]:
+    verified = settlement_pool_tvl + core_olp_vault
+    if official_tvl is None or official_tvl == 0:
+        return {"verified_tvl": verified, "difference": None, "difference_pct": None, "verification_match": None}
+    difference = verified - official_tvl
+    return {
+        "verified_tvl": verified,
+        "difference": difference,
+        "difference_pct": difference / official_tvl * Decimal(100),
+        "verification_match": Decimal(1) - abs(difference) / official_tvl,
+    }
+
+
+def risk_metrics(long_oi: Decimal, short_oi: Decimal) -> dict[str, Decimal | str | None]:
+    net_users = long_oi - short_oi
+    gross = long_oi + short_oi
+    return {
+        "net_user_exposure": net_users,
+        "implied_olp_exposure": -net_users,
+        "imbalance_ratio": abs(net_users) / gross if gross else None,
+        "user_direction": "LONG" if net_users > 0 else "SHORT" if net_users < 0 else "BALANCED",
+    }
+
+
+def _word(value: int) -> bytes:
+    return value.to_bytes(32, "big")
+
+
+def _address_word(address: str) -> bytes:
+    return bytes.fromhex("00" * 12 + normalize_address(address)[2:])
+
+
+def _topic_address(topic: str) -> str:
+    return normalize_address("0x" + topic.removeprefix("0x")[-40:])
+
+
+def _topic_int(topic: str) -> int:
+    return int(topic, 16)
+
+
+def _data_bytes(log: dict[str, Any]) -> bytes:
+    return bytes.fromhex(str(log.get("data", "0x")).removeprefix("0x"))
+
+
+def _read_word(data: bytes, offset: int) -> int:
+    if offset < 0 or offset + 32 > len(data):
+        raise ValueError("ABI word outside event data")
+    return int.from_bytes(data[offset : offset + 32], "big")
+
+
+def _read_address(data: bytes, offset: int) -> str:
+    if offset < 0 or offset + 32 > len(data):
+        raise ValueError("ABI address outside event data")
+    return normalize_address("0x" + data[offset + 12 : offset + 32].hex())
+
+
+def decode_pool_created(log: dict[str, Any]) -> dict[str, Any]:
+    topics = cast(list[str], log["topics"])
+    if not topics or topics[0].lower() != POOL_CREATED_TOPIC:
+        raise ValueError("not PoolCreated")
+    if len(topics) != 3:
+        raise ValueError("PoolCreated indexed field count changed")
+    data = _data_bytes(log)
+    if len(data) < 32 * 6:
+        raise ValueError("PoolCreated data truncated")
+    array_offset = _read_word(data, 0)
+    count = _read_word(data, array_offset)
+    addresses = [_read_address(data, array_offset + 32 + index * 32) for index in range(count)]
+    pool_uuid = _topic_int(topics[2])
+    rfq = _read_word(data, 64)
+    parent = _read_word(data, 96)
+    return {
+        "creator_address": _topic_address(topics[1]),
+        "other_addresses": addresses,
+        "pool_uuid": pool_uuid,
+        "pool_uuid_string": uint128_to_uuid(pool_uuid),
+        "pool_address": _read_address(data, 32),
+        "rfq_uuid": rfq,
+        "rfq_uuid_string": uint128_to_uuid(rfq),
+        "parent_quote_uuid": parent,
+        "parent_quote_uuid_string": uint128_to_uuid(parent),
+        "fee_paid_by": _read_address(data, 128),
+        "fee_amount": _read_word(data, 160),
+    }
+
+
+def decode_olp_to_pool(log: dict[str, Any]) -> dict[str, Any]:
+    topics = cast(list[str], log["topics"])
+    if not topics or topics[0].lower() != OLP_TO_POOL_TOPIC or len(topics) != 3:
+        raise ValueError("not OLPToPoolTransfer")
+    data = _data_bytes(log)
+    if len(data) != 128:
+        raise ValueError("OLPToPoolTransfer schema changed")
+    pool_uuid, amount, rfq, parent = (_read_word(data, index * 32) for index in range(4))
+    return {
+        "olp_wallet": _topic_address(topics[1]),
+        "pool_address": _topic_address(topics[2]),
+        "pool_uuid": pool_uuid,
+        "pool_uuid_string": uint128_to_uuid(pool_uuid),
+        "amount_raw": amount,
+        "amount_usdc": raw_usdc(amount),
+        "rfq_uuid": rfq,
+        "rfq_uuid_string": uint128_to_uuid(rfq),
+        "parent_quote_uuid": parent,
+        "parent_quote_uuid_string": uint128_to_uuid(parent),
+    }
+
+
+def decode_settlement_event(log: dict[str, Any]) -> dict[str, Any]:
+    topics = cast(list[str], log["topics"])
+    topic = topics[0].lower()
+    data = _data_bytes(log)
+    if topic == DEPOSITED_ATOMIC_TOPIC:
+        if len(topics) != 4 or len(data) != 128:
+            raise ValueError("DepositedAtomic schema changed")
+        amount_one, amount_two, rfq, parent = (_read_word(data, i * 32) for i in range(4))
+        return {"event_type": "deposited_atomic", "pool_address": _topic_address(topics[1]), "party_one": _topic_address(topics[2]), "party_two": _topic_address(topics[3]), "party_one_amount_raw": amount_one, "party_two_amount_raw": amount_two, "rfq_uuid": rfq, "parent_quote_uuid": parent, "atomic_quote_count": 1}
+    if topic == BATCH_DEPOSITED_ATOMIC_TOPIC:
+        if len(topics) != 3 or len(data) < 96:
+            raise ValueError("BatchDepositedAtomic schema changed")
+        creator_amount = _read_word(data, 0)
+        array_offset = _read_word(data, 32)
+        count = _read_word(data, array_offset)
+        if array_offset + 32 + count * 128 > len(data):
+            raise ValueError("BatchDepositedAtomic items truncated")
+        return {"event_type": "batch_deposited_atomic", "pool_address": _topic_address(topics[1]), "party_one": _topic_address(topics[2]), "party_one_amount_raw": creator_amount, "atomic_quote_count": count}
+    if topic in {DEPOSITED_TOPIC, WITHDRAWN_TOPIC}:
+        if len(topics) != 3 or len(data) != 64:
+            raise ValueError("Deposit/Withdraw schema changed")
+        return {"event_type": "deposit" if topic == DEPOSITED_TOPIC else "withdrawal", "pool_address": _topic_address(topics[1]), "party_one": _topic_address(topics[2]), "party_one_amount_raw": _read_word(data, 0), "rfq_uuid": _read_word(data, 32), "atomic_quote_count": 0}
+    if topic == OTHER_PARTY_ADDED_TOPIC:
+        if len(topics) != 3 or data:
+            raise ValueError("OtherPartyAdded schema changed")
+        return {"event_type": "other_party_added", "pool_address": _topic_address(topics[1]), "party_one": _topic_address(topics[2]), "atomic_quote_count": 0}
+    raise ValueError("unknown settlement event")
+
+
+def decode_transfer(log: dict[str, Any]) -> dict[str, Any]:
+    topics = cast(list[str], log["topics"])
+    data = _data_bytes(log)
+    if len(topics) != 3 or topics[0].lower() != TRANSFER_TOPIC or len(data) != 32:
+        raise ValueError("not ERC20 Transfer")
+    amount = _read_word(data, 0)
+    return {"from_address": _topic_address(topics[1]), "to_address": _topic_address(topics[2]), "amount_raw": amount, "amount_usdc": raw_usdc(amount)}
+
+
+def encode_try_aggregate_balance_calls(token: str, addresses: Sequence[str]) -> str:
+    calls: list[bytes] = []
+    for address in addresses:
+        call_data = bytes.fromhex(BALANCE_OF_SELECTOR) + _address_word(address)
+        padded = call_data + b"\x00" * ((32 - len(call_data) % 32) % 32)
+        calls.append(_address_word(token) + _word(64) + _word(len(call_data)) + padded)
+    offsets: list[bytes] = []
+    cursor = 32 * len(calls)
+    for encoded in calls:
+        offsets.append(_word(cursor))
+        cursor += len(encoded)
+    array = _word(len(calls)) + b"".join(offsets) + b"".join(calls)
+    return "0x" + (bytes.fromhex(TRY_AGGREGATE_SELECTOR) + _word(0) + _word(64) + array).hex()
+
+
+def decode_try_aggregate_result(value: str) -> list[tuple[bool, bytes]]:
+    data = bytes.fromhex(value.removeprefix("0x"))
+    array_start = _read_word(data, 0)
+    count = _read_word(data, array_start)
+    head_start = array_start + 32
+    results: list[tuple[bool, bytes]] = []
+    for index in range(count):
+        tuple_start = head_start + _read_word(data, head_start + index * 32)
+        success = bool(_read_word(data, tuple_start))
+        bytes_start = tuple_start + _read_word(data, tuple_start + 32)
+        length = _read_word(data, bytes_start)
+        results.append((success, data[bytes_start + 32 : bytes_start + 32 + length]))
+    return results
+
+
+class ArbitrumRPC:
+    def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None) -> None:
+        parsed = urlparse(settings.arbitrum_rpc_url)
+        if parsed.scheme not in ({"https"} if settings.app_env == "production" else {"http", "https"}):
+            raise ValueError("ARBITRUM_RPC_URL must use an allowed scheme")
+        if not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("ARBITRUM_RPC_URL must be a credential-free absolute URL")
+        try:
+            ip = ipaddress.ip_address(parsed.hostname)
+        except ValueError:
+            ip = None
+        if settings.app_env == "production" and ip is not None and (ip.is_private or ip.is_loopback):
+            raise ValueError("production RPC cannot target a private address")
+        self.settings = settings
+        self.client = httpx.Client(timeout=httpx.Timeout(30, connect=8), transport=transport, follow_redirects=False)
+        self._request_id = 0
+
+    def close(self) -> None:
+        self.client.close()
+
+    def rpc(self, method: str, params: list[Any]) -> Any:
+        self._request_id += 1
+        payload = {"jsonrpc": "2.0", "id": self._request_id, "method": method, "params": params}
+        last: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = self.client.post(self.settings.arbitrum_rpc_url, json=payload)
+                if response.status_code == 429 or response.status_code >= 500:
+                    raise OLPProviderError(f"RPC HTTP {response.status_code}")
+                response.raise_for_status()
+                body = response.json()
+                if body.get("error"):
+                    raise OLPProviderError(str(body["error"]))
+                return body["result"]
+            except (httpx.HTTPError, ValueError, KeyError, OLPProviderError) as error:
+                last = error
+                if attempt < 2:
+                    time.sleep(0.4 * (2**attempt))
+        raise OLPProviderError("RPC request failed") from last
+
+    def _rpc_batch_chunk(self, calls: Sequence[tuple[str, list[Any]]]) -> list[Any]:
+        payload: list[dict[str, Any]] = []
+        request_ids: list[int] = []
+        for method, params in calls:
+            self._request_id += 1
+            request_ids.append(self._request_id)
+            payload.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": self._request_id,
+                    "method": method,
+                    "params": params,
+                }
+            )
+        last: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = self.client.post(self.settings.arbitrum_rpc_url, json=payload)
+                if response.status_code == 429 or response.status_code >= 500:
+                    raise OLPProviderError(f"RPC HTTP {response.status_code}")
+                response.raise_for_status()
+                body = response.json()
+                if not isinstance(body, list):
+                    raise OLPProviderError("RPC batch response is not a list")
+                by_id = {item.get("id"): item for item in body if isinstance(item, dict)}
+                results: list[Any] = []
+                for request_id in request_ids:
+                    item = by_id.get(request_id)
+                    if item is None or item.get("error") or "result" not in item:
+                        raise OLPProviderError("RPC batch response is incomplete")
+                    results.append(item["result"])
+                return results
+            except (httpx.HTTPError, ValueError, KeyError, OLPProviderError) as error:
+                last = error
+                if attempt < 2:
+                    time.sleep(0.4 * (2**attempt))
+        if len(calls) > 1:
+            midpoint = len(calls) // 2
+            return self._rpc_batch_chunk(calls[:midpoint]) + self._rpc_batch_chunk(
+                calls[midpoint:]
+            )
+        method, params = calls[0]
+        try:
+            return [self.rpc(method, params)]
+        except OLPProviderError as error:
+            raise OLPProviderError("RPC batch and single-request fallback failed") from (
+                last or error
+            )
+
+    def rpc_batch(self, calls: Sequence[tuple[str, list[Any]]]) -> list[Any]:
+        results: list[Any] = []
+        for offset in range(0, len(calls), self.settings.olp_rpc_batch_size):
+            results.extend(
+                self._rpc_batch_chunk(calls[offset : offset + self.settings.olp_rpc_batch_size])
+            )
+        return results
+
+    def chain_id(self) -> int:
+        return int(self.rpc("eth_chainId", []), 16)
+
+    def latest_block(self) -> int:
+        return int(self.rpc("eth_blockNumber", []), 16)
+
+    def block(self, number: int) -> dict[str, Any]:
+        result = self.rpc("eth_getBlockByNumber", [hex(number), False])
+        if not result:
+            raise OLPProviderError(f"missing block {number}")
+        return cast(dict[str, Any], result)
+
+    def blocks(self, numbers: Sequence[int]) -> list[dict[str, Any]]:
+        results = self.rpc_batch(
+            [("eth_getBlockByNumber", [hex(number), False]) for number in numbers]
+        )
+        if any(not item for item in results):
+            raise OLPProviderError("RPC batch returned a missing block")
+        return [cast(dict[str, Any], item) for item in results]
+
+    def logs(self, address: str | None, topics: list[Any], start: int, end: int) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"fromBlock": hex(start), "toBlock": hex(end), "topics": topics}
+        if address:
+            params["address"] = normalize_address(address)
+        return cast(list[dict[str, Any]], self.rpc("eth_getLogs", [params]))
+
+    def receipt(self, tx_hash: str) -> dict[str, Any]:
+        result = self.rpc("eth_getTransactionReceipt", [tx_hash])
+        if not result:
+            raise OLPProviderError(f"missing receipt {tx_hash}")
+        return cast(dict[str, Any], result)
+
+    def receipts(self, tx_hashes: Sequence[str]) -> list[dict[str, Any]]:
+        results = self.rpc_batch(
+            [("eth_getTransactionReceipt", [tx_hash]) for tx_hash in tx_hashes]
+        )
+        if any(not item for item in results):
+            raise OLPProviderError("RPC batch returned a missing receipt")
+        return [cast(dict[str, Any], item) for item in results]
+
+    def call(self, to: str, data: str, block: int) -> str:
+        return cast(str, self.rpc("eth_call", [{"to": normalize_address(to), "data": data}, hex(block)]))
+
+    def validate(self) -> None:
+        if self.chain_id() != self.settings.arbitrum_chain_id:
+            raise OLPProviderError("RPC chainId is not Arbitrum One")
+        decimals = int(self.call(self.settings.olp_usdc_contract, "0x" + DECIMALS_SELECTOR, self.latest_block()), 16)
+        if decimals != USDC_DECIMALS:
+            raise OLPProviderError("configured token is not native 6-decimal USDC")
+        code = self.rpc("eth_getCode", [normalize_address(self.settings.arbitrum_multicall3_address), "latest"])
+        if code in {None, "0x", "0x0"}:
+            raise OLPProviderError("Multicall3 contract code missing")
+
+    def balances(self, addresses: Sequence[str], block: int) -> list[int]:
+        if not addresses:
+            return []
+        try:
+            calldata = encode_try_aggregate_balance_calls(
+                self.settings.olp_usdc_contract, addresses
+            )
+            raw = self.call(
+                self.settings.arbitrum_multicall3_address, calldata, block
+            )
+            decoded = decode_try_aggregate_result(raw)
+            if len(decoded) != len(addresses) or any(
+                not ok or len(value) != 32 for ok, value in decoded
+            ):
+                raise OLPProviderError("Multicall returned incomplete balance results")
+            return [int.from_bytes(value, "big") for _, value in decoded]
+        except OLPProviderError:
+            # Public RPCs intermittently reject a large eth_call even after HTTP
+            # retries.  Split only the failed batch and preserve address order;
+            # the snapshot remains all-or-nothing if a 50-address batch fails.
+            if len(addresses) <= 50:
+                raise
+            midpoint = len(addresses) // 2
+            return self.balances(addresses[:midpoint], block) + self.balances(
+                addresses[midpoint:], block
+            )
+
+
+def _id(*parts: object) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "carryscope:olp:" + ":".join(map(str, parts))))
+
+
+def _block_time(block: dict[str, Any]) -> datetime:
+    return datetime.fromtimestamp(int(str(block["timestamp"]), 16), UTC)
+
+
+def _serializable_log(log: dict[str, Any]) -> dict[str, Any]:
+    return cast(dict[str, Any], json.loads(json.dumps(log)))
+
+
+def _metric_value(session: Session, key: str) -> OLPMetricSnapshot | None:
+    return session.scalar(
+        select(OLPMetricSnapshot)
+        .where(OLPMetricSnapshot.metric_key == key)
+        .order_by(
+            OLPMetricSnapshot.timestamp.desc(),
+            OLPMetricSnapshot.calculation_version.desc(),
+        )
+        .limit(1)
+    )
+
+
+def anomaly_dedupe_key(
+    kind: str, entity: str, tx_hash: str | None, *, include_tx: bool = True
+) -> str:
+    """Return a stable alert identity without confusing events with entities."""
+    return f"{kind}:{entity}:{tx_hash if include_tx and tx_hash else ''}"
+
+
+def checkpoint_covers_block(
+    checkpoint: OLPIndexerCheckpoint | None, block_number: int
+) -> bool:
+    """True only when a history stream can support a metric at this block."""
+    return bool(
+        checkpoint is not None
+        and checkpoint.status == "CAUGHT_UP"
+        and checkpoint.last_confirmed_block is not None
+        and checkpoint.last_confirmed_block >= block_number
+    )
+
+
+class OLPIndexer:
+    JOBS = {
+        "logs",
+        "pool-created",
+        "protocol-events",
+        "pool-returns",
+        "receipt-flows",
+        "balances",
+        "stats",
+        "listings",
+        "aggregate",
+        "reconcile",
+    }
+
+    def __init__(self, settings: Settings, rpc: ArbitrumRPC | None = None, database_url: str | None = None) -> None:
+        self.settings = settings
+        self.engine = create_engine(database_url or settings.database_ingest_url, pool_pre_ping=True, poolclass=NullPool)
+        self.rpc = rpc or ArbitrumRPC(settings)
+        self._block_cache: dict[int, dict[str, Any]] = {}
+
+    def close(self) -> None:
+        self.rpc.close()
+        self.engine.dispose()
+
+    def run(self, job: str) -> dict[str, Any]:
+        if job not in self.JOBS:
+            raise ValueError(f"unknown OLP job: {job}")
+        if job in {
+            "logs",
+            "pool-created",
+            "protocol-events",
+            "pool-returns",
+            "balances",
+            "reconcile",
+        }:
+            self.rpc.validate()
+        if job == "logs":
+            pools = self._index_pool_created()
+            protocol = self._index_protocol_events()
+            returns = self._index_pool_returns()
+            return {"job": job, "pools": pools, "protocol": protocol, "pool_returns": returns}
+        if job == "pool-created":
+            return self._index_pool_created()
+        if job == "protocol-events":
+            return self._index_protocol_events()
+        if job == "pool-returns":
+            return self._index_pool_returns()
+        if job == "receipt-flows":
+            return self._index_receipt_flows()
+        if job == "balances":
+            return self._snapshot_balances()
+        if job == "stats":
+            return self._capture_stats(listing_history=False)
+        if job == "listings":
+            return self._capture_stats(listing_history=True)
+        if job == "reconcile":
+            return self._reconcile_historical_events()
+        return self._aggregate()
+
+    def _block(self, number: int) -> dict[str, Any]:
+        if number not in self._block_cache:
+            self._block_cache[number] = self.rpc.block(number)
+        return self._block_cache[number]
+
+    def _prefetch_log_blocks(self, logs: Sequence[dict[str, Any]]) -> None:
+        numbers: set[int] = set()
+        for log in logs:
+            number = int(str(log["blockNumber"]), 16)
+            if number in self._block_cache:
+                continue
+            timestamp = log.get("blockTimestamp")
+            block_hash = log.get("blockHash")
+            if isinstance(timestamp, str) and isinstance(block_hash, str):
+                self._block_cache[number] = {
+                    "number": log["blockNumber"],
+                    "hash": block_hash,
+                    "timestamp": timestamp,
+                }
+                continue
+            numbers.add(number)
+        if not numbers:
+            return
+        ordered_numbers = sorted(numbers)
+        for number, block in zip(
+            ordered_numbers,
+            self.rpc.blocks(ordered_numbers),
+            strict=True,
+        ):
+            self._block_cache[number] = block
+
+    def _anomaly(self, session: Session, kind: str, entity: str, *, expected: str | None = None, actual: str | None = None, tx_hash: str | None = None, severity: str = "INFO", details: dict[str, Any] | None = None, dedupe_by_tx: bool = True) -> None:
+        key = anomaly_dedupe_key(kind, entity, tx_hash, include_tx=dedupe_by_tx)
+        row = session.scalar(select(OLPAnomaly).where(OLPAnomaly.dedupe_key == key))
+        now = datetime.now(UTC)
+        if row is None:
+            session.add(OLPAnomaly(id=_id("anomaly", key), dedupe_key=key, timestamp=now, severity=severity, type=kind, entity=entity, expected=expected, actual=actual, tx_hash=tx_hash, details=details or {}, resolved=False, resolved_at=None))
+        else:
+            row.timestamp = now
+            row.severity = severity
+            row.expected = expected
+            row.actual = actual
+            row.tx_hash = tx_hash
+            row.details = details or {}
+            row.resolved = False
+            row.resolved_at = None
+
+    def _try_job_lock(self, session: Session, key: str) -> bool:
+        """Prevent orphaned or overlapping containers from processing one stream twice."""
+        if self.engine.dialect.name != "postgresql":
+            return True
+        acquired = session.scalar(
+            text("SELECT pg_try_advisory_lock(hashtext(:key))"),
+            {"key": f"carryscope:olp:{key}"},
+        )
+        return bool(acquired)
+
+    @staticmethod
+    def _insert_values(row: Any) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        for column in row.__table__.columns:
+            value = getattr(row, column.name)
+            if value is None and column.default is not None:
+                continue
+            values[column.name] = value
+        return values
+
+    def _insert_clearing_event(self, session: Session, event: ClearingEvent) -> bool:
+        if self.engine.dialect.name == "postgresql":
+            statement = (
+                pg_insert(ClearingEvent)
+                .values(**self._insert_values(event))
+                .on_conflict_do_nothing(constraint="uq_clearing_event_log")
+                .returning(ClearingEvent.id)
+            )
+            return session.scalar(statement) is not None
+        if session.get(ClearingEvent, event.id) is not None:
+            return False
+        session.add(event)
+        session.flush()
+        return True
+
+    def _insert_erc20_flow(self, session: Session, flow: ERC20Flow) -> bool:
+        if self.engine.dialect.name == "postgresql":
+            statement = (
+                pg_insert(ERC20Flow)
+                .values(**self._insert_values(flow))
+                .on_conflict_do_nothing(constraint="uq_erc20_flow_log")
+                .returning(ERC20Flow.id)
+            )
+            return session.scalar(statement) is not None
+        if session.get(ERC20Flow, flow.id) is not None:
+            return False
+        session.add(flow)
+        session.flush()
+        return True
+
+    def _checkpoint(self, session: Session, stream: str) -> OLPIndexerCheckpoint:
+        row = session.scalar(select(OLPIndexerCheckpoint).where(OLPIndexerCheckpoint.stream == stream))
+        if row is None:
+            row = OLPIndexerCheckpoint(id=_id("checkpoint", stream), stream=stream, next_block=self.settings.olp_backfill_start_block, last_confirmed_block=None, last_confirmed_block_hash=None, chunk_size=self.settings.olp_log_chunk_initial, status="BACKFILLING", parser_version=PARSER_VERSION, updated_at=datetime.now(UTC), error=None)
+            session.add(row)
+            session.flush()
+        if row.last_confirmed_block is not None and row.last_confirmed_block_hash:
+            current_hash = str(self._block(row.last_confirmed_block)["hash"]).lower()
+            if current_hash != row.last_confirmed_block_hash.lower():
+                row.status = "PAUSED_REORG"
+                self._anomaly(session, "INDEXER_GAP", stream, expected=row.last_confirmed_block_hash, actual=current_hash, severity="ERROR")
+                session.commit()
+                raise OLPProviderError(f"deep reorg detected for {stream}")
+        return row
+
+    def _scan(self, stream: str, address: str | None, topics: list[Any], process: Any) -> dict[str, Any]:
+        rows = 0
+        with self.engine.connect() as connection, Session(bind=connection) as session:
+            if not self._try_job_lock(session, stream):
+                return {
+                    "rows_written": 0,
+                    "next_block": None,
+                    "safe_head": None,
+                    "status": "LOCKED",
+                    "chunks": 0,
+                }
+            checkpoint = self._checkpoint(session, stream)
+            safe_head = self.rpc.latest_block() - self.settings.arbitrum_safe_block_lag
+            stream_chunk_max = (
+                self.settings.olp_protocol_log_chunk_max
+                if stream == "protocol_events"
+                else self.settings.olp_log_chunk_max
+            )
+            checkpoint.chunk_size = min(checkpoint.chunk_size, stream_chunk_max)
+            chunks = 0
+            while (
+                checkpoint.next_block <= safe_head
+                and chunks < self.settings.olp_log_max_chunks_per_stream
+            ):
+                start = checkpoint.next_block
+                end = min(safe_head, start + checkpoint.chunk_size - 1)
+                try:
+                    logs = self.rpc.logs(address, topics, start, end)
+                    self._prefetch_log_blocks(logs)
+                except OLPProviderError as error:
+                    if checkpoint.chunk_size > 100:
+                        checkpoint.chunk_size = max(100, checkpoint.chunk_size // 2)
+                        checkpoint.error = {"reason": "RPC_RANGE_REDUCED"}
+                        session.commit()
+                        continue
+                    checkpoint.status = "FAILED"
+                    checkpoint.error = {"reason": type(error).__name__}
+                    session.commit()
+                    raise
+                for log in logs:
+                    rows += int(bool(process(session, log)))
+                confirmed = self._block(end)
+                checkpoint.last_confirmed_block = end
+                checkpoint.last_confirmed_block_hash = str(confirmed["hash"]).lower()
+                checkpoint.next_block = end + 1
+                checkpoint.chunk_size = min(
+                    stream_chunk_max,
+                    max(100, int(checkpoint.chunk_size * 1.2)),
+                )
+                checkpoint.status = "CAUGHT_UP" if checkpoint.next_block > safe_head else "BACKFILLING"
+                checkpoint.updated_at = datetime.now(UTC)
+                checkpoint.error = None
+                session.commit()
+                chunks += 1
+            return {"rows_written": rows, "next_block": checkpoint.next_block, "safe_head": safe_head, "status": checkpoint.status, "chunks": chunks}
+
+    def _index_pool_created(self) -> dict[str, Any]:
+        def process(session: Session, log: dict[str, Any]) -> bool:
+            decoded = decode_pool_created(log)
+            address = decoded["pool_address"]
+            if session.scalar(select(SettlementPool.id).where(SettlementPool.pool_address == address)) is not None:
+                return False
+            block_number = int(str(log["blockNumber"]), 16)
+            block = self._block(block_number)
+            timestamp = _block_time(block)
+            tx_hash = str(log["transactionHash"]).lower()
+            block_hash = str(log["blockHash"]).lower()
+            session.add(SettlementPool(id=_id("pool", address), pool_address=address, pool_uuid_decimal=Decimal(decoded["pool_uuid"]), pool_uuid_string=decoded["pool_uuid_string"], creator_address=decoded["creator_address"], created_block=block_number, created_tx=tx_hash, block_hash=block_hash, chain_created_at=timestamp, initial_other_addresses=decoded["other_addresses"], creation_rfq_uuid_decimal=Decimal(decoded["rfq_uuid"]) if decoded["rfq_uuid"] else None, creation_rfq_uuid_string=decoded["rfq_uuid_string"], creation_parent_quote_uuid_decimal=Decimal(decoded["parent_quote_uuid"]) if decoded["parent_quote_uuid"] else None, creation_parent_quote_uuid_string=decoded["parent_quote_uuid_string"], active=True))
+            session.add(WalletRegistry(id=_id("wallet", "arbitrum", address), address=address, chain="arbitrum", role="settlement_pool", label="Settlement Pool", source="factory_event", confidence="official", created_at=timestamp, updated_at=timestamp))
+            for party in decoded["other_addresses"]:
+                session.add(SettlementPoolParty(id=_id("party", address, party), pool_address=address, party_address=party, source="pool_created", first_seen_block=block_number, first_seen_tx=tx_hash, first_seen_at=timestamp))
+            event = ClearingEvent(id=_id("event", tx_hash, int(str(log["logIndex"]), 16)), chain_id=self.settings.arbitrum_chain_id, block_number=block_number, block_hash=block_hash, block_timestamp=timestamp, tx_hash=tx_hash, log_index=int(str(log["logIndex"]), 16), event_type="pool_created", pool_address=address, party_one=decoded["creator_address"], party_two=None, party_one_amount_raw=None, party_two_amount_raw=None, party_one_amount=None, party_two_amount=None, pool_uuid_decimal=Decimal(decoded["pool_uuid"]), pool_uuid_string=decoded["pool_uuid_string"], rfq_uuid_decimal=Decimal(decoded["rfq_uuid"]) if decoded["rfq_uuid"] else None, rfq_uuid_string=decoded["rfq_uuid_string"], parent_quote_uuid_decimal=Decimal(decoded["parent_quote_uuid"]) if decoded["parent_quote_uuid"] else None, parent_quote_uuid_string=decoded["parent_quote_uuid_string"], source_address=normalize_address(self.settings.settlement_pool_factory_address), reconciled=None, reconciliation_difference_raw=None, parser_version=PARSER_VERSION, raw_json=_serializable_log(log))
+            self._insert_clearing_event(session, event)
+            return True
+        return self._scan("pool_created", self.settings.settlement_pool_factory_address, [POOL_CREATED_TOPIC], process)
+
+    def _wallet_role(self, session: Session, address: str) -> str:
+        row = session.scalar(select(WalletRegistry).where(WalletRegistry.chain == "arbitrum", WalletRegistry.address == normalize_address(address)))
+        return row.role if row else "unknown"
+
+    def _record_transfer(self, session: Session, log: dict[str, Any], timestamp: datetime) -> bool:
+        tx_hash = str(log["transactionHash"]).lower()
+        log_index = int(str(log["logIndex"]), 16)
+        existing = session.scalar(select(ERC20Flow).where(ERC20Flow.chain_id == self.settings.arbitrum_chain_id, ERC20Flow.tx_hash == tx_hash, ERC20Flow.log_index == log_index))
+        if existing:
+            return False
+        decoded = decode_transfer(log)
+        row = ERC20Flow(id=_id("flow", tx_hash, log_index), chain_id=self.settings.arbitrum_chain_id, block_number=int(str(log["blockNumber"]), 16), block_hash=str(log["blockHash"]).lower(), block_timestamp=timestamp, tx_hash=tx_hash, log_index=log_index, from_address=decoded["from_address"], to_address=decoded["to_address"], amount_raw=Decimal(decoded["amount_raw"]), amount_usdc=decoded["amount_usdc"], from_role=self._wallet_role(session, decoded["from_address"]), to_role=self._wallet_role(session, decoded["to_address"]))
+        return self._insert_erc20_flow(session, row)
+
+    def _evaluate_olp_event(
+        self,
+        session: Session,
+        event: ClearingEvent,
+        source: str,
+        pool: str,
+        amount: int,
+    ) -> dict[str, Any]:
+        receipt = self.rpc.receipt(event.tx_hash)
+        decoded_transfers: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for raw in cast(list[dict[str, Any]], receipt.get("logs", [])):
+            if str(raw.get("address", "")).lower() != normalize_address(self.settings.olp_usdc_contract):
+                continue
+            try:
+                transfer = decode_transfer(raw)
+            except ValueError:
+                continue
+            decoded_transfers.append((raw, transfer))
+        result = reconcile_olp_transfers(
+            [item for _, item in decoded_transfers],
+            source=source,
+            pool=pool,
+            oracle=self.settings.variational_oracle_address,
+            expected_amount_raw=amount,
+            receipt_status=cast(str | int | None, receipt.get("status")),
+            receipt_to=cast(str | None, receipt.get("to")),
+        )
+        involved = {
+            normalize_address(source),
+            normalize_address(pool),
+            normalize_address(self.settings.variational_oracle_address),
+        }
+        for raw, transfer in decoded_transfers:
+            if transfer["from_address"] in involved or transfer["to_address"] in involved:
+                self._record_transfer(session, raw, event.block_timestamp)
+        return result
+
+    def _reconcile_olp_event(
+        self,
+        session: Session,
+        event: ClearingEvent,
+        source: str,
+        pool: str,
+        amount: int,
+    ) -> dict[str, Any]:
+        if object_session(event) is not None:
+            raise OLPProviderError("OLP transfer reconciliation must finish before the clearing event is inserted")
+        result = self._evaluate_olp_event(session, event, source, pool, amount)
+        event.reconciled = result["status"] == "PASS"
+        event.reconciliation_difference_raw = Decimal(result["difference_raw"])
+        if not event.reconciled:
+            self._anomaly(
+                session,
+                "EVENT_TRANSFER_MISMATCH",
+                pool,
+                expected=str(amount),
+                actual=str(result["matched_amount_raw"]),
+                tx_hash=event.tx_hash,
+                severity="WARNING",
+                details={
+                    "reconciliation_path": result["reconciliation_path"],
+                    "direct_amount_raw": str(result["direct_amount_raw"]),
+                    "source_to_oracle_amount_raw": str(result["source_to_oracle_amount_raw"]),
+                    "oracle_to_pool_amount_raw": str(result["oracle_to_pool_amount_raw"]),
+                    "calculation_version": RECONCILIATION_VERSION,
+                },
+            )
+        return result
+
+    def _append_reconciliation_result(
+        self,
+        session: Session,
+        event: ClearingEvent,
+        result: dict[str, Any],
+    ) -> OLPReconciliationResult:
+        row = OLPReconciliationResult(
+            id=_id("reconciliation", event.id, RECONCILIATION_VERSION),
+            clearing_event_id=event.id,
+            chain_id=event.chain_id,
+            tx_hash=event.tx_hash,
+            log_index=event.log_index,
+            status=str(result["status"]),
+            reconciliation_path=str(result["reconciliation_path"]),
+            expected_amount_raw=Decimal(result["expected_amount_raw"]),
+            matched_amount_raw=Decimal(result["matched_amount_raw"]),
+            direct_amount_raw=Decimal(result["direct_amount_raw"]),
+            source_to_oracle_amount_raw=Decimal(result["source_to_oracle_amount_raw"]),
+            oracle_to_pool_amount_raw=Decimal(result["oracle_to_pool_amount_raw"]),
+            difference_raw=Decimal(result["difference_raw"]),
+            receipt_status=cast(str | None, result["receipt_status"]),
+            receipt_to=cast(str | None, result["receipt_to"]),
+            calculation_version=RECONCILIATION_VERSION,
+            evidence={"transfer_count": int(result["transfer_count"])},
+        )
+        session.add(row)
+        return row
+
+    def _record_receipt_flows(
+        self,
+        session: Session,
+        tx_hash: str,
+        timestamp: datetime,
+        pools: set[str],
+        receipt: dict[str, Any] | None = None,
+    ) -> int:
+        receipt = receipt or self.rpc.receipt(tx_hash)
+        written = 0
+        for raw in cast(list[dict[str, Any]], receipt.get("logs", [])):
+            if str(raw.get("address", "")).lower() != normalize_address(self.settings.olp_usdc_contract):
+                continue
+            try:
+                transfer = decode_transfer(raw)
+            except ValueError:
+                continue
+            if pools.intersection({transfer["from_address"], transfer["to_address"]}):
+                written += int(self._record_transfer(session, raw, timestamp))
+        return written
+
+    def _index_protocol_events(self) -> dict[str, Any]:
+        topics = (
+            [OLP_TO_POOL_TOPIC]
+            if self.settings.olp_data_scope == "core"
+            else [
+                OLP_TO_POOL_TOPIC,
+                DEPOSITED_ATOMIC_TOPIC,
+                BATCH_DEPOSITED_ATOMIC_TOPIC,
+                DEPOSITED_TOPIC,
+                WITHDRAWN_TOPIC,
+                OTHER_PARTY_ADDED_TOPIC,
+            ]
+        )
+        def process(session: Session, log: dict[str, Any]) -> bool:
+            tx_hash = str(log["transactionHash"]).lower()
+            log_index = int(str(log["logIndex"]), 16)
+            if session.scalar(select(ClearingEvent.id).where(ClearingEvent.chain_id == self.settings.arbitrum_chain_id, ClearingEvent.tx_hash == tx_hash, ClearingEvent.log_index == log_index)) is not None:
+                return False
+            block_number = int(str(log["blockNumber"]), 16)
+            timestamp = _block_time(self._block(block_number))
+            topic = str(log["topics"][0]).lower()
+            if topic == OLP_TO_POOL_TOPIC:
+                item = decode_olp_to_pool(log)
+                event = ClearingEvent(id=_id("event", tx_hash, log_index), chain_id=self.settings.arbitrum_chain_id, block_number=block_number, block_hash=str(log["blockHash"]).lower(), block_timestamp=timestamp, tx_hash=tx_hash, log_index=log_index, event_type="olp_to_pool_transfer", pool_address=item["pool_address"], party_one=item["olp_wallet"], party_two=item["pool_address"], party_one_amount_raw=Decimal(item["amount_raw"]), party_two_amount_raw=None, party_one_amount=item["amount_usdc"], party_two_amount=None, pool_uuid_decimal=Decimal(item["pool_uuid"]) if item["pool_uuid"] else None, pool_uuid_string=item["pool_uuid_string"], rfq_uuid_decimal=Decimal(item["rfq_uuid"]) if item["rfq_uuid"] else None, rfq_uuid_string=item["rfq_uuid_string"], parent_quote_uuid_decimal=Decimal(item["parent_quote_uuid"]) if item["parent_quote_uuid"] else None, parent_quote_uuid_string=item["parent_quote_uuid_string"], source_address=normalize_address(str(log["address"])), reconciled=None, reconciliation_difference_raw=None, parser_version=PARSER_VERSION, raw_json=_serializable_log(log))
+                if session.scalar(select(SettlementPool.id).where(SettlementPool.pool_address == item["pool_address"])) is None:
+                    self._anomaly(
+                        session,
+                        "UNKNOWN_POOL",
+                        item["pool_address"],
+                        tx_hash=tx_hash,
+                        severity="WARNING",
+                        details={
+                            "latest_tx_hash": tx_hash,
+                            "classification": "POOL_LIKE_CONTRACT_WITHOUT_FACTORY_PROVENANCE",
+                        },
+                        dedupe_by_tx=False,
+                    )
+                if self._wallet_role(session, item["olp_wallet"]) == "unknown":
+                    self._anomaly(
+                        session,
+                        "NEW_POOL_FUNDING_SOURCE",
+                        item["olp_wallet"],
+                        tx_hash=tx_hash,
+                        severity="WARNING",
+                        details={
+                            "latest_tx_hash": tx_hash,
+                            "classification": "UNVERIFIED_SOURCE_ADDRESS",
+                        },
+                        dedupe_by_tx=False,
+                    )
+                return self._insert_clearing_event(session, event)
+            item = decode_settlement_event(log)
+            pool = item["pool_address"]
+            if session.scalar(select(SettlementPool.id).where(SettlementPool.pool_address == pool)) is None:
+                self._anomaly(
+                    session,
+                    "UNKNOWN_POOL",
+                    pool,
+                    tx_hash=tx_hash,
+                    severity="WARNING",
+                    details={
+                        "latest_tx_hash": tx_hash,
+                        "classification": "POOL_LIKE_CONTRACT_WITHOUT_FACTORY_PROVENANCE",
+                    },
+                    dedupe_by_tx=False,
+                )
+                return False
+            rfq = int(item.get("rfq_uuid", 0))
+            parent = int(item.get("parent_quote_uuid", 0))
+            amount_one = item.get("party_one_amount_raw")
+            amount_two = item.get("party_two_amount_raw")
+            event = ClearingEvent(id=_id("event", tx_hash, log_index), chain_id=self.settings.arbitrum_chain_id, block_number=block_number, block_hash=str(log["blockHash"]).lower(), block_timestamp=timestamp, tx_hash=tx_hash, log_index=log_index, event_type=item["event_type"], pool_address=pool, party_one=item.get("party_one"), party_two=item.get("party_two"), party_one_amount_raw=Decimal(amount_one) if amount_one is not None else None, party_two_amount_raw=Decimal(amount_two) if amount_two is not None else None, party_one_amount=raw_usdc(int(amount_one)) if amount_one is not None else None, party_two_amount=raw_usdc(int(amount_two)) if amount_two is not None else None, pool_uuid_decimal=None, pool_uuid_string=None, rfq_uuid_decimal=Decimal(rfq) if rfq else None, rfq_uuid_string=uint128_to_uuid(rfq), parent_quote_uuid_decimal=Decimal(parent) if parent else None, parent_quote_uuid_string=uint128_to_uuid(parent), source_address=normalize_address(str(log["address"])), reconciled=None, reconciliation_difference_raw=None, parser_version=PARSER_VERSION, raw_json={**_serializable_log(log), "atomic_quote_count": int(item.get("atomic_quote_count", 0))})
+            if not self._insert_clearing_event(session, event):
+                return False
+            if item["event_type"] == "other_party_added" and item.get("party_one"):
+                party = str(item["party_one"])
+                if session.scalar(select(SettlementPoolParty.id).where(SettlementPoolParty.pool_address == pool, SettlementPoolParty.party_address == party)) is None:
+                    session.add(SettlementPoolParty(id=_id("party", pool, party), pool_address=pool, party_address=party, source="other_party_added", first_seen_block=block_number, first_seen_tx=tx_hash, first_seen_at=timestamp))
+            return True
+        result = self._scan("protocol_events", None, [[*topics]], process)
+        if self.settings.olp_data_scope == "core":
+            with Session(self.engine) as session:
+                checkpoint = session.scalar(
+                    select(OLPIndexerCheckpoint).where(
+                        OLPIndexerCheckpoint.stream == "protocol_events"
+                    )
+                )
+                if checkpoint is not None:
+                    checkpoint.parser_version = CORE_LEDGER_PARSER_VERSION
+                    session.commit()
+        result["data_scope"] = self.settings.olp_data_scope
+        return result
+
+    def _index_pool_returns(self) -> dict[str, Any]:
+        core_topic = "0x" + "0" * 24 + normalize_address(self.settings.olp_vault_address)[2:]
+        def process(session: Session, log: dict[str, Any]) -> bool:
+            decoded = decode_transfer(log)
+            if decoded["to_address"] != normalize_address(self.settings.olp_vault_address):
+                return False
+            if session.scalar(select(SettlementPool.id).where(SettlementPool.pool_address == decoded["from_address"])) is None:
+                return False
+            timestamp = _block_time(self._block(int(str(log["blockNumber"]), 16)))
+            return self._record_transfer(session, log, timestamp)
+        return self._scan("pool_returns", self.settings.olp_usdc_contract, [TRANSFER_TOPIC, None, core_topic], process)
+
+    def _receipt_checkpoint(self, session: Session) -> OLPIndexerCheckpoint:
+        checkpoint = session.scalar(
+            select(OLPIndexerCheckpoint).where(
+                OLPIndexerCheckpoint.stream == "receipt_flows"
+            )
+        )
+        if checkpoint is not None:
+            return self._checkpoint(session, "receipt_flows")
+        protocol = session.scalar(
+            select(OLPIndexerCheckpoint).where(
+                OLPIndexerCheckpoint.stream == "protocol_events"
+            )
+        )
+        if protocol is None or protocol.last_confirmed_block is None:
+            return self._checkpoint(session, "receipt_flows")
+        checkpoint = OLPIndexerCheckpoint(
+            id=_id("checkpoint", "receipt_flows"),
+            stream="receipt_flows",
+            next_block=protocol.next_block,
+            last_confirmed_block=protocol.last_confirmed_block,
+            last_confirmed_block_hash=protocol.last_confirmed_block_hash,
+            chunk_size=self.settings.olp_log_chunk_initial,
+            status="CAUGHT_UP",
+            parser_version=PARSER_VERSION,
+            updated_at=datetime.now(UTC),
+            error={"bootstrap": "LEGACY_SYNCHRONOUS_RECEIPTS"},
+        )
+        session.add(checkpoint)
+        session.flush()
+        session.commit()
+        return checkpoint
+
+    def _index_receipt_flows(self) -> dict[str, Any]:
+        if self.settings.olp_data_scope == "core":
+            with Session(self.engine) as session:
+                checkpoint = self._receipt_checkpoint(session)
+                checkpoint.status = "DISABLED_CORE_SCOPE"
+                checkpoint.parser_version = CORE_LEDGER_PARSER_VERSION
+                checkpoint.updated_at = datetime.now(UTC)
+                checkpoint.error = {
+                    "reason": "NOT_COLLECTED_IN_CORE_LEDGER",
+                    "excluded": [
+                        "counterparty_receipt_flows",
+                        "deposited_atomic",
+                        "batch_deposited_atomic",
+                        "deposit",
+                        "withdrawal",
+                        "other_party_added",
+                    ],
+                }
+                session.commit()
+            return {
+                "job": "receipt-flows",
+                "status": "DISABLED_CORE_SCOPE",
+                "rows_written": 0,
+                "transactions": 0,
+                "chunks": 0,
+            }
+        rows = transactions = chunks = 0
+        with self.engine.connect() as connection, Session(bind=connection) as session:
+            if not self._try_job_lock(session, "receipt_flows"):
+                return {
+                    "job": "receipt-flows",
+                    "status": "LOCKED",
+                    "rows_written": 0,
+                    "transactions": 0,
+                    "chunks": 0,
+                }
+            checkpoint = self._receipt_checkpoint(session)
+            protocol = session.scalar(
+                select(OLPIndexerCheckpoint).where(
+                    OLPIndexerCheckpoint.stream == "protocol_events"
+                )
+            )
+            target = protocol.last_confirmed_block if protocol is not None else None
+            if target is None:
+                return {
+                    "job": "receipt-flows",
+                    "status": "WAITING_PROTOCOL_EVENTS",
+                    "rows_written": 0,
+                    "transactions": 0,
+                    "chunks": 0,
+                }
+            if protocol is not None and protocol.status != "CAUGHT_UP":
+                checkpoint.status = "DEFERRED_PROTOCOL_BACKFILL"
+                checkpoint.updated_at = datetime.now(UTC)
+                checkpoint.error = {
+                    "reason": "PROTOCOL_BACKFILL_IN_PROGRESS",
+                    "protocol_next_block": protocol.next_block,
+                }
+                session.commit()
+                return {
+                    "job": "receipt-flows",
+                    "status": checkpoint.status,
+                    "rows_written": 0,
+                    "transactions": 0,
+                    "next_block": checkpoint.next_block,
+                    "target_block": target,
+                    "chunks": 0,
+                }
+            self.rpc.validate()
+            while (
+                checkpoint.next_block <= target
+                and chunks < self.settings.olp_log_max_chunks_per_stream
+            ):
+                start = checkpoint.next_block
+                end = min(target, start + checkpoint.chunk_size - 1)
+                events = list(
+                    session.scalars(
+                        select(ClearingEvent)
+                        .where(
+                            ClearingEvent.block_number >= start,
+                            ClearingEvent.block_number <= end,
+                            ClearingEvent.event_type != "pool_created",
+                            ClearingEvent.pool_address.is_not(None),
+                        )
+                        .order_by(ClearingEvent.block_number, ClearingEvent.log_index)
+                    )
+                )
+                grouped: dict[str, tuple[datetime, set[str]]] = {}
+                for event in events:
+                    if event.pool_address is None:
+                        continue
+                    timestamp, pools = grouped.setdefault(
+                        event.tx_hash,
+                        (event.block_timestamp, set()),
+                    )
+                    pools.add(event.pool_address)
+                    grouped[event.tx_hash] = (timestamp, pools)
+                tx_hashes = list(grouped)
+                receipts = self.rpc.receipts(tx_hashes)
+                for tx_hash, receipt in zip(tx_hashes, receipts, strict=True):
+                    timestamp, pools = grouped[tx_hash]
+                    rows += self._record_receipt_flows(
+                        session,
+                        tx_hash,
+                        timestamp,
+                        pools,
+                        receipt,
+                    )
+                    transactions += 1
+                confirmed = self._block(end)
+                checkpoint.last_confirmed_block = end
+                checkpoint.last_confirmed_block_hash = str(confirmed["hash"]).lower()
+                checkpoint.next_block = end + 1
+                checkpoint.chunk_size = min(
+                    self.settings.olp_log_chunk_max,
+                    max(100, int(checkpoint.chunk_size * 1.2)),
+                )
+                checkpoint.status = "CAUGHT_UP" if checkpoint.next_block > target else "BACKFILLING"
+                checkpoint.updated_at = datetime.now(UTC)
+                checkpoint.error = None
+                session.commit()
+                chunks += 1
+            return {
+                "job": "receipt-flows",
+                "status": checkpoint.status,
+                "rows_written": rows,
+                "transactions": transactions,
+                "next_block": checkpoint.next_block,
+                "target_block": target,
+                "chunks": chunks,
+            }
+
+    def _reconcile_historical_events(self) -> dict[str, Any]:
+        checked = passed = failed = resolved_anomalies = 0
+        with self.engine.connect() as connection, Session(bind=connection) as session:
+            if not self._try_job_lock(session, "reconcile"):
+                return {
+                    "job": "reconcile",
+                    "status": "LOCKED",
+                    "checked": 0,
+                    "passed": 0,
+                    "failed": 0,
+                    "resolved_anomalies": 0,
+                    "calculation_version": RECONCILIATION_VERSION,
+                }
+            reconciled_ids = select(OLPReconciliationResult.clearing_event_id).where(
+                OLPReconciliationResult.calculation_version == RECONCILIATION_VERSION
+            )
+            events = list(
+                session.scalars(
+                    select(ClearingEvent)
+                    .where(
+                        ClearingEvent.event_type == "olp_to_pool_transfer",
+                        ClearingEvent.id.not_in(reconciled_ids),
+                    )
+                    .order_by(ClearingEvent.block_number, ClearingEvent.log_index)
+                    .limit(self.settings.olp_reconcile_max_events_per_run)
+                )
+            )
+            for event in events:
+                if (
+                    event.party_one is None
+                    or event.pool_address is None
+                    or event.party_one_amount_raw is None
+                ):
+                    failed += 1
+                    continue
+                result = self._evaluate_olp_event(
+                    session,
+                    event,
+                    event.party_one,
+                    event.pool_address,
+                    int(event.party_one_amount_raw),
+                )
+                self._append_reconciliation_result(session, event, result)
+                checked += 1
+                if result["status"] == "PASS":
+                    passed += 1
+                    key = f"EVENT_TRANSFER_MISMATCH:{event.pool_address}:{event.tx_hash}"
+                    anomaly = session.scalar(
+                        select(OLPAnomaly).where(OLPAnomaly.dedupe_key == key)
+                    )
+                    if anomaly is not None and not anomaly.resolved:
+                        anomaly.resolved = True
+                        anomaly.resolved_at = datetime.now(UTC)
+                        anomaly.details = {
+                            **anomaly.details,
+                            "resolution": "FALSE_POSITIVE_VALID_ORACLE_PATH",
+                            "reconciliation_path": result["reconciliation_path"],
+                            "calculation_version": RECONCILIATION_VERSION,
+                        }
+                        resolved_anomalies += 1
+                else:
+                    failed += 1
+                    self._anomaly(
+                        session,
+                        "EVENT_TRANSFER_MISMATCH",
+                        event.pool_address,
+                        expected=str(result["expected_amount_raw"]),
+                        actual=str(result["matched_amount_raw"]),
+                        tx_hash=event.tx_hash,
+                        severity="WARNING",
+                        details={
+                            "reconciliation_path": result["reconciliation_path"],
+                            "calculation_version": RECONCILIATION_VERSION,
+                        },
+                    )
+                session.commit()
+        return {
+            "job": "reconcile",
+            "status": "COMPLETE" if failed == 0 else "PARTIAL",
+            "checked": checked,
+            "passed": passed,
+            "failed": failed,
+            "resolved_anomalies": resolved_anomalies,
+            "calculation_version": RECONCILIATION_VERSION,
+        }
+
+    def _snapshot_wallet_balances(
+        self,
+        session: Session,
+        safe_block: int,
+        block_hash: str,
+        captured: datetime,
+    ) -> int:
+        wallet_rows = list(
+            session.scalars(
+                select(WalletRegistry).where(
+                    WalletRegistry.chain == "arbitrum",
+                    WalletRegistry.role.in_(
+                        ["core_olp", "loss_refund", "treasury", "hedging_wallet"]
+                    ),
+                )
+            )
+        )
+        wallet_amounts = self.rpc.balances([row.address for row in wallet_rows], safe_block)
+        written = 0
+        for wallet, amount in zip(wallet_rows, wallet_amounts, strict=True):
+            exists = session.scalar(
+                select(WalletBalanceSnapshot.id).where(
+                    WalletBalanceSnapshot.wallet_address == wallet.address,
+                    WalletBalanceSnapshot.block_number == safe_block,
+                )
+            )
+            if exists is None:
+                session.add(
+                    WalletBalanceSnapshot(
+                        id=_id("wallet-balance", wallet.address, safe_block),
+                        timestamp=captured,
+                        block_number=safe_block,
+                        block_hash=block_hash,
+                        wallet_address=wallet.address,
+                        role=wallet.role,
+                        amount_raw=Decimal(amount),
+                        usdc_balance=raw_usdc(amount),
+                    )
+                )
+                written += 1
+        return written
+
+    def _snapshot_balances(self) -> dict[str, Any]:
+        safe_block = self.rpc.latest_block() - self.settings.arbitrum_safe_block_lag
+        block = self._block(safe_block)
+        captured = _block_time(block)
+        with self.engine.connect() as connection, Session(bind=connection) as session:
+            if not self._try_job_lock(session, "balances"):
+                return {"job": "balances", "status": "LOCKED", "block_number": safe_block}
+            pools = list(session.scalars(select(SettlementPool).where(SettlementPool.active.is_(True)).order_by(SettlementPool.pool_address)))
+            checkpoint = session.scalar(select(OLPIndexerCheckpoint).where(OLPIndexerCheckpoint.stream == "pool_created"))
+            caught_up = checkpoint is not None and checkpoint.status == "CAUGHT_UP"
+            latest_run = session.scalar(
+                select(OLPSnapshotRun)
+                .where(OLPSnapshotRun.snapshot_type == "POOL_BALANCES")
+                .order_by(OLPSnapshotRun.captured_at.desc())
+                .limit(1)
+            )
+            if (
+                not caught_up
+                and latest_run is not None
+                and (captured - latest_run.captured_at).total_seconds()
+                < self.settings.olp_backfill_balance_interval_seconds
+            ):
+                wallets_written = self._snapshot_wallet_balances(
+                    session,
+                    safe_block,
+                    str(block["hash"]).lower(),
+                    captured,
+                )
+                session.commit()
+                return {
+                    "job": "balances",
+                    "status": "DEFERRED_BACKFILL",
+                    "block_number": safe_block,
+                    "wallets_written": wallets_written,
+                    "next_full_snapshot_after_seconds": self.settings.olp_backfill_balance_interval_seconds,
+                }
+            run = session.scalar(select(OLPSnapshotRun).where(OLPSnapshotRun.snapshot_type == "POOL_BALANCES", OLPSnapshotRun.block_number == safe_block))
+            if run is not None:
+                return {"job": "balances", "status": run.status, "block_number": safe_block, "observed_count": run.observed_count}
+            run = OLPSnapshotRun(id=_id("snapshot", "pools", safe_block), snapshot_type="POOL_BALANCES", captured_at=captured, block_number=safe_block, block_hash=str(block["hash"]).lower(), expected_count=len(pools), observed_count=0, changed_count=0, status="RUNNING", total_usdc=None, failure_reason=None)
+            session.add(run)
+            session.flush()
+            balances: list[int] = []
+            try:
+                for offset in range(0, len(pools), self.settings.olp_multicall_batch_size):
+                    addresses = [pool.pool_address for pool in pools[offset : offset + self.settings.olp_multicall_batch_size]]
+                    balances.extend(self.rpc.balances(addresses, safe_block))
+            except Exception:
+                run.status = "INCOMPLETE"
+                run.failure_reason = "MULTICALL_BATCH_FAILED"
+                run.observed_count = len(balances)
+                session.commit()
+                return {"job": "balances", "status": "INCOMPLETE", "block_number": safe_block, "observed_count": len(balances), "expected_count": len(pools)}
+            current_by_pool = {
+                row.pool_address: row
+                for row in session.scalars(select(PoolCurrentBalance))
+            }
+            changed = 0
+            for pool, amount in zip(pools, balances, strict=True):
+                current = current_by_pool.get(pool.pool_address)
+                if current is None or int(current.amount_raw) != amount:
+                    changed += 1
+                    session.add(PoolBalanceSnapshot(id=_id("pool-balance", pool.pool_address, safe_block), snapshot_run_id=run.id, timestamp=captured, block_number=safe_block, block_hash=run.block_hash, pool_address=pool.pool_address, amount_raw=Decimal(amount), usdc_balance=raw_usdc(amount)))
+                    if current is None:
+                        session.add(PoolCurrentBalance(id=_id("pool-current", pool.pool_address), pool_address=pool.pool_address, snapshot_run_id=run.id, timestamp=captured, block_number=safe_block, amount_raw=Decimal(amount), usdc_balance=raw_usdc(amount), updated_at=datetime.now(UTC)))
+                    else:
+                        current.snapshot_run_id, current.timestamp, current.block_number, current.amount_raw, current.usdc_balance, current.updated_at = run.id, captured, safe_block, Decimal(amount), raw_usdc(amount), datetime.now(UTC)
+            self._snapshot_wallet_balances(
+                session,
+                safe_block,
+                run.block_hash,
+                captured,
+            )
+            run.observed_count = len(balances)
+            run.changed_count = changed
+            run.total_usdc = sum((raw_usdc(value) for value in balances), Decimal(0))
+            run.status = "COMPLETE" if caught_up else "BACKFILLING"
+            run.failure_reason = None if caught_up else "POOL_REGISTRY_BACKFILL_INCOMPLETE"
+            session.commit()
+            return {"job": "balances", "status": run.status, "block_number": safe_block, "observed_count": len(balances), "changed_count": changed, "settlement_pool_tvl": str(run.total_usdc)}
+
+    def _capture_stats(self, *, listing_history: bool) -> dict[str, Any]:
+        provider = VariationalPublicProvider(self.settings)
+        snapshot = provider.snapshot(force=True)
+        stats = snapshot.stats
+        now = snapshot.retrieved_at.replace(second=0, microsecond=0)
+        loss_size = Decimal(str(stats.loss_refund.get("pool_size", "0")))
+        refunded = Decimal(str(stats.loss_refund.get("refunded_24h", "0")))
+        with Session(self.engine) as session:
+            current = session.scalar(select(VariationalStatsCurrent).where(VariationalStatsCurrent.singleton_key == "current"))
+            values = dict(timestamp=now, official_tvl=stats.tvl, official_total_oi=stats.open_interest, volume_24h=stats.total_volume_24h, cumulative_volume=stats.cumulative_volume, num_markets=stats.num_markets, loss_refund_pool_size=loss_size, loss_refunded_24h=refunded, content_hash=snapshot.content_hash)
+            if current is None:
+                session.add(VariationalStatsCurrent(id="variational-stats-current", singleton_key="current", updated_at=snapshot.retrieved_at, **values))
+            else:
+                for key, value in values.items():
+                    setattr(current, key, value)
+                current.updated_at = snapshot.retrieved_at
+            if session.scalar(select(VariationalStatsSnapshot.id).where(VariationalStatsSnapshot.timestamp == now, VariationalStatsSnapshot.content_hash == snapshot.content_hash)) is None:
+                session.add(VariationalStatsSnapshot(id=_id("stats", now, snapshot.content_hash), **values))
+            for listing in stats.listings:
+                quote_payload: dict[str, Any] = {}
+                if listing.quotes:
+                    for level in ("base", "size_1k", "size_100k", "size_1m"):
+                        quote = getattr(listing.quotes, level)
+                        quote_payload[level] = None if quote is None else {"bid": str(quote.bid), "ask": str(quote.ask)}
+                listing_values = dict(timestamp=now, ticker=listing.ticker, name=listing.name, mark_price=listing.mark_price, volume_24h=listing.volume_24h, long_oi=listing.open_interest.long_open_interest, short_oi=listing.open_interest.short_open_interest, funding_rate=listing.funding_rate, funding_interval_s=listing.funding_interval_s, base_spread_bps=listing.base_spread_bps, quote_updated_at=listing.quotes.updated_at if listing.quotes else None, quotes=quote_payload)
+                row = session.scalar(select(VariationalListingCurrent).where(VariationalListingCurrent.ticker == listing.ticker))
+                if row is None:
+                    session.add(VariationalListingCurrent(id=_id("listing-current", listing.ticker), updated_at=snapshot.retrieved_at, **listing_values))
+                else:
+                    for key, value in listing_values.items():
+                        setattr(row, key, value)
+                    row.updated_at = snapshot.retrieved_at
+                if listing_history and session.scalar(select(VariationalListingSnapshot.id).where(VariationalListingSnapshot.ticker == listing.ticker, VariationalListingSnapshot.timestamp == now)) is None:
+                    session.add(VariationalListingSnapshot(id=_id("listing", listing.ticker, now), **listing_values))
+            session.commit()
+        return {"job": "listings" if listing_history else "stats", "status": "COMPLETE", "timestamp": now.isoformat(), "market_count": len(stats.listings), "content_hash": snapshot.content_hash}
+
+    def _aggregate(self) -> dict[str, Any]:
+        with Session(self.engine) as session:
+            run = session.scalar(select(OLPSnapshotRun).where(OLPSnapshotRun.snapshot_type == "POOL_BALANCES", OLPSnapshotRun.status == "COMPLETE").order_by(OLPSnapshotRun.captured_at.desc()).limit(1))
+            if run is None or run.total_usdc is None:
+                return {"job": "aggregate", "status": "BLOCKED", "reason": "NO_COMPLETE_POOL_SNAPSHOT"}
+            wallet_rows = list(session.scalars(select(WalletBalanceSnapshot).where(WalletBalanceSnapshot.block_number == run.block_number)))
+            wallets = {row.role: row.usdc_balance for row in wallet_rows}
+            core = wallets.get("core_olp")
+            loss = wallets.get("loss_refund")
+            if core is None or loss is None:
+                return {"job": "aggregate", "status": "BLOCKED", "reason": "WALLET_SNAPSHOT_INCOMPLETE"}
+            official_rows = list(session.scalars(select(VariationalStatsSnapshot).where(VariationalStatsSnapshot.timestamp >= run.captured_at - timedelta(seconds=120), VariationalStatsSnapshot.timestamp <= run.captured_at + timedelta(seconds=120)).order_by(VariationalStatsSnapshot.timestamp.desc())))
+            official = min(official_rows, key=lambda item: abs((item.timestamp - run.captured_at).total_seconds())) if official_rows else None
+            tvl = tvl_metrics(run.total_usdc, core, official.official_tvl if official else None)
+            now = run.captured_at
+            cutoff = now - timedelta(hours=24)
+            checkpoints = {
+                row.stream: row
+                for row in session.scalars(select(OLPIndexerCheckpoint))
+            }
+            protocol_ready = checkpoint_covers_block(
+                checkpoints.get("protocol_events"), run.block_number
+            )
+            returns_ready = checkpoint_covers_block(
+                checkpoints.get("pool_returns"), run.block_number
+            )
+            flows = (
+                list(
+                    session.scalars(
+                        select(ERC20Flow).where(
+                            ERC20Flow.block_timestamp >= cutoff,
+                            ERC20Flow.block_timestamp <= now,
+                        )
+                    )
+                )
+                if returns_ready
+                else []
+            )
+            core_address = normalize_address(self.settings.olp_vault_address)
+            returns = (
+                sum(
+                    (
+                        row.amount_usdc
+                        for row in flows
+                        if row.to_address == core_address
+                        and row.from_role == "settlement_pool"
+                    ),
+                    Decimal(0),
+                )
+                if returns_ready
+                else None
+            )
+            loss_address = normalize_address(self.settings.loss_refund_pool_address)
+            olp_events = (
+                list(
+                    session.scalars(
+                        select(ClearingEvent).where(
+                            ClearingEvent.event_type == "olp_to_pool_transfer",
+                            ClearingEvent.block_timestamp >= cutoff,
+                            ClearingEvent.block_timestamp <= now,
+                        )
+                    )
+                )
+                if protocol_ready
+                else []
+            )
+            reconciliation_rows = list(
+                session.scalars(
+                    select(OLPReconciliationResult).where(
+                        OLPReconciliationResult.clearing_event_id.in_(
+                            [event.id for event in olp_events]
+                        ),
+                        OLPReconciliationResult.calculation_version
+                        == RECONCILIATION_VERSION,
+                    )
+                )
+            ) if olp_events else []
+            effective_reconciliation = {
+                row.clearing_event_id: row.status for row in reconciliation_rows
+            }
+            olp_events = [
+                event
+                for event in olp_events
+                if effective_reconciliation.get(
+                    event.id, "PASS" if event.reconciled is True else "FAIL"
+                )
+                == "PASS"
+            ]
+            injections = (
+                sum(
+                    (
+                        row.party_one_amount or Decimal(0)
+                        for row in olp_events
+                        if row.party_one == core_address
+                    ),
+                    Decimal(0),
+                )
+                if protocol_ready
+                else None
+            )
+            loss_injections = (
+                sum(
+                    (
+                        row.party_one_amount or Decimal(0)
+                        for row in olp_events
+                        if row.party_one == loss_address
+                    ),
+                    Decimal(0),
+                )
+                if protocol_ready
+                else None
+            )
+            other_injections = (
+                sum(
+                    (
+                        row.party_one_amount or Decimal(0)
+                        for row in olp_events
+                        if row.party_one not in {core_address, loss_address}
+                    ),
+                    Decimal(0),
+                )
+                if protocol_ready
+                else None
+            )
+            wallet_history = list(session.scalars(select(WalletBalanceSnapshot).where(WalletBalanceSnapshot.wallet_address == core_address, WalletBalanceSnapshot.timestamp <= now).order_by(WalletBalanceSnapshot.timestamp.desc())))
+            def prior_balance(hours: int) -> Decimal | None:
+                target = now - timedelta(hours=hours)
+                row = next((item for item in wallet_history if item.timestamp <= target), None)
+                return row.usdc_balance if row else None
+            core_24h = prior_balance(24)
+            core_7d = prior_balance(24 * 7)
+            metric_values: dict[str, tuple[Decimal | None, str, dict[str, Any]]] = {
+                "settlement_pool_tvl": (run.total_usdc, "ONCHAIN_VERIFIED", {"snapshot_run_id": run.id}),
+                "core_olp_vault": (core, "ONCHAIN_VERIFIED", {"block_number": run.block_number}),
+                "onchain_verified_tvl": (cast(Decimal, tvl["verified_tvl"]), "DERIVED", {"formula": "settlement_pool_tvl + core_olp_vault"}),
+                "official_tvl": (official.official_tvl if official else None, "OFFICIAL_API", {"na_reason": None if official else "TIME_SKEW"}),
+                "tvl_difference": (tvl["difference"], "DERIVED", {"na_reason": None if official else "TIME_SKEW"}),
+                "tvl_difference_pct": (tvl["difference_pct"], "DERIVED", {"na_reason": None if official else "TIME_SKEW"}),
+                "verification_match": (tvl["verification_match"], "DERIVED", {"na_reason": None if official else "TIME_SKEW"}),
+                "loss_refund_verified": (loss, "ONCHAIN_VERIFIED", {}),
+                "loss_refund_official": (official.loss_refund_pool_size if official else None, "OFFICIAL_API", {"na_reason": None if official else "TIME_SKEW"}),
+                "loss_refunded_24h": (official.loss_refunded_24h if official else None, "OFFICIAL_API", {"na_reason": None if official else "TIME_SKEW"}),
+                "core_olp_injection_24h": (injections, "ONCHAIN_VERIFIED", {"na_reason": None if protocol_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_stream": "protocol_events"}),
+                "loss_refund_to_pools_24h": (loss_injections, "ONCHAIN_VERIFIED", {"na_reason": None if protocol_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_stream": "protocol_events"}),
+                "other_source_to_pools_24h": (other_injections, "ONCHAIN_VERIFIED", {"na_reason": None if protocol_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_stream": "protocol_events"}),
+                "pool_to_core_olp_24h": (returns, "ONCHAIN_VERIFIED", {"na_reason": None if returns_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_stream": "pool_returns"}),
+                "net_pool_deployment_24h": (injections - returns if injections is not None and returns is not None else None, "DERIVED", {"formula": "core_to_pools - pools_to_core", "na_reason": None if protocol_ready and returns_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_streams": ["protocol_events", "pool_returns"]}),
+                "counterparty_gross_deposit_24h": (
+                    None,
+                    "DERIVED",
+                    {
+                        "na_reason": "NOT_COLLECTED_IN_CORE_LEDGER",
+                        "data_scope": "OLP_CORE_LEDGER",
+                    },
+                ),
+                "core_olp_vault_change_24h": (core - core_24h if core_24h is not None else None, "DERIVED", {"na_reason": None if core_24h is not None else "INSUFFICIENT_HISTORY"}),
+                "core_olp_vault_change_7d": (core - core_7d if core_7d is not None else None, "DERIVED", {"na_reason": None if core_7d is not None else "INSUFFICIENT_HISTORY"}),
+            }
+            listing_rows = list(session.scalars(select(VariationalListingCurrent)))
+            gross_implied = sum((abs(row.long_oi - row.short_oi) for row in listing_rows), Decimal(0))
+            total_oi = official.official_total_oi if official else sum((row.long_oi + row.short_oi for row in listing_rows), Decimal(0))
+            metric_values["total_oi"] = (total_oi, "OFFICIAL_API", {})
+            metric_values["gross_implied_olp_exposure"] = (gross_implied, "DERIVED", {"formula": "sum(abs(long_oi-short_oi))"})
+            for key, (value, source, evidence) in metric_values.items():
+                if session.scalar(select(OLPMetricSnapshot.id).where(OLPMetricSnapshot.metric_key == key, OLPMetricSnapshot.timestamp == now, OLPMetricSnapshot.calculation_version == CALCULATION_VERSION)) is None:
+                    session.add(OLPMetricSnapshot(id=_id("metric", key, now), metric_key=key, timestamp=now, value=value, block_number=run.block_number, source_classification=source, completeness="PASS" if value is not None else "PARTIAL", calculation_version=CALCULATION_VERSION, evidence=evidence))
+            if official and tvl["difference"] != 0:
+                self._anomaly(session, "TVL_MISMATCH", "platform", expected=str(official.official_tvl), actual=str(tvl["verified_tvl"]), details={"difference": str(tvl["difference"]), "severity_policy": "INFORMATIONAL_BASELINE"})
+            if official and loss != official.loss_refund_pool_size:
+                self._anomaly(session, "LOSS_REFUND_MISMATCH", "loss_refund", expected=str(official.loss_refund_pool_size), actual=str(loss), details={"severity_policy": "INFORMATIONAL_BASELINE"})
+            session.commit()
+            history_ready = protocol_ready and returns_ready
+            return {"job": "aggregate", "status": "COMPLETE" if history_ready else "PARTIAL", "timestamp": now.isoformat(), "metrics_written": len(metric_values), "history_streams_ready": history_ready}
+
+
+def run_olp_job(settings: Settings, job: str) -> dict[str, Any]:
+    indexer = OLPIndexer(
+        settings,
+        database_url=settings.database_compute_url if job == "aggregate" else settings.database_ingest_url,
+    )
+    try:
+        return indexer.run(job)
+    finally:
+        indexer.close()
+
+
+def decimal_string(value: Decimal | None) -> str | None:
+    return None if value is None else format(value, "f")
+
+
+class OLPReader:
+    CORE_REQUIRED_STREAMS = {"pool_created", "protocol_events", "pool_returns"}
+
+    def __init__(
+        self,
+        engine: Any,
+        backfill_start_block: int = 300_692_000,
+        data_scope: str = "core",
+    ) -> None:
+        self.engine = engine
+        self.backfill_start_block = backfill_start_block
+        self.data_scope = data_scope
+
+    def _required_checkpoints(
+        self, checkpoints: Sequence[OLPIndexerCheckpoint]
+    ) -> list[OLPIndexerCheckpoint]:
+        if self.data_scope == "core":
+            return [
+                row for row in checkpoints if row.stream in self.CORE_REQUIRED_STREAMS
+            ]
+        return list(checkpoints)
+
+    def _backfill_progress(
+        self,
+        checkpoints: Sequence[OLPIndexerCheckpoint],
+        latest_snapshot_block: int | None,
+    ) -> dict[str, Any] | None:
+        required = self._required_checkpoints(checkpoints)
+        target_candidates = [
+            row.last_confirmed_block
+            for row in required
+            if row.last_confirmed_block is not None
+        ]
+        if latest_snapshot_block is not None:
+            target_candidates.append(latest_snapshot_block)
+        if not required or not target_candidates:
+            return None
+
+        target_block = max(target_candidates)
+        total_blocks = max(target_block - self.backfill_start_block + 1, 1)
+        streams: list[dict[str, Any]] = []
+        completed_sum = 0
+        for row in required:
+            if row.status == "CAUGHT_UP":
+                completed_blocks = total_blocks
+            elif row.last_confirmed_block is None:
+                completed_blocks = 0
+            else:
+                completed_blocks = max(
+                    0,
+                    min(row.last_confirmed_block, target_block)
+                    - self.backfill_start_block
+                    + 1,
+                )
+            completed_sum += completed_blocks
+            percent = (Decimal(completed_blocks) * Decimal(100) / Decimal(total_blocks)).quantize(
+                Decimal("0.01")
+            )
+            streams.append(
+                {
+                    "stream": row.stream,
+                    "status": row.status,
+                    "progress_percent": decimal_string(percent),
+                    "completed_blocks": completed_blocks,
+                    "total_blocks": total_blocks,
+                    "last_confirmed_block": row.last_confirmed_block,
+                }
+            )
+
+        overall = (
+            Decimal(completed_sum)
+            * Decimal(100)
+            / Decimal(total_blocks * len(required))
+        ).quantize(Decimal("0.01"))
+        return {
+            "start_block": self.backfill_start_block,
+            "target_block": target_block,
+            "progress_percent": decimal_string(overall),
+            "stream_count": len(streams),
+            "streams": streams,
+        }
+
+    def overview(self) -> dict[str, Any]:
+        keys = ["onchain_verified_tvl", "official_tvl", "tvl_difference", "tvl_difference_pct", "verification_match", "settlement_pool_tvl", "core_olp_vault", "core_olp_injection_24h", "loss_refund_to_pools_24h", "other_source_to_pools_24h", "pool_to_core_olp_24h", "net_pool_deployment_24h", "counterparty_gross_deposit_24h", "core_olp_vault_change_24h", "core_olp_vault_change_7d", "loss_refund_verified", "loss_refund_official", "loss_refunded_24h", "total_oi", "gross_implied_olp_exposure"]
+        with Session(self.engine) as session:
+            metrics = {key: _metric_value(session, key) for key in keys}
+            checkpoints = list(session.scalars(select(OLPIndexerCheckpoint)))
+            latest_run = session.scalar(
+                select(OLPSnapshotRun)
+                .where(OLPSnapshotRun.snapshot_type == "POOL_BALANCES")
+                .order_by(OLPSnapshotRun.captured_at.desc())
+                .limit(1)
+            )
+            warning_groups = list(
+                session.execute(
+                    select(OLPAnomaly.type, OLPAnomaly.entity)
+                    .where(
+                        OLPAnomaly.resolved.is_(False),
+                        OLPAnomaly.severity != "INFO",
+                    )
+                    .distinct()
+                )
+            )
+            pool_count = session.scalar(select(func.count(SettlementPool.id))) or 0
+            cutoff = datetime.now(UTC) - timedelta(hours=24)
+            new_pools = session.scalar(select(func.count(SettlementPool.id)).where(SettlementPool.chain_created_at >= cutoff)) or 0
+            active_event_pools = set(session.scalars(select(ClearingEvent.pool_address).where(ClearingEvent.block_timestamp >= cutoff, ClearingEvent.pool_address.is_not(None), ClearingEvent.event_type == "olp_to_pool_transfer")))
+            active_flow_pools = set(session.scalars(select(ERC20Flow.from_address).where(ERC20Flow.block_timestamp >= cutoff, ERC20Flow.from_role == "settlement_pool", ERC20Flow.to_role == "core_olp")))
+            active_pools = len(active_event_pools | active_flow_pools)
+        latest = max((row.timestamp for row in metrics.values() if row), default=None)
+        data: dict[str, Any] = {key: decimal_string(row.value) if row else None for key, row in metrics.items()}
+        required_checkpoints = self._required_checkpoints(checkpoints)
+        publication_ready = bool(required_checkpoints) and all(
+            row.status == "CAUGHT_UP" for row in required_checkpoints
+        ) and latest_run is not None and latest_run.status == "COMPLETE" and not warning_groups
+        data.update({"timestamp": latest, "data_scope": "OLP_CORE_LEDGER" if self.data_scope == "core" else "FULL_SETTLEMENT", "total_pools": int(pool_count), "active_pools_24h": active_pools, "new_pools_24h": int(new_pools), "atomic_settlements_24h": None if self.data_scope == "core" else 0, "publication_status": "READY_FOR_TEST_PUBLICATION" if publication_ready else "BACKFILLING"})
+        return data
+
+    def metric_history(self, keys: Sequence[str], days: int) -> list[dict[str, Any]]:
+        cutoff = datetime.now(UTC) - timedelta(days=days)
+        with Session(self.engine) as session:
+            rows = list(session.scalars(select(OLPMetricSnapshot).where(OLPMetricSnapshot.metric_key.in_(keys), OLPMetricSnapshot.timestamp >= cutoff).order_by(OLPMetricSnapshot.timestamp)))
+        return [{"timestamp": row.timestamp, "metric_key": row.metric_key, "value": decimal_string(row.value), "block_number": row.block_number, "source_classification": row.source_classification, "completeness": row.completeness} for row in rows]
+
+    def pool_page(
+        self,
+        *,
+        search: str | None,
+        sort: str,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[dict[str, Any]], int]:
+        cutoff = datetime.now(UTC) - timedelta(hours=24)
+        with Session(self.engine) as session:
+            filters = []
+            if search:
+                needle = f"%{search.casefold().strip()}%"
+                filters.append(
+                    SettlementPool.pool_address.ilike(needle)
+                    | SettlementPool.pool_uuid_string.ilike(needle)
+                )
+            total = session.scalar(
+                select(func.count(SettlementPool.id)).where(*filters)
+            ) or 0
+            statement = (
+                select(SettlementPool)
+                .outerjoin(
+                    PoolCurrentBalance,
+                    PoolCurrentBalance.pool_address == SettlementPool.pool_address,
+                )
+                .where(*filters)
+            )
+            if sort == "created":
+                statement = statement.order_by(
+                    SettlementPool.chain_created_at.desc(),
+                    SettlementPool.pool_address,
+                )
+            else:
+                statement = statement.order_by(
+                    PoolCurrentBalance.usdc_balance.desc().nullslast(),
+                    SettlementPool.pool_address,
+                )
+            pools = list(session.scalars(statement.offset(offset).limit(limit)))
+            addresses = [row.pool_address for row in pools]
+            balances = {
+                row.pool_address: row
+                for row in session.scalars(
+                    select(PoolCurrentBalance).where(
+                        PoolCurrentBalance.pool_address.in_(addresses)
+                    )
+                )
+            } if addresses else {}
+            parties = list(
+                session.scalars(
+                    select(SettlementPoolParty).where(
+                        SettlementPoolParty.pool_address.in_(addresses)
+                    )
+                )
+            ) if addresses else []
+            flows = list(
+                session.scalars(
+                    select(ERC20Flow).where(
+                        ERC20Flow.block_timestamp >= cutoff,
+                        ERC20Flow.from_address.in_(addresses),
+                        ERC20Flow.from_role == "settlement_pool",
+                        ERC20Flow.to_role == "core_olp",
+                    )
+                )
+            ) if addresses else []
+            events = list(
+                session.scalars(
+                    select(ClearingEvent).where(
+                        ClearingEvent.block_timestamp >= cutoff,
+                        ClearingEvent.pool_address.in_(addresses),
+                        ClearingEvent.event_type == "olp_to_pool_transfer",
+                    )
+                )
+            ) if addresses else []
+        counterparties: dict[str, list[str]] = {}
+        for party in parties:
+            counterparties.setdefault(party.pool_address, []).append(party.party_address)
+        inflow: dict[str, Decimal] = {}
+        outflow: dict[str, Decimal] = {}
+        last_activity: dict[str, datetime] = {}
+        for flow in flows:
+            if flow.from_role == "settlement_pool" and flow.to_role == "core_olp":
+                outflow[flow.from_address] = (
+                    outflow.get(flow.from_address, Decimal(0)) + flow.amount_usdc
+                )
+                last_activity[flow.from_address] = max(
+                    last_activity.get(flow.from_address, flow.block_timestamp),
+                    flow.block_timestamp,
+                )
+        for event in events:
+            if not event.pool_address:
+                continue
+            inflow[event.pool_address] = (
+                inflow.get(event.pool_address, Decimal(0))
+                + (event.party_one_amount or Decimal(0))
+            )
+            last_activity[event.pool_address] = max(last_activity.get(event.pool_address, event.block_timestamp), event.block_timestamp)
+        rows = [{"pool_address": row.pool_address, "pool_uuid_decimal": decimal_string(row.pool_uuid_decimal), "pool_uuid_string": row.pool_uuid_string, "creator_address": row.creator_address, "counterparties": sorted(set(counterparties.get(row.pool_address, []))), "created_at": row.chain_created_at, "created_block": row.created_block, "current_usdc": decimal_string(balances[row.pool_address].usdc_balance) if row.pool_address in balances else None, "inflow_24h": decimal_string(inflow.get(row.pool_address, Decimal(0))), "outflow_24h": decimal_string(outflow.get(row.pool_address, Decimal(0))), "net_flow_24h": decimal_string(inflow.get(row.pool_address, Decimal(0)) - outflow.get(row.pool_address, Decimal(0))), "atomic_settlements_24h": None if self.data_scope == "core" else 0, "last_activity": last_activity.get(row.pool_address), "active": row.active, "creation_rfq_uuid_string": row.creation_rfq_uuid_string, "creation_parent_quote_uuid_string": row.creation_parent_quote_uuid_string} for row in pools]
+        if sort == "activity":
+            rows.sort(
+                key=lambda row: str(row.get("last_activity") or ""), reverse=True
+            )
+        return rows, int(total)
+
+    def pool(self, address: str) -> dict[str, Any] | None:
+        rows, _ = self.pool_page(
+            search=address,
+            sort="created",
+            offset=0,
+            limit=10,
+        )
+        return next((row for row in rows if row["pool_address"] == address), None)
+
+    def settlements(self) -> list[dict[str, Any]]:
+        with Session(self.engine) as session:
+            rows = list(session.scalars(select(ClearingEvent).where(ClearingEvent.event_type.in_(["pool_created", "olp_to_pool_transfer"])).order_by(ClearingEvent.block_timestamp.desc()).limit(500)))
+            reconciliation_rows = list(
+                session.scalars(
+                    select(OLPReconciliationResult).where(
+                        OLPReconciliationResult.clearing_event_id.in_([row.id for row in rows]),
+                        OLPReconciliationResult.calculation_version
+                        == RECONCILIATION_VERSION,
+                    )
+                )
+            ) if rows else []
+        reconciliations = {row.clearing_event_id: row for row in reconciliation_rows}
+        return [{"timestamp": row.block_timestamp, "event_type": row.event_type, "pool_address": row.pool_address, "tx_hash": row.tx_hash, "party_one": row.party_one, "party_two": row.party_two, "party_one_amount": decimal_string(row.party_one_amount), "party_two_amount": decimal_string(row.party_two_amount), "reconciled": reconciliations[row.id].status == "PASS" if row.id in reconciliations else row.reconciled, "reconciliation_path": reconciliations[row.id].reconciliation_path if row.id in reconciliations else None, "reconciliation_version": reconciliations[row.id].calculation_version if row.id in reconciliations else None, "rfq_uuid_string": row.rfq_uuid_string, "parent_quote_uuid_string": row.parent_quote_uuid_string} for row in rows]
+
+    def risk_markets(self) -> list[dict[str, Any]]:
+        with Session(self.engine) as session:
+            rows = list(session.scalars(select(VariationalListingCurrent)))
+        items = []
+        for row in rows:
+            risk = risk_metrics(row.long_oi, row.short_oi)
+            annualized: Decimal | None = None
+            if row.funding_rate is not None and row.funding_interval_s and row.funding_interval_s > 0:
+                annualized = row.funding_rate * Decimal(31_536_000) / Decimal(row.funding_interval_s)
+            items.append({"ticker": row.ticker, "name": row.name, "long_oi": decimal_string(row.long_oi), "short_oi": decimal_string(row.short_oi), "net_user_exposure": decimal_string(cast(Decimal, risk["net_user_exposure"])), "implied_olp_exposure": decimal_string(cast(Decimal, risk["implied_olp_exposure"])), "imbalance_ratio": decimal_string(cast(Decimal | None, risk["imbalance_ratio"])), "funding_rate_raw": decimal_string(row.funding_rate), "funding_interval_s": row.funding_interval_s, "funding_rate_annualized": decimal_string(annualized), "funding_annualized_label": "p.a." if annualized is not None else None, "source_classification": "DERIVED"})
+        items.sort(key=lambda item: abs(Decimal(cast(str, item["implied_olp_exposure"]))), reverse=True)
+        return items
+
+    def anomalies(self) -> list[dict[str, Any]]:
+        with Session(self.engine) as session:
+            rows = list(session.scalars(select(OLPAnomaly).order_by(OLPAnomaly.resolved, OLPAnomaly.timestamp.desc()).limit(500)))
+        return [{"timestamp": row.timestamp, "severity": row.severity, "type": row.type, "entity": row.entity, "expected": row.expected, "actual": row.actual, "tx_hash": row.tx_hash, "details": row.details, "resolved": row.resolved} for row in rows]
+
+    def health(self) -> dict[str, Any]:
+        with Session(self.engine) as session:
+            checkpoints = list(session.scalars(select(OLPIndexerCheckpoint).order_by(OLPIndexerCheckpoint.stream)))
+            latest_run = session.scalar(select(OLPSnapshotRun).where(OLPSnapshotRun.snapshot_type == "POOL_BALANCES").order_by(OLPSnapshotRun.captured_at.desc()).limit(1))
+            unresolved_rows = session.scalar(select(func.count(OLPAnomaly.id)).where(OLPAnomaly.resolved.is_(False))) or 0
+            anomaly_groups = list(
+                session.execute(
+                    select(OLPAnomaly.type, OLPAnomaly.entity, OLPAnomaly.severity)
+                    .where(OLPAnomaly.resolved.is_(False))
+                    .distinct()
+                )
+            )
+            unresolved = sum(1 for _, _, severity in anomaly_groups if severity != "INFO")
+            informational = sum(1 for _, _, severity in anomaly_groups if severity == "INFO")
+            pool_count = session.scalar(select(func.count(SettlementPool.id))) or 0
+        required_checkpoints = self._required_checkpoints(checkpoints)
+        caught_up = bool(required_checkpoints) and all(
+            row.status == "CAUGHT_UP" for row in required_checkpoints
+        )
+        complete = latest_run is not None and latest_run.status == "COMPLETE"
+        publication_ready = caught_up and complete and unresolved == 0
+        backfill_progress = self._backfill_progress(
+            checkpoints,
+            latest_run.block_number if latest_run is not None else None,
+        )
+        return {
+            "overall": "PASS" if caught_up and complete else "PARTIAL",
+            "publication_gate": "READY_FOR_TEST_PUBLICATION" if publication_ready else "BACKFILLING",
+            "data_scope": "OLP_CORE_LEDGER" if self.data_scope == "core" else "FULL_SETTLEMENT",
+            "pool_count": int(pool_count),
+            "unresolved_anomalies": int(unresolved),
+            "unresolved_anomaly_rows": int(unresolved_rows),
+            "informational_findings": int(informational),
+            "latest_snapshot": None if latest_run is None else {"captured_at": latest_run.captured_at, "block_number": latest_run.block_number, "expected_count": latest_run.expected_count, "observed_count": latest_run.observed_count, "status": latest_run.status, "failure_reason": latest_run.failure_reason},
+            "backfill_progress": backfill_progress,
+            "checkpoints": [{"stream": row.stream, "next_block": row.next_block, "last_confirmed_block": row.last_confirmed_block, "status": row.status, "updated_at": row.updated_at, "error": row.error} for row in required_checkpoints],
+        }

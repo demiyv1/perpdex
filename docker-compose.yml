@@ -1,0 +1,112 @@
+name: carryscope
+
+x-python-service: &python-service
+  build:
+    context: .
+    dockerfile: infra/docker/api.Dockerfile
+  env_file: ${CARRYSCOPE_ENV_FILE:-.env}
+  restart: unless-stopped
+  networks: [internal]
+
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    env_file: ${CARRYSCOPE_ENV_FILE:-.env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - carryscope_postgres:/var/lib/postgresql/data
+      - ./infra/postgres/00_roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [internal]
+
+  migrate:
+    <<: *python-service
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *python-service
+    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: ../../infra/docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+        NEXT_PUBLIC_OLP_MONITOR_ENABLED: ${NEXT_PUBLIC_OLP_MONITOR_ENABLED:-false}
+        API_INTERNAL_BASE_URL: ${API_INTERNAL_BASE_URL:-http://api:8000}
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+      NEXT_PUBLIC_OLP_MONITOR_ENABLED: ${NEXT_PUBLIC_OLP_MONITOR_ENABLED:-false}
+      API_INTERNAL_BASE_URL: ${API_INTERNAL_BASE_URL:-http://api:8000}
+      NODE_ENV: production
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [internal]
+
+  collector:
+    <<: *python-service
+    command: ["carryscope", "collect", "observation", "--persist"]
+    environment:
+      OLP_LOG_MAX_CHUNKS_PER_STREAM: ${OLP_LOG_MAX_CHUNKS_PER_STREAM:-12}
+    restart: "no"
+    profiles: ["jobs"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  research:
+    <<: *python-service
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+      args:
+        INSTALL_BROWSER: "true"
+    init: true
+    shm_size: 256mb
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./infra/docker/browser-seccomp.json
+    command: ["python", "services/research/main.py"]
+    restart: "no"
+    profiles: ["jobs"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  carryscope_postgres:
+    name: carryscope_postgres_data

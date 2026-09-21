@@ -1,0 +1,9 @@
+[Unit]
+Description=Discover eligible CarryScope long-hold Swap experiments
+[Timer]
+OnCalendar=*-*-* *:0/5:00 UTC
+RandomizedDelaySec=45
+Persistent=true
+Unit=carryscope-job@experiment-discover.service
+[Install]
+WantedBy=timers.target

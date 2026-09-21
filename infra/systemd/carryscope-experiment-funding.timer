@@ -1,0 +1,9 @@
+[Unit]
+Description=Synchronize CarryScope hourly TradeXYZ funding events
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=120
+Persistent=true
+Unit=carryscope-job@experiment-funding.service
+[Install]
+WantedBy=timers.target

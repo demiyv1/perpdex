@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+
+job="${1:?job name required}"
+compose="docker compose -f docker-compose.yml -f infra/compose/docker-compose.prod.yml"
+case "$job" in
+  discovery|observation|funding-sync|daily-snapshot)
+    exec $compose --profile jobs run --rm --name "carryscope-job-$job" collector carryscope collect "$job" --persist
+    ;;
+  olp-logs|olp-pool-created|olp-protocol-events|olp-pool-returns|olp-receipt-flows|olp-balances|olp-stats|olp-listings|olp-aggregate|olp-reconcile)
+    olp_job="${job#olp-}"
+    if [ "$job" = "olp-logs" ] || [ "$job" = "olp-pool-created" ] || [ "$job" = "olp-protocol-events" ] || [ "$job" = "olp-pool-returns" ] || [ "$job" = "olp-receipt-flows" ]; then
+      exec $compose --profile jobs run --rm \
+        --name "carryscope-job-$job" \
+        -e "OLP_LOG_MAX_CHUNKS_PER_STREAM=${OLP_LOG_MAX_CHUNKS_OVERRIDE:-${OLP_LOG_MAX_CHUNKS_PER_STREAM:-12}}" \
+        collector carryscope olp "$olp_job"
+    fi
+    exec $compose --profile jobs run --rm --name "carryscope-job-$job" collector carryscope olp "$olp_job"
+    ;;
+  rolling-create|cohort-state|maturity|experiment-discover|experiment-open|experiment-variational-funding|experiment-funding|experiment-value|experiment-reconcile)
+    if [ "$job" = "rolling-create" ]; then
+      f1_manifest="${F1_MANIFEST:-/app/docs/validation/f1-template.json}"
+      $compose --profile jobs run --rm --name "carryscope-job-$job-f1" collector \
+        carryscope validate-f1 "$f1_manifest"
+    fi
+    exec $compose --profile jobs run --rm --name "carryscope-job-$job" research python services/research/main.py "$job"
+    ;;
+  backup)
+    exec /opt/carryscope/infra/scripts/backup.sh
+    ;;
+  *)
+    echo "unknown job: $job" >&2
+    exit 64
+    ;;
+esac

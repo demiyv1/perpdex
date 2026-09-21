@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope OLP receipt-flow enrichment
+
+[Timer]
+OnCalendar=*-*-* *:0/2:45 UTC
+Persistent=true
+RandomizedDelaySec=3
+Unit=carryscope-job@olp-receipt-flows.service
+
+[Install]
+WantedBy=timers.target

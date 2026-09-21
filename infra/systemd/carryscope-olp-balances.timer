@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope OLP wallet and Settlement Pool balances
+
+[Timer]
+OnCalendar=*-*-* *:07:00 UTC
+Persistent=true
+RandomizedDelaySec=25
+Unit=carryscope-job@olp-balances.service
+
+[Install]
+WantedBy=timers.target

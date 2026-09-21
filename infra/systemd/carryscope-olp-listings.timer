@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope hourly Variational listing risk history
+
+[Timer]
+OnCalendar=*-*-* *:03:00 UTC
+Persistent=true
+RandomizedDelaySec=30
+Unit=carryscope-job@olp-listings.service
+
+[Install]
+WantedBy=timers.target

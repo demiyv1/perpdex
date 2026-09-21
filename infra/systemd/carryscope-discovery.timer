@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope market discovery every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00 UTC
+Persistent=true
+RandomizedDelaySec=30
+Unit=carryscope-job@discovery.service
+
+[Install]
+WantedBy=timers.target

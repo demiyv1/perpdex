@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+
+account=auditor
+log_file=/var/log/carryscope-auditor-expiry.log
+state_dir=/var/lib/carryscope-auditor
+uid_file="$state_dir/auditor-uid"
+allow_users_file=/etc/ssh/sshd_config.d/00-carryscope-hardening.conf
+allow_users_backup="$state_dir/00-carryscope-hardening.conf.original"
+auditor_uid=
+
+if [ -r "$uid_file" ]; then
+    auditor_uid=$(cat "$uid_file")
+fi
+
+printf '%s expiring temporary auditor access\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >> "$log_file"
+
+loginctl terminate-user "$account" 2>/dev/null || true
+pkill -KILL -u "$account" 2>/dev/null || true
+usermod -L "$account" 2>/dev/null || true
+rm -f /home/auditor/.ssh/authorized_keys
+rm -f /etc/sudoers.d/90-carryscope-auditor
+rm -f /etc/ssh/sshd_config.d/91-carryscope-auditor.conf
+rm -f /etc/security/limits.d/90-carryscope-auditor.conf
+
+if id "$account" >/dev/null 2>&1; then
+    userdel -r "$account" 2>/dev/null || true
+fi
+
+if [ -n "$auditor_uid" ]; then
+    rm -f "/etc/systemd/system/user-${auditor_uid}.slice.d/50-carryscope-auditor.conf"
+    rmdir "/etc/systemd/system/user-${auditor_uid}.slice.d" 2>/dev/null || true
+fi
+
+if [ -r "$allow_users_backup" ]; then
+    install -o root -g root -m 0644 "$allow_users_backup" "$allow_users_file"
+fi
+
+rm -f "$state_dir/expires-at-utc" "$uid_file" "$allow_users_backup"
+rmdir "$state_dir" 2>/dev/null || true
+
+sshd -t
+systemctl reload ssh 2>/dev/null || systemctl reload sshd
+systemctl daemon-reload
+
+printf '%s temporary auditor access revoked\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >> "$log_file"

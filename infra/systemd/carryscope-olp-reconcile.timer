@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope OLP transfer reconciliation
+
+[Timer]
+OnCalendar=*-*-* *:0/5:50 UTC
+Persistent=true
+RandomizedDelaySec=3
+Unit=carryscope-job@olp-reconcile.service
+
+[Install]
+WantedBy=timers.target

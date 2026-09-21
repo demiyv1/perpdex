@@ -1,0 +1,11 @@
+{
+  "environment": "fixture",
+  "notice": "Template only. No real provider evidence has been executed.",
+  "checks": [
+    {"check_id": "FUNDING_AMOUNT", "result": "NOT_TESTED", "must": true, "evidence_kind": "CARRY", "evidence_readable": false},
+    {"check_id": "LONG_L2", "result": "NOT_TESTED", "must": true, "evidence_kind": "ENTRY", "evidence_readable": false},
+    {"check_id": "SHORT_L2", "result": "NOT_TESTED", "must": true, "evidence_kind": "EXIT", "evidence_readable": false},
+    {"check_id": "FIXED_QUANTITY_EXIT", "result": "NOT_TESTED", "must": true},
+    {"check_id": "ALL_IN_RECONCILIATION", "result": "NOT_TESTED", "must": true}
+  ]
+}

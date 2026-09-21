@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "run as root on a reviewed Ubuntu host" >&2
+  exit 1
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Docker Engine and Compose plugin are required; install from the reviewed Docker repository" >&2
+  exit 1
+fi
+
+if ! getent group carryscope >/dev/null; then
+  groupadd --system carryscope
+fi
+if ! id carryscope >/dev/null 2>&1; then
+  useradd --system --gid carryscope --home-dir /opt/carryscope --shell /usr/sbin/nologin carryscope
+fi
+
+if [ ! -f /opt/carryscope/.env ]; then
+  echo "/opt/carryscope/.env is missing; provision reviewed secrets with mode 0600 first" >&2
+  exit 1
+fi
+
+install -d -o carryscope -g carryscope -m 0750 /opt/carryscope /opt/carryscope/backups
+chown carryscope:carryscope /opt/carryscope/.env
+chmod 0600 /opt/carryscope/.env
+install -m 0644 infra/systemd/*.service infra/systemd/*.timer /etc/systemd/system/
+chmod 0750 infra/scripts/*.sh
+systemctl daemon-reload
+systemctl disable --now carryscope-olp-logs.timer 2>/dev/null || true
+systemctl disable --now carryscope-olp-receipt-flows.timer 2>/dev/null || true
+systemctl enable --now carryscope-discovery.timer carryscope-observation.timer carryscope-funding-sync.timer carryscope-daily-snapshot.timer carryscope-rolling-create.timer carryscope-cohort-state.timer carryscope-maturity.timer carryscope-experiment-discover.timer carryscope-experiment-open.timer carryscope-experiment-variational-funding.timer carryscope-experiment-funding.timer carryscope-experiment-value.timer carryscope-experiment-reconcile.timer carryscope-olp-pool-created.timer carryscope-olp-protocol-events.timer carryscope-olp-pool-returns.timer carryscope-olp-reconcile.timer carryscope-olp-balances.timer carryscope-olp-stats.timer carryscope-olp-listings.timer carryscope-olp-aggregate.timer carryscope-backup.timer
+echo "Systemd timers installed. Firewall, SSH hardening, secrets and Cloudflare settings require operator review."

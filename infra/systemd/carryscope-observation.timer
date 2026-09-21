@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope hourly research observation
+
+[Timer]
+OnCalendar=*-*-* *:02:00 UTC
+Persistent=true
+RandomizedDelaySec=30
+Unit=carryscope-job@observation.service
+
+[Install]
+WantedBy=timers.target

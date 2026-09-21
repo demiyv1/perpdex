@@ -1,0 +1,18 @@
+{
+  "fixture": true,
+  "source": "anonymous-hyperliquid-shape",
+  "dex_candidates": ["fixture:xyz"],
+  "data": [
+    {
+      "coin": "fixture:xyz:BRENTOIL",
+      "markPx": "100.1700",
+      "oraclePx": "100.1600",
+      "funding": "-0.00012",
+      "openInterest": "39500",
+      "dayNtlVlm": "2100000",
+      "premium": "0.0001",
+      "impactPxs": ["100.1500", "100.1900"]
+    }
+  ]
+}
+

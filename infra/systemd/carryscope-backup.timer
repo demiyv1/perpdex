@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope checksummed off-site backup
+
+[Timer]
+OnCalendar=*-*-* 03:20:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+Unit=carryscope-job@backup.service
+
+[Install]
+WantedBy=timers.target

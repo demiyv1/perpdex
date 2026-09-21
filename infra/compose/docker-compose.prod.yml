@@ -1,0 +1,42 @@
+services:
+  research:
+    environment:
+      VARIATIONAL_FUNDING_SOURCE: ${VARIATIONAL_FUNDING_SOURCE:-http}
+
+  postgres:
+    ports: []
+    read_only: true
+    tmpfs: [/tmp, /run/postgresql]
+    security_opt: [no-new-privileges:true]
+
+  api:
+    ports: []
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  web:
+    ports: []
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    env_file: ${CARRYSCOPE_ENV_FILE:-.env}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /etc/carryscope/tls:/etc/carryscope/tls:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api, web]
+    restart: unless-stopped
+    networks: [internal]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  caddy_data:
+  caddy_config:

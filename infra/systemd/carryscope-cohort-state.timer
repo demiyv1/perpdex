@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope active cohort daily state
+
+[Timer]
+OnCalendar=*-*-* 00:15:00 UTC
+Persistent=true
+Unit=carryscope-job@cohort-state.service
+
+[Install]
+WantedBy=timers.target
+

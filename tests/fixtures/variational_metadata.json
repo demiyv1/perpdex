@@ -1,0 +1,23 @@
+{
+  "fixture": true,
+  "source": "anonymous-variational-shape",
+  "data": [
+    {
+      "ticker": "UKOILP",
+      "name": "Swap on Brent Crude Oil",
+      "mark_price": "100.1585",
+      "volume_24h": "1250000",
+      "long_open_interest": "2410000",
+      "short_open_interest": "2290000",
+      "funding_rate": "-0.0006555842",
+      "funding_interval_s": 0,
+      "quotes": {
+        "notional_100k_bid": "100.1100",
+        "notional_100k_ask": "100.2010",
+        "updated_at": "2026-09-12T00:15:00Z"
+      },
+      "market_status": "FIXTURE"
+    }
+  ]
+}
+

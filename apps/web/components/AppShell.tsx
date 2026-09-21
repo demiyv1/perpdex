@@ -1,0 +1,99 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
+import { LanguageToggle, useLanguage } from "./Language";
+
+const nav = [
+  { href: "/", zh: "研究总览", en: "Overview", mark: "总" },
+  { href: "/markets", zh: "市场观测", en: "Markets", mark: "市" },
+  { href: "/experiments/long-hold", zh: "长期成本对照", en: "Long-Hold Study", mark: "验" },
+  { href: "/listings", zh: "上市追踪", en: "Listings", mark: "上" },
+  { href: "/olp", zh: "OLP 监视器（测试）", en: "OLP Monitor (Test)", mark: "链", disabled: process.env.NEXT_PUBLIC_OLP_MONITOR_ENABLED !== "true" },
+  { href: "/cohorts", zh: "持仓队列", en: "Cohorts", mark: "仓", disabled: true },
+  { href: "/rolling", zh: "滚动 30 天", en: "Rolling 30D", mark: "滚", disabled: true },
+  { href: "/data-health", zh: "数据健康", en: "Data Health", mark: "健" },
+  { href: "/methodology", zh: "研究方法", en: "Methodology", mark: "法" },
+];
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const { pick } = useLanguage();
+  const pathname = usePathname();
+  const marketsIsLive = pathname === "/markets";
+  const overviewIsLive = pathname === "/";
+  const listingsIsLive = pathname === "/listings";
+  const experimentIsLive = pathname.startsWith("/experiments/long-hold");
+  const olpIsCurrent = pathname.startsWith("/olp");
+  const healthIsLive = pathname === "/data-health";
+  const methodologyIsCurrent = pathname === "/methodology";
+  const livePage = overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
+  const pageMode = overviewIsLive ? pick("实时总览", "Live overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
+  const pageStamp = methodologyIsCurrent ? "METHOD v2026-09-16" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
+  const bannerTitle = overviewIsLive
+    ? pick("研究总览已接入", "Research overview connected")
+    : marketsIsLive
+    ? pick("市场数据接入", "Market data connected")
+    : listingsIsLive
+      ? pick("上市发现事件已接入", "Listing discovery connected")
+    : experimentIsLive
+      ? pick("长期对照链路已接入", "Long-hold study connected")
+      : olpIsCurrent
+        ? pick("OLP 独立核验建设中", "Independent OLP verification in progress")
+      : healthIsLive
+        ? pick("生产健康数据已接入", "Production health connected")
+        : methodologyIsCurrent
+          ? pick("研究方法已同步", "Methodology synchronized")
+      : pick("演示数据", "Demo data");
+  const bannerText = overviewIsLive
+    ? pick("正在汇总 Swap 市场、长期对照实验与上市事件的生产只读数据 · 样本门槛未满足前不生成平台排名", "Aggregating production read-only Swap market, long-hold study and listing-event data · no venue ranking is produced before sample gates pass")
+    : marketsIsLive
+    ? pick("Markets 已接入 Variational 官方公开接口 · 实际模式以页面 DATA MODE 为准 · 跨平台研究结论仍受门禁约束", "Markets uses Variational's official public endpoint · DATA MODE identifies the active source · cross-venue conclusions remain gated")
+    : listingsIsLive
+      ? pick("正在读取生产事件账本 · 覆盖自 CarryScope 监测起点开始 · 首次发现不等于官方上市时间", "Reading the production event ledger · coverage begins at the CarryScope monitoring baseline · first seen is not an official listing timestamp")
+    : experimentIsLive
+      ? pick("正在使用服务器实时采集与持久化证据 · 已满足全部闸门的标的进入 VALIDATED_EXPERIMENT / ACTIVE · 新标的在未满足闸门时保持 PRESTART_CAPTURE", "Using live server collection and persisted evidence · fully gated assets enter VALIDATED_EXPERIMENT / ACTIVE · new assets remain PRESTART_CAPTURE until ready")
+      : olpIsCurrent
+        ? pick("Factory 历史回填、完整 Multicall 与链上 Transfer 对账通过前保持 BACKFILLING，不发布验证结论", "Remains BACKFILLING until Factory history, complete Multicall and on-chain transfer reconciliation pass")
+      : healthIsLive
+        ? pick("展示采集、时段核验与长期成本对照的实时运行状态 · 失败和陈旧数据会明确告警", "Live status for collection, schedule verification and the long-hold cost study · failures and stale data are surfaced explicitly")
+        : methodologyIsCurrent
+          ? pick("当前公开方法版本已包含 Swap rates / points 结算、正负现金流、不可变修正血缘、融资曲线与 CSV 审计口径", "The current public method covers Swap rates / points settlement, cashflow signs, immutable correction lineage, funding curves and CSV audit semantics")
+      : pick("冻结匿名 fixture · 非真实市场状态或研究结论 · 生产发布保持阻断", "Frozen anonymized fixture · not live market status or research conclusions · production publication remains blocked");
+  const bannerStatus = overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
+  return (
+    <div className="app-frame">
+      <aside className="sidebar">
+        <Link className="brand" href="/" aria-label={pick("CarryScope 研究总览", "CarryScope Research Overview")}>
+          <span className="brand-mark"><i /><b>CS</b></span>
+          <span><strong>CarryScope</strong><small>{pick("跨市场成本观测台", "Cross-Venue Cost Observatory")}</small></span>
+        </Link>
+        <nav aria-label={pick("主要导航", "Primary navigation")}>
+          {nav.map(({ href, zh, en, mark, disabled }) => {
+            const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+            if (disabled) return <span key={href} className="nav-disabled" aria-disabled="true" title={pick("待研究方法与生产门禁确定后上线", "Available after methodology and production gates are finalized")}><span className="nav-index">{mark}</span><span>{pick(zh, en)}</span><small>{pick("待上线", "Soon")}</small></span>;
+            return <Link href={href} key={href} className={active ? "active" : ""} aria-current={active ? "page" : undefined}><span className="nav-index">{mark}</span><span>{pick(zh, en)}</span></Link>;
+          })}
+        </nav>
+        <div className="sidebar-foot">
+          <span className="signal signal-warning" />
+          <div><small>RESEARCH MODE</small><strong>LIVE · GATED</strong></div>
+        </div>
+      </aside>
+      <main className="workspace">
+        <header className="topbar">
+          <div className="observation-line"><span className="scope-pulse" /><span>{pick("跨市场衍生品观测", "Cross-Venue Derivatives Observatory")}</span><i /></div>
+          <LanguageToggle />
+          <div className="top-meta"><span>UTC</span><span>{pageMode}</span><span className="mono">{pageStamp}</span></div>
+        </header>
+        <div className={`demo-banner ${livePage ? "live-banner" : ""}`} role="status">
+          <strong>{bannerTitle}</strong>
+          <span>{bannerText}</span>
+          <span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span>
+        </div>
+        <div className="page-content">{children}</div>
+        <footer>{pick("CarryScope 是独立研究项目，与 Variational 或 Hyperliquid 无隶属关系。所有时间均为 UTC。", "CarryScope is an independent research project and is not affiliated with Variational or Hyperliquid. All timestamps are UTC.")}</footer>
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,17 @@
+Defaults:auditor use_pty
+Defaults:auditor logfile="/var/log/carryscope-auditor-sudo.log"
+
+auditor ALL=(root) NOPASSWD: \
+    /usr/local/sbin/carryscope-audit-readonly "", \
+    /usr/local/sbin/carryscope-audit-readonly help, \
+    /usr/local/sbin/carryscope-audit-readonly -h, \
+    /usr/local/sbin/carryscope-audit-readonly --help, \
+    /usr/local/sbin/carryscope-audit-readonly overview, \
+    /usr/local/sbin/carryscope-audit-readonly ssh, \
+    /usr/local/sbin/carryscope-audit-readonly firewall, \
+    /usr/local/sbin/carryscope-audit-readonly services, \
+    /usr/local/sbin/carryscope-audit-readonly packages, \
+    /usr/local/sbin/carryscope-audit-readonly docker, \
+    /usr/local/sbin/carryscope-audit-readonly database, \
+    /usr/local/sbin/carryscope-audit-readonly secrets, \
+    /usr/local/sbin/carryscope-audit-readonly web
