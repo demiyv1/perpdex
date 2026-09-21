@@ -22,6 +22,7 @@ coverage/
 dist/
 backups/
 deploy-state/
+local-data/
 *.dump
 *.log
 .DS_Store

@@ -9,6 +9,7 @@ const nav = [
   { href: "/", zh: "研究总览", en: "Overview", mark: "总" },
   { href: "/markets", zh: "市场观测", en: "Markets", mark: "市" },
   { href: "/experiments/long-hold", zh: "长期成本对照", en: "Long-Hold Study", mark: "验" },
+  { href: "/buybacks", zh: "价值捕获", en: "Value Capture", mark: "购", disabled: process.env.NEXT_PUBLIC_BUYBACKS_ENABLED !== "true" },
   { href: "/listings", zh: "上市追踪", en: "Listings", mark: "上" },
   { href: "/olp", zh: "OLP 监视器（测试）", en: "OLP Monitor (Test)", mark: "链", disabled: process.env.NEXT_PUBLIC_OLP_MONITOR_ENABLED !== "true" },
   { href: "/cohorts", zh: "持仓队列", en: "Cohorts", mark: "仓", disabled: true },
@@ -20,6 +21,7 @@ const nav = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { pick } = useLanguage();
   const pathname = usePathname();
+  const buybacksIsCurrent = pathname === "/buybacks";
   const marketsIsLive = pathname === "/markets";
   const overviewIsLive = pathname === "/";
   const listingsIsLive = pathname === "/listings";
@@ -27,10 +29,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const olpIsCurrent = pathname.startsWith("/olp");
   const healthIsLive = pathname === "/data-health";
   const methodologyIsCurrent = pathname === "/methodology";
-  const livePage = overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
-  const pageMode = overviewIsLive ? pick("实时总览", "Live overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
-  const pageStamp = methodologyIsCurrent ? "METHOD v2026-09-16" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
-  const bannerTitle = overviewIsLive
+  const livePage = buybacksIsCurrent || overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
+  const pageMode = buybacksIsCurrent ? pick("每日价值捕获", "Daily value capture") : overviewIsLive ? pick("实时总览", "Live overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
+  const pageStamp = buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-16" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
+  const bannerTitle = buybacksIsCurrent ? pick("回购与协议金库", "Buybacks & protocol treasury") : overviewIsLive
     ? pick("研究总览已接入", "Research overview connected")
     : marketsIsLive
     ? pick("市场数据接入", "Market data connected")
@@ -45,7 +47,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         : methodologyIsCurrent
           ? pick("研究方法已同步", "Methodology synchronized")
       : pick("演示数据", "Demo data");
-  const bannerText = overviewIsLive
+  const bannerText = buybacksIsCurrent ? pick("逐日保存成交与原始证据 · 覆盖状态以各日期为准 · 不将余额或公告计入回购", "Daily executions and source evidence · check coverage for each date · balances and announcements are not purchases") : overviewIsLive
     ? pick("正在汇总 Swap 市场、长期对照实验与上市事件的生产只读数据 · 样本门槛未满足前不生成平台排名", "Aggregating production read-only Swap market, long-hold study and listing-event data · no venue ranking is produced before sample gates pass")
     : marketsIsLive
     ? pick("Markets 已接入 Variational 官方公开接口 · 实际模式以页面 DATA MODE 为准 · 跨平台研究结论仍受门禁约束", "Markets uses Variational's official public endpoint · DATA MODE identifies the active source · cross-venue conclusions remain gated")
@@ -60,7 +62,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         : methodologyIsCurrent
           ? pick("当前公开方法版本已包含 Swap rates / points 结算、正负现金流、不可变修正血缘、融资曲线与 CSV 审计口径", "The current public method covers Swap rates / points settlement, cashflow signs, immutable correction lineage, funding curves and CSV audit semantics")
       : pick("冻结匿名 fixture · 非真实市场状态或研究结论 · 生产发布保持阻断", "Frozen anonymized fixture · not live market status or research conclusions · production publication remains blocked");
-  const bannerStatus = overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
+  const bannerStatus = buybacksIsCurrent ? "DAILY / EVIDENCE" : overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
   return (
     <div className="app-frame">
       <aside className="sidebar">

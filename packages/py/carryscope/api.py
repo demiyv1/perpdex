@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from .buyback_store import BuybackReader
 from .config import get_settings
 from .fixtures import meta as fixture_meta
 from .formulas import netting_metrics
@@ -83,6 +84,55 @@ def api_get(path: str, **kwargs: Any) -> Callable[[Callable[..., Any]], Callable
         return function
 
     return decorator
+
+
+def _buyback_reader() -> BuybackReader:
+    if not settings.buybacks_enabled or not isinstance(repository, DatabaseRepository):
+        raise HTTPException(status_code=503, detail="BUYBACKS_NOT_ENABLED")
+    return BuybackReader(repository.engine)
+
+
+def _buyback_meta() -> dict[str, Any]:
+    return {
+        "data_mode": "live", "validation_status": "PROVIDER_REPORTED",
+        "notice": "Official API executions; coverage is provider-window coverage, not an independent chain audit.",
+        "methodology_version": "daily-buyback-evidence-v1",
+    }
+
+
+@api_get("/api/v1/buybacks", tags=["buybacks"])
+def buyback_overview(days: int = Query(7, ge=1, le=31)) -> JSONResponse:
+    return api_response(_buyback_reader().overview(days), meta=_buyback_meta())
+
+
+@api_get("/api/v1/value-capture", tags=["buybacks"])
+def value_capture_overview() -> JSONResponse:
+    from .value_capture import overview
+
+    _buyback_reader()
+    assert isinstance(repository, DatabaseRepository)
+    return api_response(overview(repository), meta={
+        "data_mode": "live", "validation_status": "PROVIDER_REPORTED",
+        "methodology_version": "value-capture-daily-v1",
+    })
+
+
+@api_get("/api/v1/buybacks/runs/{run_id}", tags=["buybacks"])
+def buyback_events(
+    run_id: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+) -> JSONResponse:
+    data = _buyback_reader().events(run_id, offset, limit)
+    if data is None:
+        raise HTTPException(status_code=404, detail="BUYBACK_RUN_NOT_FOUND")
+    return api_response(data, meta=_buyback_meta())
+
+
+@api_get("/api/v1/buybacks/evidence/{event_id}", tags=["buybacks"])
+def buyback_evidence(event_id: str) -> JSONResponse:
+    data = _buyback_reader().evidence(event_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="BUYBACK_EVIDENCE_NOT_FOUND")
+    return api_response(data, meta=_buyback_meta())
 
 
 def response_meta(sample_size: int | None = None) -> dict[str, Any]:

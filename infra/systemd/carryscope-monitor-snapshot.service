@@ -1,0 +1,15 @@
+[Unit]
+Description=Publish restricted CarryScope host status
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/carryscope-monitor-snapshot.py
+TimeoutStartSec=60
+Nice=15
+MemoryMax=128M
+CPUQuota=20%
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/carryscope-monitor
+ProtectHome=yes
+PrivateTmp=yes

@@ -1,0 +1,90 @@
+import json
+import os
+import subprocess
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from carryscope.buyback_aster import WALLET, capture_aster
+from carryscope.config import Settings
+from carryscope.models import Base, PlatformMetricDailySnapshot, ProtocolVaultDailySnapshot
+from carryscope.repository import DatabaseRepository
+from carryscope.value_capture import overview, per_billion
+
+
+def test_ratio_missing_invalid_and_negative_treasury_change():
+    assert per_billion("-500", "2000000000", aligned=True) == "-250.00000000"
+    for volume in (None, "0", "-1", "NaN", "Infinity"):
+        assert per_billion("10", volume, aligned=True) is None
+    assert per_billion("10", "100", aligned=False) is None
+
+
+def test_aster_saturation_private_and_rpc_errors():
+    day = date(2026, 9, 20)
+    start = int(datetime(2026, 9, 20, tzinfo=UTC).timestamp() * 1000)
+    fills = [{"symbol": "ASTERUSDT", "side": "BUY", "price": "0.7", "qty": "10",
+              "time": start + i * 1000} for i in range(1001)]
+    privacy = "disabled"
+
+    def handle(request):
+        body = json.loads(request.content)
+        address, _, lo, hi, _ = body["params"]
+        assert address == WALLET
+        return httpx.Response(200, json={"id": body["id"], "result": {
+            "address": address, "startTime": lo, "endTime": hi, "accountPrivacy": privacy,
+            "fills": [f for f in fills if lo <= f["time"] <= hi][:1000]}})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        result = capture_aster(client, day, now=datetime(2026, 9, 22, tzinfo=UTC))
+        assert result["status"] == "COMPLETE"
+        assert result["summary"]["purchase_count"] == 1001
+        assert result["summary"]["payment"] == "7007.0"
+        privacy = "enabled"
+        assert capture_aster(client, day)["status"] == "PARTIAL"
+        with pytest.raises(ValueError, match="closed UTC"):
+            capture_aster(client, day, now=datetime(2026, 9, 20, tzinfo=UTC))
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"error": {}}))) as client:
+        with pytest.raises(ValueError, match="RPC error"):
+            capture_aster(client, day)
+
+
+def test_four_platform_window_and_var_alignment(tmp_path):
+    url = f"sqlite:///{tmp_path / 'metrics.db'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    with Session(engine) as session, session.begin():
+        for day, balance, hour in [(18, 1000, 13), (19, 1500, 0), (20, 2000, 0), (21, 1900, 0)]:
+            session.add(ProtocolVaultDailySnapshot(id=f"v{day}",
+                snapshot_date_utc=datetime(2026, 9, day, tzinfo=UTC),
+                retrieved_at=datetime(2026, 9, day, hour, 0, 15, tzinfo=UTC),
+                balance_usdc=balance, source_block_number=day, wallet_address="wallet",
+                token_contract="usdc", chain="arbitrum", source="test", data_quality="PASS",
+                calculation_version="v1"))
+            session.add(PlatformMetricDailySnapshot(id=f"m{day}",
+                snapshot_date_utc=datetime(2026, 9, day, tzinfo=UTC),
+                retrieved_at=datetime(2026, 9, day, 0, 0, 14, tzinfo=UTC),
+                total_volume_24h_usd=1_000_000_000, user_open_interest_usd=1,
+                market_count=1, source_content_hash="hash", source="test", data_quality="PASS",
+                calculation_version="v1"))
+    repository = DatabaseRepository(Settings(database_url=url, data_mode="live"))
+    result = overview(repository, today=date(2026, 9, 22))
+    assert len(result["platforms"]) == 4
+    assert all(len(p["series"]) == 30 for p in result["platforms"])
+    var = {p["day"]: p for p in result["platforms"][3]["series"]}
+    assert var["2026-09-18"]["per_billion"] is None
+    assert float(var["2026-09-19"]["per_billion"]) == 500
+    assert float(var["2026-09-20"]["per_billion"]) == -100
+    assert var["2026-09-21"]["capture"] is None
+
+
+@pytest.mark.parametrize("command", ["id", "status; id", "status\nid", "cat /etc/passwd", "internal-sftp", "status --help"])
+def test_monitor_rejects_unapproved_commands(command):
+    script = Path(__file__).parents[1] / "infra/security/carryscope-monitor-read"
+    result = subprocess.run(["/bin/sh", str(script)], capture_output=True,
+                            env={**os.environ, "SSH_ORIGINAL_COMMAND": command})
+    assert result.returncode == 64
+    assert result.stdout == b""
