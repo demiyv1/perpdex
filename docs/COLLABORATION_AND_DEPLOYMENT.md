@@ -11,6 +11,14 @@
 
 ## Contributor workflow
 
+Before opening a new pull request, verify a recoverable backup of the current
+stable production release. Record the deployed source SHA (and any source drift),
+image identifiers, migration revision, database backup timestamp/location/checksum,
+and isolated restore result. Keep secrets and dumps outside Git. A tag of `main`
+alone does not establish a production backup. Local development and tests can
+proceed while this evidence is pending; read-only auditor access must not be used
+to run backup, restore, or deployment operations.
+
 ```bash
 git switch main
 git pull --ff-only origin main

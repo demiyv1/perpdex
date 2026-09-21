@@ -378,12 +378,12 @@ def protocol_vault(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
     )
     if settings.data_mode == "live":
         meta["notice"] = (
-            "协议金库（净收入）为产品标签；底层指标是指定地址的 Arbitrum "
+            "协议金库余额是指定地址的 Arbitrum "
             "原生 USDC 日余额，不等同于会计净收入。"
         )
     return api_response(
         {
-            "label": "协议金库（净收入）",
+            "label": "协议金库余额",
             "metric_definition": "ARBITRUM_NATIVE_USDC_WALLET_BALANCE",
             "accounting_income": False,
             "scope_notice": (
