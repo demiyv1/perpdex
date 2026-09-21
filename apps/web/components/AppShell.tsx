@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { LanguageToggle, useLanguage } from "./Language";
 
+import { NavIcon } from "./NavIcon";
+
 const nav = [
   { href: "/", zh: "研究总览", en: "Overview", mark: "总" },
   { href: "/markets", zh: "市场观测", en: "Markets", mark: "市" },
@@ -64,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       : pick("冻结匿名 fixture · 非真实市场状态或研究结论 · 生产发布保持阻断", "Frozen anonymized fixture · not live market status or research conclusions · production publication remains blocked");
   const bannerStatus = buybacksIsCurrent ? "DAILY / EVIDENCE" : overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
   return (
-    <div className="app-frame">
+    <div className="app-frame studio-shell">
       <aside className="sidebar">
         <Link className="brand" href="/" aria-label={pick("CarryScope 研究总览", "CarryScope Research Overview")}>
           <span className="brand-mark"><i /><b>CS</b></span>
@@ -73,8 +75,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <nav aria-label={pick("主要导航", "Primary navigation")}>
           {nav.map(({ href, zh, en, mark, disabled }) => {
             const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
-            if (disabled) return <span key={href} className="nav-disabled" aria-disabled="true" title={pick("待研究方法与生产门禁确定后上线", "Available after methodology and production gates are finalized")}><span className="nav-index">{mark}</span><span>{pick(zh, en)}</span><small>{pick("待上线", "Soon")}</small></span>;
-            return <Link href={href} key={href} className={active ? "active" : ""} aria-current={active ? "page" : undefined}><span className="nav-index">{mark}</span><span>{pick(zh, en)}</span></Link>;
+            if (disabled) return <span key={href} className="nav-disabled" aria-disabled="true" title={pick("待研究方法与生产门禁确定后上线", "Available after methodology and production gates are finalized")}><span className="nav-index"><NavIcon mark={mark} /></span><span>{pick(zh, en)}</span><small>{pick("待上线", "Soon")}</small></span>;
+            return <Link href={href} key={href} className={active ? "active" : ""} aria-current={active ? "page" : undefined}><span className="nav-index"><NavIcon mark={mark} /></span><span>{pick(zh, en)}</span></Link>;
           })}
         </nav>
         <div className="sidebar-foot">
@@ -88,11 +90,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <LanguageToggle />
           <div className="top-meta"><span>UTC</span><span>{pageMode}</span><span className="mono">{pageStamp}</span></div>
         </header>
-        <div className={`demo-banner ${livePage ? "live-banner" : ""}`} role="status">
+        <details className={`demo-banner ${livePage ? "live-banner" : ""}`}><summary><span className="source-dot" />{pick("数据状态与口径", "Data status & scope")}<strong>{bannerTitle}</strong><span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span></summary><div className="source-details" role="status">
           <strong>{bannerTitle}</strong>
           <span>{bannerText}</span>
-          <span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span>
-        </div>
+          </div></details>
         <div className="page-content">{children}</div>
         <footer>{pick("CarryScope 是独立研究项目，与 Variational 或 Hyperliquid 无隶属关系。所有时间均为 UTC。", "CarryScope is an independent research project and is not affiliated with Variational or Hyperliquid. All timestamps are UTC.")}</footer>
       </main>

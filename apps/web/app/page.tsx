@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { Panel } from "@/components/UI";
 import { useLanguage } from "@/components/Language";
 import { RecentListingEvents } from "@/components/ListingTracker";
@@ -9,7 +11,7 @@ export default function HomePage() {
   const { pick } = useLanguage();
   return <>
     <section className="overview-hero">
-      <div className="hero-copy"><span>{pick("CarryScope 研究总览", "CarryScope Research Overview")}</span><h1><span>{pick("看见长期持有成本", "See long-hold costs")}</span><span>{pick("如何随时间生长", "evolve through time")}</span></h1><p>{pick("持续观察 Variational Swap 的自然净额、上市变化，以及同底层跨平台持有成本的证据完整性。", "Continuously observe Variational Swap netting, listing changes and the evidence quality of same-underlying cross-venue holding costs.")}</p></div>
+      <div className="hero-copy"><span>{pick("CarryScope 研究总览", "CarryScope Research Overview")}</span><h1><span>{pick("看见长期持有成本", "See long-hold costs")}</span><span>{pick("如何随时间生长", "evolve through time")}</span></h1><p>{pick("持续观察 Variational Swap 的自然净额、上市变化，以及同底层跨平台持有成本的证据完整性。", "Continuously observe Variational Swap netting, listing changes and the evidence quality of same-underlying cross-venue holding costs.")}</p><div className="hero-actions">{process.env.NEXT_PUBLIC_BUYBACKS_ENABLED === "true" && <Link href="/buybacks">{pick("探索价值捕获", "Explore value capture")} <span>↗</span></Link>}<Link href="/markets">{pick("浏览市场", "Browse markets")} <span>→</span></Link></div></div>
       <div className="scope-field" aria-hidden="true"><div className="scope-axis" /><div className="scope-wave"><i /><i /><i /><i /><i /><i /><i /><i /></div><span>{pick("观察窗口", "Observation window")}</span><strong>{pick("持续运行", "Continuous")}</strong><small>UTC · evidence first</small></div>
     </section>
     <ResearchOverview />
