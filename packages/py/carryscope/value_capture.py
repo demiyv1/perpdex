@@ -40,12 +40,17 @@ PLATFORMS = [
         "variational",
         "VAR",
         "USDC",
-        "NO_OFFICIAL_BUYBACK_PROGRAM",
-        "https://docs.variational.io/omni/about-omni",
+        "EXPERIMENTAL_TREASURY_30_PERCENT_REFERENCE",
+        "https://docs.variational.io/omni/the-omni-liquidity-provider-olp",
     ),
 ]
 
 WINDOW_DAYS = 90
+VARIATIONAL_REFERENCE_RATE = Decimal("0.30")
+VARIATIONAL_REFERENCE_BASIS = "POSITIVE_DAILY_TREASURY_CHANGE_X_30_PERCENT"
+VARIATIONAL_REFERENCE_NOTE = (
+    "Variational 未发币，当前数据采用官方早前 30% 回购作为参考口径"
+)
 
 
 def per_billion(capture: str | None, volume: str | None, *, aligned: bool) -> str | None:
@@ -109,6 +114,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 ProtocolVolumeDailySnapshot.status,
                 ProtocolVolumeDailySnapshot.volume_24h_usd,
                 ProtocolVolumeDailySnapshot.captured_at,
+                ProtocolVolumeDailySnapshot.source_evidence,
                 ProtocolVolumeDailySnapshot.reason,
             )
             .where(
@@ -122,14 +128,14 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
         ).all()
     buybacks = _best_attempts(buyback_rows)
     volumes = _best_attempts(volume_rows)
-    vault_by_date = {
-        row["snapshot_date_utc"][:10]: row for row in repository.protocol_vault_history(365)
-    }
+    vault_history = repository.protocol_vault_history(365)
+    vault_by_date = {row["snapshot_date_utc"][:10]: row for row in vault_history}
     legacy_variational_volume = {
         row["snapshot_date_utc"][:10]: row
         for row in repository.platform_metric_history(WINDOW_DAYS)
     }
     platforms = []
+    variational_business_series: list[dict[str, Any]] = []
     for platform, token, unit, kind, source in PLATFORMS:
         verified_total = Decimal(0)
         verified_days = 0
@@ -157,14 +163,22 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     volume = legacy["total_volume_24h_usd"]
                     volume_at = legacy["retrieved_at"]
             balance = None
+            treasury_change = None
             if platform == "variational":
                 end_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
-                vault = vault_by_date.get(end_day)
-                balance = vault["balance_usdc"] if vault else None
+                start_vault = vault_by_date.get(day)
+                end_vault = vault_by_date.get(end_day)
+                balance = end_vault["balance_usdc"] if end_vault else None
+                if start_vault and end_vault:
+                    change = Decimal(end_vault["balance_usdc"]) - Decimal(
+                        start_vault["balance_usdc"]
+                    )
+                    treasury_change = str(change)
+                    amount = str(max(change, Decimal(0)) * VARIATIONAL_REFERENCE_RATE)
             if platform == "lighter":
                 reason = "BUYBACK_EXECUTIONS_UNAVAILABLE"
             elif platform == "variational":
-                reason = "NO_OFFICIAL_BUYBACK_PROGRAM"
+                reason = "VARIATIONAL_PRE_TGE_30_PERCENT_REFERENCE"
             elif run is None:
                 reason = "BUYBACK_NOT_CAPTURED"
             elif volume is None:
@@ -178,15 +192,76 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     "balance": balance,
                     "volume": volume,
                     "per_billion": per_billion(amount, volume, aligned=True),
-                    "coverage": run.status if run else "UNKNOWN",
+                    "coverage": (
+                        "PARTIAL"
+                        if platform == "variational" and amount is not None
+                        else run.status if run else "UNKNOWN"
+                    ),
                     "volume_coverage": volume_row.status if volume_row else "UNKNOWN",
                     "run_id": run.id if run else None,
-                    "captured_at": _stamp(run.created_at) if run else volume_at,
+                    "captured_at": (
+                        end_vault["retrieved_at"]
+                        if platform == "variational" and end_vault
+                        else _stamp(run.created_at) if run else volume_at
+                    ),
                     "volume_captured_at": volume_at,
                     "reason": reason,
-                    "estimated": False,
+                    "estimated": platform == "variational" and amount is not None,
                 }
             )
+            if platform == "variational":
+                subtotals = (
+                    (volume_row.source_evidence or {}).get("business_subtotals", {})
+                    if volume_row
+                    else {}
+                )
+                perp_volume = subtotals.get("perp_volume_24h_usd")
+                swap_volume = subtotals.get("swap_volume_24h_usd")
+                perp_reference = None
+                swap_reference = None
+                if amount is not None and perp_volume is not None and swap_volume is not None:
+                    perp_decimal = Decimal(str(perp_volume))
+                    swap_decimal = Decimal(str(swap_volume))
+                    total_business_volume = perp_decimal + swap_decimal
+                    if total_business_volume > 0:
+                        reference_decimal = Decimal(amount)
+                        perp_reference = str(
+                            reference_decimal * perp_decimal / total_business_volume
+                        )
+                        swap_reference = str(
+                            reference_decimal * swap_decimal / total_business_volume
+                        )
+                variational_business_series.append(
+                    {
+                        "day": day,
+                        "perp_volume": str(perp_volume) if perp_volume is not None else None,
+                        "swap_volume": str(swap_volume) if swap_volume is not None else None,
+                        "perp_reference_capture": perp_reference,
+                        "swap_reference_capture": swap_reference,
+                        "total_reference_capture": amount,
+                        "treasury_change": treasury_change,
+                        "coverage": (
+                            "PARTIAL"
+                            if amount is not None
+                            and perp_volume is not None
+                            and swap_volume is not None
+                            else "UNKNOWN"
+                        ),
+                        "reason": "VARIATIONAL_PRE_TGE_30_PERCENT_REFERENCE",
+                    }
+                )
+        cumulative_buyback = str(verified_total) if verified_days > 0 else None
+        cumulative_days = verified_days
+        cumulative_since = first_capture_day
+        cumulative_basis = "COMPLETE_CAPTURED_UTC_DAYS_ONLY"
+        if platform == "variational" and vault_history:
+            latest_vault = vault_history[-1]
+            cumulative_buyback = str(
+                Decimal(latest_vault["balance_usdc"]) * VARIATIONAL_REFERENCE_RATE
+            )
+            cumulative_days = sum(row["capture"] is not None for row in series)
+            cumulative_since = latest_vault["snapshot_date_utc"][:10]
+            cumulative_basis = "LATEST_TREASURY_BALANCE_X_30_PERCENT_REFERENCE"
         platforms.append(
             {
                 "id": platform,
@@ -197,10 +272,10 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 "series": series,
                 "available_days": sum(row["capture"] is not None for row in series),
                 "volume_available_days": sum(row["volume"] is not None for row in series),
-                "cumulative_buyback": str(verified_total) if verified_days > 0 else None,
-                "cumulative_verified_days": verified_days,
-                "cumulative_since": first_capture_day,
-                "cumulative_basis": "COMPLETE_CAPTURED_UTC_DAYS_ONLY",
+                "cumulative_buyback": cumulative_buyback,
+                "cumulative_verified_days": cumulative_days,
+                "cumulative_since": cumulative_since,
+                "cumulative_basis": cumulative_basis,
             }
         )
     return {
@@ -208,5 +283,12 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
         "schedule": "00:10 UTC",
         "volume_window": "TRAILING_24H_SAMPLED_AFTER_UTC_BOUNDARY",
         "platforms": platforms,
-        "methodology_version": "value-capture-daily-v4",
+        "variational_business": {
+            "reference_rate": str(VARIATIONAL_REFERENCE_RATE),
+            "reference_basis": VARIATIONAL_REFERENCE_BASIS,
+            "reference_note": VARIATIONAL_REFERENCE_NOTE,
+            "allocation_basis": "DAILY_VOLUME_SHARE",
+            "series": variational_business_series,
+        },
+        "methodology_version": "value-capture-daily-v5",
     }

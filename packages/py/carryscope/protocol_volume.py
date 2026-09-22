@@ -140,12 +140,30 @@ def fetch_variational_volume(
     payload = _json(client.get(endpoint))
     if not isinstance(payload, dict):
         raise ValueError("unexpected Variational metadata response")
+    listings = payload.get("listings")
+    if not isinstance(listings, list) or not all(isinstance(row, dict) for row in listings):
+        raise ValueError("unexpected Variational listings response")
+    with localcontext() as context:
+        context.prec = 80
+        swap_volume = Decimal(0)
+        perp_volume = Decimal(0)
+        for listing in listings:
+            amount = _decimal(listing.get("volume_24h"), field="listings.volume_24h")
+            if str(listing.get("name", "")).startswith("Swap on "):
+                swap_volume += amount
+            else:
+                perp_volume += amount
     return VolumeObservation(
         platform="variational",
         volume_24h_usd=_decimal(payload.get("total_volume_24h"), field="total_volume_24h"),
         source=VARIATIONAL_SOURCE,
         evidence={
             "endpoint": endpoint,
+            "business_subtotals": {
+                "perp_volume_24h_usd": str(perp_volume),
+                "swap_volume_24h_usd": str(swap_volume),
+            },
+            "classification_basis": "SWAP_NAME_PREFIX_ELSE_PERP",
             "window": "TRAILING_24H_SAMPLED_AFTER_UTC_BOUNDARY",
             "methodology_version": METHOD,
         },

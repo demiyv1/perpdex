@@ -6,6 +6,7 @@ import { formatDecimal } from "@/lib/formatDecimal";
 import { CaptureVolumeTrend } from "./CaptureVolumeTrend";
 import { useLanguage } from "./Language";
 import { useCaptureData } from "./useCaptureData";
+import { PerBillionComparisonTrend, VariationalBusinessTrend } from "./ValueCaptureComparisonCharts";
 import styles from "./ValueCaptureOverview.module.css";
 
 const names: Record<string, string> = {
@@ -15,7 +16,7 @@ const sources: Record<DexId, string> = {
   hyperliquid: "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees",
   aster: "https://docs.asterdex.com/usdaster-token/tokenomics",
   lighter: "https://docs.lighter.xyz/about-lighter/lit-utility",
-  variational: "https://docs.variational.io/omni/about-omni",
+  variational: "https://docs.variational.io/omni/the-omni-liquidity-provider-olp",
 };
 
 function emptyPlatform(id: DexId): CapturePlatform {
@@ -24,7 +25,7 @@ function emptyPlatform(id: DexId): CapturePlatform {
     id,
     token: dex.symbol,
     unit: id === "aster" ? "USDT" : "USDC",
-    kind: id === "variational" ? "NO_OFFICIAL_BUYBACK_PROGRAM" : id === "lighter" ? "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS" : "OFFICIAL_BUYBACK",
+    kind: id === "variational" ? "EXPERIMENTAL_TREASURY_30_PERCENT_REFERENCE" : id === "lighter" ? "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS" : "OFFICIAL_BUYBACK",
     source: sources[id],
     series: [],
     available_days: 0,
@@ -37,9 +38,9 @@ function emptyPlatform(id: DexId): CapturePlatform {
 }
 
 function reasonText(platform: CapturePlatform, pick: (zh: string, en: string) => string) {
-  if (platform.kind === "NO_OFFICIAL_BUYBACK_PROGRAM") return pick(
-    "官方资料尚未公布已运行的回购机制；不得以金库余额变化代替回购金额。",
-    "Official materials do not document a live buyback program. Treasury changes are not treated as buybacks.",
+  if (platform.kind === "EXPERIMENTAL_TREASURY_30_PERCENT_REFERENCE") return pick(
+    "Variational 未发币，当前数据采用官方早前 30% 回购作为参考口径。该值为实验性估算，不代表真实回购成交。",
+    "Variational is pre-TGE. The current data uses the earlier official 30% buyback reference. This is an experimental estimate, not an executed buyback.",
   );
   if (platform.kind === "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS") return pick(
     "官方确认每日 TWAP 回购，但公开账户历史目前不可读取；累计回购保持 N/A。",
@@ -57,11 +58,11 @@ function reasonText(platform: CapturePlatform, pick: (zh: string, en: string) =>
 
 export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}) {
   const { pick } = useLanguage();
-  const { platforms, error, loading } = useCaptureData();
+  const { platforms, variationalBusiness, error, loading } = useCaptureData();
   const expected = platformId ? dexes.filter(dex => dex.id === platformId) : dexes;
   const visible = expected.map(dex => platforms.find(platform => platform.id === dex.id) ?? emptyPlatform(dex.id));
   return <section className={styles.root}>
-    {!platformId && <header className={styles.heading}><div><span className={styles.eyebrow}>PROTOCOL INTELLIGENCE</span><h1>{pick("价值捕获", "Value capture")}</h1><p>{pick("按官方回购机制记录已核验回购，并在每日 UTC 边界保存 24H 成交额。", "Verified buybacks from official mechanisms, paired with trailing 24-hour volume at each UTC boundary.")}</p></div><span className={styles.daily}>{pick("每日更新", "DAILY UPDATE")}<b>00:10 UTC</b></span></header>}
+    {!platformId && <header className={styles.heading}><div><span className={styles.eyebrow}>PROTOCOL INTELLIGENCE</span><h1>{pick("价值捕获", "Value capture")}</h1><p>{pick("按官方机制记录已核验回购；Variational 采用清晰标注的实验性参考口径，并在每日 UTC 边界保存 24H 成交额。", "Verified buybacks follow official mechanisms; Variational uses a clearly labeled experimental reference, paired with trailing 24-hour volume at each UTC boundary.")}</p></div><span className={styles.daily}>{pick("每日更新", "DAILY UPDATE")}<b>00:10 UTC</b></span></header>}
     <div className={styles.statusRow}><span>{pick("统计窗口", "Window")}: 90D {pick("滚动", "rolling")}</span><span>{pick("成交额口径", "Volume basis")}: {pick("UTC 边界滚动 24H", "Trailing 24H at UTC boundary")}</span><span className={styles.autoState}>{loading ? pick("读取中…", "Loading…") : pick("每日自动更新", "Automatic daily update")}</span></div>
     {error && <p role="alert" className={styles.warning}>{pick("数据读取失败；页面保留上一次成功结果。", "Refresh failed; the last successful result is retained.")}</p>}
     <div className={`${styles.platforms} ${platformId ? styles.singlePlatform : ""}`}>
@@ -70,10 +71,10 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
         const accent = dex?.color ?? "#9da9bd";
         return <article key={platform.id} style={{ "--capture-accent": accent } as CSSProperties}>
           <span className={styles.platformName}><i>{dex?.mark ?? platform.token.slice(0, 1)}</i>{names[platform.id]} <small>{platform.token}</small></span>
-          <span className={styles.cardLabel}>{pick("已核验累计回购", "Verified cumulative buyback")}</span>
+          <span className={styles.cardLabel}>{platform.id === "variational" ? pick("参考回购额度（30%）", "Reference buyback value (30%)") : pick("已核验累计回购", "Verified cumulative buyback")}</span>
           <strong>{formatDecimal(platform.cumulative_buyback)} <small>{platform.unit}</small></strong>
-          <p>{platform.cumulative_since ? `${platform.cumulative_since} → UTC` : pick("暂无可核验累计值", "No verified cumulative value")}</p>
-          <div><span>{platform.cumulative_verified_days} {pick("个完整回购日", "complete buyback days")}</span><span>{platform.volume_available_days}/90 {pick("个成交额日", "volume days")}</span></div>
+          <p>{platform.cumulative_since ? platform.id === "variational" ? `${platform.cumulative_since} UTC · ${pick("金库余额 × 30%", "treasury balance × 30%")}` : `${platform.cumulative_since} → UTC` : pick("暂无可核验累计值", "No verified cumulative value")}</p>
+          <div><span>{platform.cumulative_verified_days} {platform.id === "variational" ? pick("个参考日", "reference days") : pick("个完整回购日", "complete buyback days")}</span><span>{platform.volume_available_days}/90 {pick("个成交额日", "volume days")}</span></div>
         </article>;
       })}
     </div>
@@ -84,13 +85,25 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
         const latestVolume = [...platform.series].reverse().find(point => point.volume != null);
         const latestBuyback = [...platform.series].reverse().find(point => point.capture != null);
         return <article className={styles.chartCard} key={platform.id} style={{ "--capture-accent": dex?.color ?? accent } as CSSProperties}>
-          <header><div><span className={styles.eyebrow}>{platform.kind.replaceAll("_", " ")}</span><h2>{names[platform.id]}</h2></div><a href={platform.source} target="_blank" rel="noreferrer">{pick("官方口径", "Official method")} ↗</a></header>
-          <div className={styles.chartMetrics}><div><label>{pick("最新 24H 成交额", "Latest 24H volume")}</label><strong>{formatDecimal(latestVolume?.volume)} <small>USD</small></strong><span>{latestVolume?.day ?? "—"} UTC</span></div><div><label>{pick("最新日回购", "Latest daily buyback")}</label><strong>{formatDecimal(latestBuyback?.capture)} <small>{platform.unit}</small></strong><span>{latestBuyback?.day ?? "—"} UTC</span></div></div>
-          <CaptureVolumeTrend points={platform.series} unit={platform.unit} label={names[platform.id]} accent={accent} />
+          <header><div><span className={styles.eyebrow}>{platform.kind.replaceAll("_", " ")}</span><h2>{names[platform.id]}</h2></div><a href={platform.source} target="_blank" rel="noreferrer">{platform.id === "variational" ? pick("官方金库口径", "Official treasury basis") : pick("官方口径", "Official method")} ↗</a></header>
+          <div className={styles.chartMetrics}><div><label>{pick("最新 24H 成交额", "Latest 24H volume")}</label><strong>{formatDecimal(latestVolume?.volume)} <small>USD</small></strong><span>{latestVolume?.day ?? "—"} UTC</span></div><div><label>{platform.id === "variational" ? pick("最新日参考价值", "Latest daily reference value") : pick("最新日回购", "Latest daily buyback")}</label><strong>{latestBuyback?.estimated ? "≈ " : ""}{formatDecimal(latestBuyback?.capture)} <small>{platform.unit}</small></strong><span>{latestBuyback?.day ?? "—"} UTC</span></div></div>
+          <CaptureVolumeTrend points={platform.series} unit={platform.unit} label={names[platform.id]} accent={accent} captureLabel={platform.id === "variational" ? pick("每日参考价值", "Daily reference value") : undefined} />
           <p className={styles.note}>{reasonText(platform, pick)}</p>
         </article>;
       })}
     </div>
+    {!platformId && <article className={`${styles.chartCard} ${styles.comparisonCard}`}>
+      <header><div><span className={styles.eyebrow}>NORMALIZED VALUE CAPTURE</span><h2>{pick("每 1B 成交额产生回购价值", "Value captured per USD 1B traded")}</h2></div><span className={styles.sourceBadge}>{pick("90D 对比", "90D comparison")}</span></header>
+      <p className={styles.chartIntro}>{pick("按同一 UTC 日的回购额或参考价值 ÷ 24H 成交额 × 10 亿美元计算；所有平台置于同一图表。", "Calculated from same-day buyback or reference value ÷ trailing 24H volume × USD 1 billion, with all protocols shown together.")}</p>
+      <PerBillionComparisonTrend platforms={visible} />
+      <p className={styles.note}>{pick("Variational 线为实验性参考值；USDC 与 USDT 保留原币单位，未假设稳定币永久等于 1 美元。", "The Variational line is an experimental reference. USDC and USDT retain native units; permanent USD parity is not assumed.")}</p>
+    </article>}
+    {(!platformId || platformId === "variational") && <article className={`${styles.chartCard} ${styles.comparisonCard}`}>
+      <header><div><span className={styles.eyebrow}>VARIATIONAL BUSINESS MIX</span><h2>{pick("Perp / Swap 成交额与参考价值", "Perp / Swap volume and reference value")}</h2></div><span className={`${styles.sourceBadge} ${styles.experimentalBadge}`}>{pick("实验性参考", "Experimental")}</span></header>
+      <p className={styles.chartIntro}>{pick("每日参考价值按 Perp 与 Swap 当日成交额占比分配，用于观察两类业务的价值捕获贡献，不代表实际分账或真实回购。", "Daily reference value is allocated by Perp and Swap volume share to study business contribution; it is not an observed distribution or executed buyback.")}</p>
+      <VariationalBusinessTrend data={variationalBusiness} />
+      <p className={`${styles.note} ${styles.referenceNote}`}>{pick("Variational 未发币，当前数据采用官方早前 30% 回购作为参考口径。", "Variational is pre-TGE. The current data uses the earlier official 30% buyback reference.")}</p>
+    </article>}
     <p className={styles.footnote}>{pick("成交额为每日 00:10 UTC 附近采样的官方滚动 24H 数值，不等同精确的自然日成交额。稳定币按原币单位展示，不默认假设与美元恒定等值。", "Volume is the official trailing-24h value sampled near 00:10 UTC, not an exact calendar-day total. Stablecoins retain their native units; USD parity is not assumed.")}</p>
   </section>;
 }

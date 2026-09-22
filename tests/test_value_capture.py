@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -92,12 +93,18 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
             id="a1", platform="aster", day_utc="2026-09-20", status="COMPLETE",
             summary={"payment": "75.25"}, source_evidence={}, event_ids=[]))
         for platform in ("hyperliquid", "aster", "lighter", "variational"):
+            evidence = {}
+            if platform == "variational":
+                evidence = {"business_subtotals": {
+                    "perp_volume_24h_usd": "750000000",
+                    "swap_volume_24h_usd": "250000000",
+                }}
             session.add(ProtocolVolumeDailySnapshot(
                 id=f"p-{platform}", platform=platform, day_utc="2026-09-20",
                 status="COMPLETE", volume_24h_usd=1_000_000_000,
                 captured_at=datetime(2026, 9, 21, 0, 10, tzinfo=UTC),
-                source="test", source_evidence={}))
-        for day, balance, hour in [(18, 1000, 13), (19, 1500, 0), (20, 2000, 0), (21, 1900, 0)]:
+                source="test", source_evidence=evidence))
+        for day, balance, hour in [(18, 1000, 13), (19, 2000, 0), (20, 1900, 0), (21, 2500, 0)]:
             session.add(ProtocolVaultDailySnapshot(id=f"v{day}",
                 snapshot_date_utc=datetime(2026, 9, day, tzinfo=UTC),
                 retrieved_at=datetime(2026, 9, day, hour, 0, 15, tzinfo=UTC),
@@ -118,14 +125,24 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
     assert result["platforms"][0]["cumulative_buyback"] == "125.5"
     assert result["platforms"][1]["cumulative_buyback"] == "75.25"
     assert result["platforms"][2]["cumulative_buyback"] is None
-    assert result["platforms"][3]["cumulative_buyback"] is None
+    assert Decimal(result["platforms"][3]["cumulative_buyback"]) == Decimal("750")
     assert all(p["volume_available_days"] >= 1 for p in result["platforms"])
     var = {p["day"]: p for p in result["platforms"][3]["series"]}
     assert var["2026-09-20"]["volume"] == "1000000000.000000000000000000"
-    assert all(row["per_billion"] is None for row in var.values())
-    assert all(row["reason"] == "NO_OFFICIAL_BUYBACK_PROGRAM" for row in var.values())
-    assert float(var["2026-09-20"]["balance"]) == 1900
+    assert Decimal(var["2026-09-20"]["capture"]) == Decimal("180")
+    assert Decimal(var["2026-09-20"]["per_billion"]) == Decimal("180")
+    assert var["2026-09-20"]["reason"] == "VARIATIONAL_PRE_TGE_30_PERCENT_REFERENCE"
+    assert var["2026-09-20"]["estimated"] is True
+    assert float(var["2026-09-20"]["balance"]) == 2500
+    assert Decimal(var["2026-09-19"]["capture"]) == Decimal("0")
     assert var["2026-09-21"]["capture"] is None
+    business = {row["day"]: row for row in result["variational_business"]["series"]}
+    point = business["2026-09-20"]
+    assert Decimal(point["perp_volume"]) == Decimal("750000000")
+    assert Decimal(point["swap_volume"]) == Decimal("250000000")
+    assert Decimal(point["perp_reference_capture"]) == Decimal("135")
+    assert Decimal(point["swap_reference_capture"]) == Decimal("45")
+    assert result["variational_business"]["reference_rate"] == "0.30"
 
 
 @pytest.mark.parametrize("command", ["id", "status; id", "status\nid", "cat /etc/passwd", "internal-sftp", "status --help"])

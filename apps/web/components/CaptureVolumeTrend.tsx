@@ -19,8 +19,8 @@ function linePath(values: Array<number | null>, x: (index: number) => number, y:
   return segments.join(" ");
 }
 
-export function CaptureVolumeTrend({ points, unit, label, accent }: {
-  points: CapturePoint[]; unit: string; label: string; accent: string;
+export function CaptureVolumeTrend({ points, unit, label, accent, captureLabel: captureLabelOverride }: {
+  points: CapturePoint[]; unit: string; label: string; accent: string; captureLabel?: string;
 }) {
   const { pick } = useLanguage();
   const ref = useRef<HTMLDivElement>(null);
@@ -47,8 +47,9 @@ export function CaptureVolumeTrend({ points, unit, label, accent }: {
     : Array.from({ length: tickCount }, (_, index) =>
         Math.round(index * (points.length - 1) / Math.max(1, tickCount - 1)),
       );
+  const captureLabel = captureLabelOverride ?? pick("每日回购金额", "Daily buyback");
   return <div ref={ref} className="capture-volume-trend">
-    <div className="capture-volume-legend"><span><i style={{ background: "#77a8ff" }} />{pick("24H 成交额", "24H volume")} · USD</span><span><i style={{ background: accent }} />{pick("每日回购金额", "Daily buyback")} · {unit}</span></div>
+    <div className="capture-volume-legend"><span><i style={{ background: "#77a8ff" }} />{pick("24H 成交额", "24H volume")} · USD</span><span><i style={{ background: accent }} />{captureLabel} · {unit}</span></div>
     <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${label}: ${pick("成交额与回购金额", "volume and buyback")}`}>
       {[0, .5, 1].map(step => <g key={step}><line x1={plotLeft} x2={plotRight} y1={plotBottom - step * (plotBottom - plotTop)} y2={plotBottom - step * (plotBottom - plotTop)} stroke="#343944" strokeDasharray="3 6" /><text x={plotLeft - 7} y={plotBottom - step * (plotBottom - plotTop) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(maxVolume * step)}</text><text x={plotRight + 7} y={plotBottom - step * (plotBottom - plotTop) + 4} textAnchor="start" fill="#8f99aa" fontSize="10">{compact(maxBuyback * step)}</text></g>)}
       <path d={linePath(volume, x, yVolume)} fill="none" stroke="#77a8ff" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
