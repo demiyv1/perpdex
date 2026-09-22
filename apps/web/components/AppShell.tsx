@@ -67,18 +67,27 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span>{bannerText}</span>
           </div></details>;
   return (
-    <div className="app-frame studio-shell editorial-shell">
-      <header className="site-masthead">
-        <Link className="site-wordmark" href="/" aria-label="CarryScope"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M25 6H13a10 10 0 000 20h12M25 12H13a4 4 0 000 8h12" stroke="currentColor" strokeWidth="3" /><path d="M23 3v26" stroke="currentColor" strokeWidth="3" /></svg><strong>CarryScope</strong></Link>
-        <nav className="site-primary-nav" aria-label={pick("主要导航", "Primary navigation")}><Link href="/" aria-current={overviewIsLive ? "page" : undefined}>{pick("总览", "Overview")}</Link>{dexes.map(dex => <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={pathname.startsWith(`/dex/${dex.id}`) ? "page" : undefined}>{dex.name}</Link>)}</nav>
-        <div className="site-tools"><details className="research-menu" key={pathname}><summary>{pick("研究", "Research")} <span>⌄</span></summary><nav aria-label={pick("研究工具", "Research tools")}>{nav.filter(item => !item.disabled).map(({ href, zh, en, mark }) => <Link key={href} href={href} aria-current={pathname.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} />{pick(zh, en)}</Link>)}</nav></details><LanguageToggle /></div>
-      </header>
+    <div className="app-frame product-shell">
+      <aside className="product-sidebar">
+        <Link className="product-brand" href="/" aria-label="CarryScope"><svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M25 6H13a10 10 0 000 20h12M25 12H13a4 4 0 000 8h12M23 3v26" stroke="currentColor" strokeWidth="3" /></svg><span>CarryScope<small>PROTOCOL ANALYTICS</small></span></Link>
+        <nav className="product-nav" aria-label={pick("主要导航", "Primary navigation")}>
+          <Link href="/" aria-current={overviewIsLive ? "page" : undefined}><NavIcon mark="总" /><span>{pick("协议总览", "Overview")}</span></Link>
+          {nav.filter(item => item.href === "/buybacks" && !item.disabled).map(item => <Link key={item.href} href={item.href} aria-current={pathname === item.href ? "page" : undefined}><NavIcon mark={item.mark} /><span>{pick(item.zh,item.en)}</span></Link>)}
+          <span className="product-nav-label">PROTOCOLS</span>
+          {dexes.map(dex => <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={pathname.startsWith(`/dex/${dex.id}`) || dex.id === "variational" && (marketsIsLive || listingsIsLive) ? "page" : undefined}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span>{dex.name}</span></Link>)}
+          <span className="product-nav-label">{pick("研究与数据", "RESEARCH & DATA")}</span>
+          {nav.filter(item => item.href !== "/buybacks" && !item.disabled).map(({href,zh,en,mark}) => <Link key={href} href={href} aria-current={pathname.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} /><span>{pick(zh,en)}</span></Link>)}
+        </nav>
+        <div className="product-sidebar-foot"><span>UTC / DAILY SNAPSHOTS</span><p>{pick("独立数据研究", "Independent research")}</p></div>
+      </aside>
       <main className="workspace">
-        <div className="site-edition"><span>THE PROTOCOL OBSERVATORY</span><div><span>{pageMode}</span><i /><span>{pageStamp}</span><span>UTC</span></div></div>
+        <header className="product-topbar"><div><span>Workspace</span><span>/</span><strong>{dexes.find(dex => pathname.startsWith(`/dex/${dex.id}`))?.name ?? pageMode}</strong></div><div><span className="topbar-cadence">{pageStamp}</span><LanguageToggle /></div></header>
+        <div className="product-body">
         {!overviewIsLive && !dexPage && statusDisclosure}
         <div className="page-content">{children}</div>
         {dexPage && statusDisclosure}
         <footer>{pick("CarryScope 是独立研究项目，与 Variational 或 Hyperliquid 无隶属关系。所有时间均为 UTC。", "CarryScope is an independent research project and is not affiliated with Variational or Hyperliquid. All timestamps are UTC.")}</footer>
+        </div>
       </main>
     </div>
   );

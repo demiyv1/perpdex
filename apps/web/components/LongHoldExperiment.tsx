@@ -183,9 +183,9 @@ function CostSeries({ points }: { points: SeriesPoint[] }) {
       grid: { left: 18, right: 24, top: 34, bottom: 34, containLabel: true },
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#ffffff",
-        borderColor: "#e6deed",
-        textStyle: { color: "#493651" },
+        backgroundColor: "#1a1e26",
+        borderColor: "#343b49",
+        textStyle: { color: "#eceef4" },
         formatter: (raw: unknown) => {
           const items = (Array.isArray(raw) ? raw : [raw]) as ChartTooltipParam[];
           return items.map((item) => {
@@ -198,7 +198,7 @@ function CostSeries({ points }: { points: SeriesPoint[] }) {
         },
       },
       legend: { top: 2, textStyle: { color: "#89a0aa", fontSize: 10 } },
-      xAxis: { type: "category", data: timestamps.map((value) => value.slice(5, 16).replace("T", " ")), axisLabel: { color: "#6f8792" }, axisLine: { lineStyle: { color: "#e6deed" } } },
+      xAxis: { type: "category", data: timestamps.map((value) => value.slice(5, 16).replace("T", " ")), axisLabel: { color: "#6f8792" }, axisLine: { lineStyle: { color: "#343b49" } } },
       yAxis: {
         type: "value",
         name: pick("累计融资成本 USD\n＋支付 / −收取", "Cumulative financing cost USD\n+ paid / − received"),
@@ -208,7 +208,7 @@ function CostSeries({ points }: { points: SeriesPoint[] }) {
           color: "#6f8792",
           formatter: (value: number) => value > 0 ? `+${value.toLocaleString()}` : value < 0 ? `−${Math.abs(value).toLocaleString()}` : "0",
         },
-        splitLine: { lineStyle: { color: "#f0eaf5" } },
+        splitLine: { lineStyle: { color: "#303540" } },
       },
       series: [...grouped.entries()].map(([legId, rows], seriesIndex) => {
         const byTime = new Map(rows.map((row) => [row.timestamp, row.cumulative_funding_cost_usd]));

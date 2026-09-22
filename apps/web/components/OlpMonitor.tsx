@@ -93,9 +93,9 @@ function OlpChart({ points, keys, labels }: { points: MetricPoint[]; keys: strin
       backgroundColor: "transparent",
       grid: { left: 18, right: 20, top: 42, bottom: 30, containLabel: true },
       legend: { top: 8, textStyle: { color: "#89a0b3" } },
-      tooltip: { trigger: "axis", backgroundColor: "#ffffff", borderColor: "#e6deed", textStyle: { color: "#493651" }, valueFormatter: (value: unknown) => money(String(value)) },
-      xAxis: { type: "category", data: timestamps.map((value) => value.slice(5, 16).replace("T", " ")), axisLabel: { color: "#7890a2" }, axisLine: { lineStyle: { color: "#e6deed" } } },
-      yAxis: { type: "value", scale: true, axisLabel: { color: "#7890a2", formatter: (value: number) => money(String(value)) }, splitLine: { lineStyle: { color: "#f0eaf5" } } },
+      tooltip: { trigger: "axis", backgroundColor: "#1a1e26", borderColor: "#343b49", textStyle: { color: "#eceef4" }, valueFormatter: (value: unknown) => money(String(value)) },
+      xAxis: { type: "category", data: timestamps.map((value) => value.slice(5, 16).replace("T", " ")), axisLabel: { color: "#7890a2" }, axisLine: { lineStyle: { color: "#343b49" } } },
+      yAxis: { type: "value", scale: true, axisLabel: { color: "#7890a2", formatter: (value: number) => money(String(value)) }, splitLine: { lineStyle: { color: "#303540" } } },
       series: keys.map((key, index) => ({ name: labels[key] ?? key, type: "line", showSymbol: timestamps.length < 16, connectNulls: false, data: timestamps.map((timestamp) => chartNumber(lookup.get(`${timestamp}:${key}`) ?? null)), lineStyle: { width: 2, color: palette[index] }, itemStyle: { color: palette[index] } })),
     });
     const resize = () => chart.resize();

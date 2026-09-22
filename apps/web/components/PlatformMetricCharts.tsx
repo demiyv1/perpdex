@@ -33,9 +33,9 @@ function MetricLine({
       grid: { left: 12, right: 18, top: 26, bottom: 26, containLabel: true },
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#ffffff",
-        borderColor: "#e6deed",
-        textStyle: { color: "#493651" },
+        backgroundColor: "#1a1e26",
+        borderColor: "#343b49",
+        textStyle: { color: "#eceef4" },
         formatter: (items: Array<{ dataIndex: number }>) => {
           const point = points[items[0]?.dataIndex ?? 0];
           if (!point) return "";
@@ -51,14 +51,14 @@ function MetricLine({
         type: "category",
         boundaryGap: false,
         data: points.map((point) => point.snapshot_date_utc.slice(5, 10)),
-        axisLine: { lineStyle: { color: "#e6deed" } },
+        axisLine: { lineStyle: { color: "#343b49" } },
         axisLabel: { color: "#7790a4" },
       },
       yAxis: {
         type: "value",
         scale: true,
         axisLabel: { color: "#7790a4", formatter: (value: number) => `$${(value / 1_000_000).toFixed(0)}M` },
-        splitLine: { lineStyle: { color: "#f0eaf5" } },
+        splitLine: { lineStyle: { color: "#303540" } },
       },
       series: [{
         name: label,
