@@ -5,8 +5,8 @@ export const dexes = [
   { id: "lighter", name: "Lighter", symbol: "LIT", mark: "L", color: "#525a67", zh: "回购观测与覆盖状态", en: "Buyback tracking & coverage", scopeZh: "仅展示可核验成交；授权缺失期间金额留空。", scopeEn: "Verifiable executions only. Amounts remain empty while access is unavailable." },
 ] as const;
 export type DexId = typeof dexes[number]["id"];
-export type CapturePoint = { day: string; capture: string | null; balance: string | null; volume: string | null; per_billion: string | null; coverage: string; run_id: string | null; captured_at: string | null; reason: string; estimated: boolean };
-export type CapturePlatform = { id: string; token: string; unit: string; kind: string; source: string; series: CapturePoint[]; available_days: number };
+export type CapturePoint = { day: string; capture: string | null; balance: string | null; volume: string | null; per_billion: string | null; coverage: string; volume_coverage: string; run_id: string | null; captured_at: string | null; volume_captured_at: string | null; reason: string | null; estimated: boolean };
+export type CapturePlatform = { id: string; token: string; unit: string; kind: string; source: string; series: CapturePoint[]; available_days: number; volume_available_days: number; cumulative_buyback: string | null; cumulative_verified_days: number; cumulative_since: string | null; cumulative_basis: string };
 export function dexSections(id: DexId) {
   if (id === "variational") return [
     { slug: "", zh: "平台总览", en: "Overview" }, { slug: "treasury", zh: "协议金库", en: "Treasury" },

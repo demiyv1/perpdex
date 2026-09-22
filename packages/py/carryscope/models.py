@@ -64,6 +64,27 @@ class BuybackCaptureRun(AuditMixin, Base):
     )
 
 
+class ProtocolVolumeDailySnapshot(AuditMixin, Base):
+    """Append-only trailing-24h volume sampled after a UTC day boundary."""
+
+    __tablename__ = "protocol_volume_daily_snapshots"
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    day_utc: Mapped[str] = mapped_column(String(10), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    volume_24h_usd: Mapped[Decimal | None] = mapped_column(Numeric(40, 18))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_evidence: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(255))
+    __table_args__ = (
+        Index("ix_protocol_volume_day", "platform", "day_utc", "created_at"),
+        CheckConstraint(
+            "status IN ('COMPLETE','PARTIAL','UNKNOWN','FAILED')",
+            name="ck_protocol_volume_status",
+        ),
+    )
+
+
 class CanonicalAsset(AuditMixin, Base):
     __tablename__ = "canonical_assets"
     canonical_identity: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)

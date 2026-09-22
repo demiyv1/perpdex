@@ -16,6 +16,7 @@ from carryscope.models import (
     BuybackCaptureRun,
     PlatformMetricDailySnapshot,
     ProtocolVaultDailySnapshot,
+    ProtocolVolumeDailySnapshot,
 )
 from carryscope.repository import DatabaseRepository
 from carryscope.value_capture import overview, per_billion
@@ -77,11 +78,25 @@ def test_aster_collector_persists_failed_attempt(tmp_path, monkeypatch):
     engine.dispose()
 
 
-def test_four_platform_window_and_var_alignment(tmp_path):
+def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
     url = f"sqlite:///{tmp_path / 'metrics.db'}"
     engine = create_engine(url)
     Base.metadata.create_all(engine)
     with Session(engine) as session, session.begin():
+        session.add(BuybackCaptureRun(
+            id="h1", platform="hyperliquid", day_utc="2026-09-20", status="COMPLETE",
+            summary={"payments_by_asset": {
+                "hypercore:0x6d1e7cde53ba9467b783cb7c530ce054": "125.5"
+            }}, source_evidence={}, event_ids=[]))
+        session.add(BuybackCaptureRun(
+            id="a1", platform="aster", day_utc="2026-09-20", status="COMPLETE",
+            summary={"payment": "75.25"}, source_evidence={}, event_ids=[]))
+        for platform in ("hyperliquid", "aster", "lighter", "variational"):
+            session.add(ProtocolVolumeDailySnapshot(
+                id=f"p-{platform}", platform=platform, day_utc="2026-09-20",
+                status="COMPLETE", volume_24h_usd=1_000_000_000,
+                captured_at=datetime(2026, 9, 21, 0, 10, tzinfo=UTC),
+                source="test", source_evidence={}))
         for day, balance, hour in [(18, 1000, 13), (19, 1500, 0), (20, 2000, 0), (21, 1900, 0)]:
             session.add(ProtocolVaultDailySnapshot(id=f"v{day}",
                 snapshot_date_utc=datetime(2026, 9, day, tzinfo=UTC),
@@ -99,12 +114,15 @@ def test_four_platform_window_and_var_alignment(tmp_path):
     result = overview(repository, today=date(2026, 9, 22))
     assert len(result["platforms"]) == 4
     assert all(len(p["series"]) == 30 for p in result["platforms"])
+    assert result["platforms"][0]["cumulative_buyback"] == "125.5"
+    assert result["platforms"][1]["cumulative_buyback"] == "75.25"
+    assert result["platforms"][2]["cumulative_buyback"] is None
+    assert result["platforms"][3]["cumulative_buyback"] is None
+    assert all(p["volume_available_days"] >= 1 for p in result["platforms"])
     var = {p["day"]: p for p in result["platforms"][3]["series"]}
-    assert var["2026-09-18"]["per_billion"] is None
-    assert float(var["2026-09-19"]["capture"]) == 500
-    assert float(var["2026-09-20"]["capture"]) == -100
+    assert var["2026-09-20"]["volume"] == "1000000000.000000000000000000"
     assert all(row["per_billion"] is None for row in var.values())
-    assert all(row["reason"] == "VAR_COMPOSITE_PENDING" for row in var.values())
+    assert all(row["reason"] == "NO_OFFICIAL_BUYBACK_PROGRAM" for row in var.values())
     assert float(var["2026-09-20"]["balance"]) == 1900
     assert var["2026-09-21"]["capture"] is None
 

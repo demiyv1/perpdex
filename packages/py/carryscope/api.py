@@ -143,7 +143,7 @@ def value_capture_overview() -> JSONResponse:
     points = [point for platform in data["platforms"] for point in platform["series"]]
     captured = [point["captured_at"] for point in points if point["captured_at"]]
     sample_size = sum(
-        point["capture"] is not None or point["balance"] is not None for point in points
+        point["capture"] is not None or point["volume"] is not None for point in points
     )
     return api_response(
         data,

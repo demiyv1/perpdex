@@ -68,6 +68,9 @@ class Settings(BaseSettings):
         "unverified", "positive_is_cost", "positive_is_cashflow"
     ] = "unverified"
     hyperliquid_info_url: str | None = "https://api.hyperliquid.xyz/info"
+    aster_futures_api_base: str = "https://fapi.asterdex.com/fapi/v3"
+    aster_spot_api_base: str = "https://sapi.asterdex.com/api/v3"
+    lighter_api_base: str = "https://mainnet.zklighter.elliot.ai/api/v1"
     tradexyz_expected_dex: str = "xyz"
     tradexyz_base_taker_fee_rate: Decimal = Decimal("0.00045")
     long_hold_enabled: bool = True

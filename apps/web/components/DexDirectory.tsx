@@ -8,8 +8,8 @@ import { ProtocolSpotlight } from "./ProtocolSpotlight";
 import { useCaptureData } from "./useCaptureData";
 
 const enabled = process.env.NEXT_PUBLIC_BUYBACKS_ENABLED === "true";
-function Spark({ points, vault }: { points: CapturePoint[]; vault: boolean }) {
-  const values = points.map(point => Number(point[vault ? "balance" : "capture"] ?? NaN));
+function Spark({ points }: { points: CapturePoint[] }) {
+  const values = points.map(point => Number(point.capture ?? NaN));
   const valid = values.filter(Number.isFinite), min = Math.min(...valid), max = Math.max(...valid);
   const path = values.map((value, index) => !Number.isFinite(value) ? "" : `${index === 0 || !Number.isFinite(values[index - 1]) ? "M" : "L"}${index * 110 / Math.max(1,values.length - 1)},${27 - (value - min) / (max - min || 1) * 24}`).join(" ");
   return <svg viewBox="0 0 114 32" aria-hidden="true"><path d={path} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>;
@@ -21,8 +21,7 @@ export function DexDirectory() {
   const records = dexes.map(dex => {
     const data = platforms.find(item => item.id === dex.id);
     const latest = data?.series.findLast(point => point.capture != null || point.balance != null);
-    const current = data?.series.at(-1);
-    return { dex, data, latest, current, behind: latest && latest.day !== current?.day };
+    return { dex, data, latest };
   });
   const normalizedAvailable = platforms.some(platform =>
     platform.series.some(point => point.per_billion != null)
@@ -41,11 +40,11 @@ export function DexDirectory() {
     <header className="product-heading"><div><h1>{pick("协议总览", "Protocol overview")}</h1><p>{pick("回购、协议金库与价值捕获的每日观察。", "Daily buybacks, protocol treasury and value capture.")}</p></div><div className="product-actions"><button onClick={exportCsv} disabled={!platforms.length}>↓ {pick("导出 CSV", "Export CSV")}</button><button className="primary-action" onClick={refresh} disabled={loading || !enabled}>↻ {loading ? pick("读取中", "Loading") : pick("刷新", "Refresh")}</button></div></header>
     {error && <p className="directory-error" role="alert">{pick("数据刷新失败，保留上次结果。请重试。", "Refresh failed. Previous results are retained. Please retry.")}</p>}
     <section className="protocol-summary-grid" aria-label={pick("四个平台的最新已采集数据", "Latest captured data across four protocols")}>
-      {records.map(({ dex,data,latest,behind }) => <Link className={`protocol-summary summary-${dex.id}`} key={dex.id} href={`/dex/${dex.id}`}>
+      {records.map(({ dex,data }) => <Link className={`protocol-summary summary-${dex.id}`} key={dex.id} href={`/dex/${dex.id}`}>
         <header><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><strong>{dex.name}</strong><span className="summary-open">↗</span></header>
-        <span className="summary-label">{dex.id === "variational" ? pick("协议金库余额", "Treasury balance") : pick("最近已采集日回购", "Latest captured daily buybacks")}</span>
-        <div className="summary-number"><strong>{loading && !data ? "…" : formatDecimal(dex.id === "variational" ? latest?.balance : latest?.capture)}</strong><small>{data?.unit ?? (dex.id === "aster" ? "USDT" : "USDC")}</small></div>
-        <div className="summary-bottom"><div><span>{latest?.day ?? pick("暂无成交记录", "No executions")}</span><small className={behind || !latest ? "data-lag" : ""}>{behind ? pick("最新日缺失", "Latest day missing") : !latest ? pick("等待数据", "Awaiting data") : latest.coverage === "COMPLETE" ? pick("该日完整", "Day complete") : pick("覆盖待核验", "Coverage unverified")}</small></div><Spark points={data?.series ?? []} vault={dex.id === "variational"} /></div>
+        <span className="summary-label">{pick("已核验累计回购", "Verified cumulative buyback")}</span>
+        <div className="summary-number"><strong>{loading && !data ? "…" : formatDecimal(data?.cumulative_buyback)}</strong><small>{data?.unit ?? (dex.id === "aster" ? "USDT" : "USDC")}</small></div>
+        <div className="summary-bottom"><div><span>{data?.cumulative_since ?? pick("暂无完整记录", "No complete records")}</span><small className={!data?.cumulative_buyback ? "data-lag" : ""}>{data?.cumulative_buyback ? `${data.cumulative_verified_days} ${pick("个完整日", "complete days")}` : pick("等待可核验数据", "Awaiting verified data")}</small></div><Spark points={data?.series ?? []} /></div>
       </Link>)}
     </section>
     {enabled ? <ProtocolSpotlight platforms={platforms} loading={loading} /> : <p className="directory-error">{pick("每日采集尚未启用。", "Daily collection is not enabled.")}</p>}

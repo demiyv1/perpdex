@@ -6,8 +6,8 @@ import { useLanguage } from "./Language";
 import styles from "./BuybackDashboard.module.css";
 
 type Summary = {
-  purchase_count: number; quantities_by_token: Record<string, string>;
-  payments_by_asset: Record<string, string>; warnings: string[];
+  purchase_count?: number; quantities_by_token?: Record<string, string>;
+  payments_by_asset?: Record<string, string>; warnings?: string[];
 };
 type Day = {
   day_utc: string; run_id: string | null; coverage: string; summary: Summary | null;
@@ -71,9 +71,9 @@ export function BuybackDashboard() {
     setSelected(row.day_utc); setOffset(0); setPage(null); setEventError(false); setEventLoading(!!row.run_id);
   };
   const coverage = (row: Day | undefined) => row?.coverage === "COMPLETE" ? pick("接口覆盖完整", "API coverage complete") : row?.coverage === "PARTIAL" ? pick("部分覆盖", "Partial coverage") : pick("尚无覆盖证明", "Coverage unknown");
-  const quantity = day?.summary?.quantities_by_token[HYPE] ?? (day?.coverage === "COMPLETE" && day.summary?.purchase_count === 0 ? "0" : undefined);
-  const payment = day?.summary?.payments_by_asset[USDC] ?? (day?.coverage === "COMPLETE" && day.summary?.purchase_count === 0 ? "0" : undefined);
-  const peak = Math.max(1, ...series.map(row => Number(row.summary?.payments_by_asset[USDC] ?? 0)));
+  const quantity = day?.summary?.quantities_by_token?.[HYPE] ?? (day?.coverage === "COMPLETE" && day.summary?.purchase_count === 0 ? "0" : undefined);
+  const payment = day?.summary?.payments_by_asset?.[USDC] ?? (day?.coverage === "COMPLETE" && day.summary?.purchase_count === 0 ? "0" : undefined);
+  const peak = Math.max(1, ...series.map(row => Number(row.summary?.payments_by_asset?.[USDC] ?? 0)));
   const displayed = page?.run_id === runId ? page : null;
 
   return <div className={styles.root}>
@@ -93,18 +93,18 @@ export function BuybackDashboard() {
     <div className={styles.selection}><h2>{selected ?? "—"} <small>UTC</small></h2><span className={day?.coverage === "COMPLETE" ? styles.good : styles.muted}>{coverage(day)}</span></div>
     {day?.using_previous_capture && <div role="alert" className={styles.warning}>{pick("最近一次采集失败或覆盖不足；以下保留之前较完整的采集结果。", "Latest capture failed or has reduced coverage; an earlier, more complete capture is retained below.")} {stamp(day.last_attempt_at)}</div>}
     {day?.last_attempt_status === "FAILED" && !day.using_previous_capture && <div role="alert" className={styles.warning}>{pick("该日期采集失败，尚无可用结果。", "Capture failed for this date; no saved result is available.")}</div>}
-    {day?.summary?.warnings.includes("UNSUPPORTED_ASSISTANCE_FUND_MARKET") && <p className={styles.warning}>{pick("该日存在尚未适配的成交市场；这里只展示已识别的 HYPE/USDC 买入小计。", "An unsupported market was observed on this date. Only recognized HYPE/USDC purchases are shown.")}</p>}
-    {day?.summary?.warnings.includes("RECENT_10000_FILL_WINDOW_NOT_PROVEN") && <p className={styles.warning}>{pick("未能证明接口历史窗口覆盖整日；数据可能被最近 10,000 笔限制截断。", "The retained API history could not be shown to cover the full day; the 10,000-fill limit may truncate it.")}</p>}
+    {day?.summary?.warnings?.includes("UNSUPPORTED_ASSISTANCE_FUND_MARKET") && <p className={styles.warning}>{pick("该日存在尚未适配的成交市场；这里只展示已识别的 HYPE/USDC 买入小计。", "An unsupported market was observed on this date. Only recognized HYPE/USDC purchases are shown.")}</p>}
+    {day?.summary?.warnings?.includes("RECENT_10000_FILL_WINDOW_NOT_PROVEN") && <p className={styles.warning}>{pick("未能证明接口历史窗口覆盖整日；数据可能被最近 10,000 笔限制截断。", "The retained API history could not be shown to cover the full day; the 10,000-fill limit may truncate it.")}</p>}
     <div className={styles.metrics}>
       <article><label>{pick("已观测买入量", "Observed purchases")}</label><strong>{number(quantity)} <small>HYPE</small></strong><p>{pick("实际成交数量，未扣代币手续费", "Gross executed quantity before token fees")}</p></article>
       <article><label>{pick("已观测成交支出", "Observed consideration")}</label><strong>{number(payment)} <small>USDC</small></strong><p>{pick("成交价 × 数量，不含手续费", "Execution price × size, excluding fees")}</p></article>
-      <article><label>{pick("可追溯成交", "Traceable executions")}</label><strong>{day?.summary?.purchase_count.toLocaleString() ?? "—"}</strong><p>{pick("采集于", "Captured")} {stamp(day?.captured_at ?? null)}</p></article>
+      <article><label>{pick("可追溯成交", "Traceable executions")}</label><strong>{day?.summary?.purchase_count?.toLocaleString() ?? "—"}</strong><p>{pick("采集于", "Captured")} {stamp(day?.captured_at ?? null)}</p></article>
     </div>
 
     <section className={styles.panel} aria-label={pick("每日成交支出", "Daily consideration")}>
       <div className={styles.sectionHead}><h2>{pick("每日买入轨迹", "Daily purchase trail")}</h2><span>{pick("USDC · 点击日期查看明细", "USDC · select a day for details")}</span></div>
       <div className={styles.timeline}>
-        {series.map(row => { const value = row.summary?.payments_by_asset[USDC]; return <button key={row.day_utc} aria-pressed={row.day_utc === selected} aria-label={`${row.day_utc} · ${value ?? pick("未知", "Unknown")} USDC · ${coverage(row)}`} className={row.day_utc === selected ? styles.activeDay : ""} onClick={() => choose(row)}>
+        {series.map(row => { const value = row.summary?.payments_by_asset?.[USDC]; return <button key={row.day_utc} aria-pressed={row.day_utc === selected} aria-label={`${row.day_utc} · ${value ?? pick("未知", "Unknown")} USDC · ${coverage(row)}`} className={row.day_utc === selected ? styles.activeDay : ""} onClick={() => choose(row)}>
           <span className={styles.barTrack}>{value != null ? <i style={{ height: `${Math.max(2, Number(value) / peak * 100)}%` }} /> : <span className={styles.missing}>—</span>}</span>
           <strong>{row.day_utc.slice(5)}</strong><small>{value == null ? row.coverage === "COMPLETE" ? "0" : pick("未采集", "No data") : number(value, 0)}</small>
         </button>; })}

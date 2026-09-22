@@ -15,6 +15,7 @@ from .config import Settings
 from .enums import MappingStatus
 from .mapping import apply_manual_review
 from .olp_monitor import OLPIndexer, run_olp_job
+from .protocol_volume import collect_protocol_volumes
 from .providers import (
     VariationalPublicProvider,
     classify_variational_instrument,
@@ -79,7 +80,11 @@ def main() -> None:
                     outcomes[platform] = collect(settings, day)
                 except Exception as error:
                     outcomes[platform] = {"status": "FAILED", "reason": type(error).__name__}
-            result = {"day": day.isoformat(), "platforms": outcomes}
+            try:
+                volumes = collect_protocol_volumes(settings, day)["platforms"]
+            except Exception as error:
+                volumes = {"all": {"status": "FAILED", "reason": type(error).__name__}}
+            result = {"day": day.isoformat(), "platforms": outcomes, "volumes": volumes}
         elif args.command == "archive-buybacks":
             engine = create_engine(settings.database_url)
             try:
@@ -148,6 +153,10 @@ def main() -> None:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.command == "value-capture-daily" and any(
             value["status"] in {"FAILED", "LOCKED"} for value in result["platforms"].values()
+        ):
+            raise SystemExit(1)
+        if args.command == "value-capture-daily" and any(
+            value["status"] == "FAILED" for value in result["volumes"].values()
         ):
             raise SystemExit(1)
         if args.command == "validate-f1" and not result["allowed_to_enter_phase_g"]:
