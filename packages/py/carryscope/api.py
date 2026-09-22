@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from .buyback_store import BuybackReader
 from .config import get_settings
 from .fixtures import meta as fixture_meta
 from .formulas import netting_metrics
@@ -83,6 +84,104 @@ def api_get(path: str, **kwargs: Any) -> Callable[[Callable[..., Any]], Callable
         return function
 
     return decorator
+
+
+def _buyback_reader() -> BuybackReader:
+    if not settings.buybacks_enabled or not isinstance(repository, DatabaseRepository):
+        raise HTTPException(status_code=503, detail="BUYBACKS_NOT_ENABLED")
+    return BuybackReader(repository.engine)
+
+
+def _buyback_meta(
+    *,
+    source_timestamp: str | None,
+    sample_size: int,
+    methodology_version: str = "daily-buyback-evidence-v1",
+    na_reason: str | None = None,
+) -> dict[str, Any]:
+    now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return {
+        "as_of": source_timestamp or now,
+        "source_timestamp": source_timestamp,
+        "retrieved_at": now,
+        "calculation_version": methodology_version,
+        "methodology_version": methodology_version,
+        "data_confidence": "PROVIDER_REPORTED" if sample_size else "INCOMPLETE",
+        "validation_status": "PARTIAL" if sample_size else "NOT_TESTED",
+        "sample_size": sample_size,
+        "na_reason": na_reason if sample_size == 0 else None,
+        "data_mode": settings.data_mode,
+        "notice": (
+            "Official API executions; coverage is provider-window coverage, "
+            "not an independent chain audit."
+        ),
+    }
+
+
+@api_get("/api/v1/buybacks", tags=["buybacks"])
+def buyback_overview(days: int = Query(7, ge=1, le=31)) -> JSONResponse:
+    data = _buyback_reader().overview(days)
+    captured = [row["captured_at"] for row in data["series"] if row["captured_at"]]
+    sample_size = sum(row["run_id"] is not None for row in data["series"])
+    return api_response(
+        data,
+        meta=_buyback_meta(
+            source_timestamp=max(captured) if captured else None,
+            sample_size=sample_size,
+            na_reason="NO_CAPTURED_DAYS",
+        ),
+    )
+
+
+@api_get("/api/v1/value-capture", tags=["buybacks"])
+def value_capture_overview() -> JSONResponse:
+    from .value_capture import overview
+
+    _buyback_reader()
+    assert isinstance(repository, DatabaseRepository)
+    data = overview(repository)
+    points = [point for platform in data["platforms"] for point in platform["series"]]
+    captured = [point["captured_at"] for point in points if point["captured_at"]]
+    sample_size = sum(
+        point["capture"] is not None or point["balance"] is not None for point in points
+    )
+    return api_response(
+        data,
+        meta=_buyback_meta(
+            source_timestamp=max(captured) if captured else None,
+            sample_size=sample_size,
+            methodology_version=data["methodology_version"],
+            na_reason="NO_VALUE_CAPTURE_OBSERVATIONS",
+        ),
+    )
+
+
+@api_get("/api/v1/buybacks/runs/{run_id}", tags=["buybacks"])
+def buyback_events(
+    run_id: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+) -> JSONResponse:
+    data = _buyback_reader().events(run_id, offset, limit)
+    if data is None:
+        raise HTTPException(status_code=404, detail="BUYBACK_RUN_NOT_FOUND")
+    return api_response(
+        data,
+        meta=_buyback_meta(
+            source_timestamp=data["captured_at"],
+            sample_size=data["total"],
+            na_reason="CAPTURE_HAS_NO_EXECUTIONS",
+        ),
+    )
+
+
+@api_get("/api/v1/buybacks/evidence/{event_id}", tags=["buybacks"])
+def buyback_evidence(event_id: str) -> JSONResponse:
+    data = _buyback_reader().evidence(event_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="BUYBACK_EVIDENCE_NOT_FOUND")
+    return api_response(
+        data,
+        meta=_buyback_meta(source_timestamp=data["recorded_at"], sample_size=1),
+    )
 
 
 def response_meta(sample_size: int | None = None) -> dict[str, Any]:
@@ -378,12 +477,12 @@ def protocol_vault(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
     )
     if settings.data_mode == "live":
         meta["notice"] = (
-            "协议金库（净收入）为产品标签；底层指标是指定地址的 Arbitrum "
+            "协议金库余额是指定地址的 Arbitrum "
             "原生 USDC 日余额，不等同于会计净收入。"
         )
     return api_response(
         {
-            "label": "协议金库（净收入）",
+            "label": "协议金库余额",
             "metric_definition": "ARBITRUM_NATIVE_USDC_WALLET_BALANCE",
             "accounting_income": False,
             "scope_notice": (

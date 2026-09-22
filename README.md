@@ -3,7 +3,9 @@
 协作分支、Pull Request 审核及生产固定 SHA 部署流程见
 [`docs/COLLABORATION_AND_DEPLOYMENT.md`](docs/COLLABORATION_AND_DEPLOYMENT.md)。
 
-CarryScope 是一个中文、公开只读的跨平台衍生品持仓成本研究系统。Markets 页面已接入 Variational 官方公开市场统计；其他研究页面仍使用冻结匿名 fixture。实时市场数据不代表跨平台研究结论，也不能解除生产发布门禁。
+CarryScope 是一个中文、公开只读的跨平台衍生品持仓成本研究系统。Markets 页面已接入 Variational 官方公开市场统计；长期成本实验已实现持久化事件与只读查询，OLP 使用核心账本范围；各环境的实际运行状态以 API 和采集记录为准。实时市场数据不代表跨平台研究结论，也不能解除生产发布门禁。
+
+当前代码状态与本地验证边界见 [数据口径变更说明](docs/DATA_INTEGRITY.md)。下方早期验证状态不能直接作为当前生产状态证明。
 
 ## 本地启动
 
@@ -16,7 +18,7 @@ docker compose up --build
 
 discovery 发现名称严格以 `Swap on ` 开头的新合约时，会读取 Variational 官方 Swap Markdown 文档并自动核验标准交易时段；既有映射每 24 小时复核一次。唯一匹配自动启用，歧义、文档缺失或格式变化保持 `UNKNOWN` 并进入 Data Health 告警，不影响市场和 OI 展示。
 
-Swap 明细页将 100K 指示价拆为独立成交成本监视器；长期实验位于 `/experiments/long-hold`。V2 先运行 `PRESTART_CAPTURE`，保存 TradeXYZ metadata、费用配置、Variational 融资可用性和每个 Swap 的启动闸门。全部证据通过后，系统才在单一事务同步创建 Variational/TradeXYZ 的 Long/Short 四腿。每腿 1M 现金、目标 1M 敞口（实际 1x，上限配置 2x），四腿使用相同底层数量以避免把残余方向敞口混入成本研究。费用、资金事件和缺口以 append-only 账本保存，并可由只读 API 确定性导出 CSV。当前 Variational 页面内部融资接口对普通服务器请求返回 403，因此正式开仓按设计保持阻断，不会补造开仓或历史成本。
+Swap 明细页将 100K 指示价拆为独立成交成本监视器；长期实验位于 `/experiments/long-hold`。V2 先运行 `PRESTART_CAPTURE`，保存 TradeXYZ metadata、费用配置、Variational 融资可用性和每个 Swap 的启动闸门。全部证据通过后，系统才在单一事务同步创建 Variational/TradeXYZ 的 Long/Short 四腿。每腿 1M 现金、目标 1M 敞口（实际 1x，上限配置 2x），四腿使用相同底层数量以避免把残余方向敞口混入成本研究。费用、资金事件和缺口以 append-only 账本保存，并可由只读 API 确定性导出 CSV。Variational 双向融资已有 HTTP 采集路径；符合闸门的资产可以进入 ACTIVE 模拟实验，来源缺失的资产继续阻断。ACTIVE 不代表真实交易或已满足跨平台结论门槛。
 
 - Web：<http://localhost:3000>
 - API：<http://localhost:8000/api/v1/summary>

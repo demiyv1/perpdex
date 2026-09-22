@@ -137,7 +137,7 @@ function utc(value: string | null | undefined) {
   return Number.isNaN(date.valueOf()) ? "N/A" : `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
-export function ResearchOverview() {
+export function ResearchOverview({ showModules = true }: { showModules?: boolean } = {}) {
   const { pick } = useLanguage();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -275,7 +275,7 @@ export function ResearchOverview() {
         <MetricCard label={pick("24H 成交额", "24H Volume")} value={compactUsd(snapshot?.platformStats.total_volume_24h_usd)} detail={pick("Variational 平台过去 24 小时", "Variational platform, trailing 24 hours")} tone="good" sample={`n=${snapshot?.platformMeta.sample_size ?? 0}`} validation={snapshot?.platformMeta.validation_status} meta={platformLiveMeta} />
         <MetricCard label={pick("协议 TVL（合并口径）", "Protocol TVL (combined)")} value={compactUsd(snapshot?.platformStats.protocol_tvl_usd)} detail={pick("用户结算池 + OLP Vault · 官方未拆分", "Settlement pools + OLP Vault · not split by the public API")} tone="info" sample="official aggregate" validation={snapshot?.platformMeta.validation_status} meta={platformLiveMeta} />
         <MetricCard label={pick("Arbitrum OLP金库余额", "Arbitrum OLP Vault Balance")} value={compactUsdc(snapshot?.platformStats.olp_vault_balance_usdc)} detail={pick("不包含正在对冲部分 · 指定地址原生 USDC balanceOf", "Excludes capital currently hedging · native USDC balanceOf for the specified wallet")} tone={snapshot?.platformStats.olp_vault_data_status === "FRESH" ? "good" : "warning"} sample="0x74bb…f2cd" validation={snapshot?.platformStats.olp_vault_data_status ?? "UNAVAILABLE"} meta={snapshot?.platformStats.olp_vault_block_number ? `ARBITRUM · block ${snapshot.platformStats.olp_vault_block_number} · ${utc(snapshot.platformStats.olp_vault_retrieved_at)}` : snapshot?.platformStats.olp_vault_na_reason ?? "ARBITRUM_RPC_UNAVAILABLE"} />
-        <MetricCard label={pick("协议金库（净收入）", "Protocol Vault (net revenue)")} value={compactUsdc(snapshot?.protocolVault.latest?.balance_usdc)} detail={pick("指定地址 Arbitrum 原生 USDC 余额 · 每日 00:00 UTC 固化", "Native USDC balance of the specified Arbitrum wallet · captured daily at 00:00 UTC")} tone={snapshot?.protocolVault.latest ? "good" : "warning"} sample="0x5e91…d645" validation={snapshot?.protocolVaultMeta.validation_status ?? "NOT_TESTED"} meta={snapshot?.protocolVault.latest ? `ARBITRUM · block ${snapshot.protocolVault.latest.source_block_number} · ${utc(snapshot.protocolVault.latest.retrieved_at)}` : snapshot?.protocolVaultMeta.na_reason ?? "NO_DAILY_SNAPSHOT"} />
+        <MetricCard label={pick("协议金库余额", "Protocol Vault Balance")} value={compactUsdc(snapshot?.protocolVault.latest?.balance_usdc)} detail={pick("指定地址 Arbitrum 原生 USDC 余额 · 每日 00:00 UTC 固化", "Native USDC balance of the specified Arbitrum wallet · captured daily at 00:00 UTC")} tone={snapshot?.protocolVault.latest ? "good" : "warning"} sample="0x5e91…d645" validation={snapshot?.protocolVaultMeta.validation_status ?? "NOT_TESTED"} meta={snapshot?.protocolVault.latest ? `ARBITRUM · block ${snapshot.protocolVault.latest.source_block_number} · ${utc(snapshot.protocolVault.latest.retrieved_at)}` : snapshot?.protocolVaultMeta.na_reason ?? "NO_DAILY_SNAPSHOT"} />
       </div>
 
       <div className="platform-metric-note"><span>DATA SCOPE</span><p>{pick("用户 OI = 全部市场的用户 Long OI + Short OI，不计入 OLP 对手方镜像名义 OI。OLP 金库卡仅表示指定 Arbitrum 地址持有的原生 USDC 链上余额，不包含已经用于对冲的链外或其他地址资产，也不等同于完整 OLP Capacity。", "User OI is the sum of user Long OI and Short OI across all markets and excludes mirrored OLP counterparty notional. The OLP vault card is only the native USDC held by the specified Arbitrum wallet; it excludes capital already deployed to hedges or held elsewhere and is not total OLP capacity.")}</p></div>
@@ -290,11 +290,11 @@ export function ResearchOverview() {
       <Panel title={pick("协议金库每日余额", "Protocol vault daily balance")} sub={pick("Arbitrum 原生 USDC · UTC 日快照", "Arbitrum native USDC · UTC daily snapshots")} className="protocol-vault-panel">
         {snapshot?.protocolVault.series.length ? <>
           <ProtocolVaultChart points={snapshot.protocolVault.series} />
-          <p className="protocol-vault-disclaimer">{pick("“净收入”是该卡片的产品标签；柱状图展示钱包 USDC 余额存量，不是会计利润。充值、转出或资金调拨也会改变余额。", "‘Net revenue’ is the product label. The bars show wallet USDC balance, not accounting profit; deposits, withdrawals and treasury transfers also change it.")}</p>
+          <p className="protocol-vault-disclaimer">{pick("柱状图展示钱包 USDC 余额存量，不代表收入、利润或回购额。充值、转出或资金调拨也会改变余额。", "The bars show wallet USDC balance, not revenue, profit or buybacks; deposits, withdrawals and treasury transfers also change it.")}</p>
         </> : <div className="empty-state"><strong>{pick("等待首个 UTC 日快照", "Waiting for the first UTC daily snapshot")}</strong><p>NO_DAILY_SNAPSHOT</p></div>}
       </Panel>
 
-      <section className="module-preview-section">
+      {showModules && <section className="module-preview-section">
         <header><div><span>{pick("已上线研究板块", "Live research modules")}</span><h2>{pick("从总览直达每一条证据链", "Open every evidence trail from the overview")}</h2></div><small>{pick("数据预览 · 点击进入完整板块", "Live preview · open the full module")}</small></header>
         <div className="module-preview-grid">
           {modules.map((module) => <Link href={module.href} className="module-preview-card" key={module.href}>
@@ -303,9 +303,9 @@ export function ResearchOverview() {
             <span className="module-open">{pick("打开板块", "Open module")} <b>↗</b></span>
           </Link>)}
         </div>
-      </section>
+      </section>}
 
-      <div className="dashboard-grid overview-live-grid">
+      {showModules && <div className="dashboard-grid overview-live-grid">
         <Panel title={pick("研究结论闸门", "Research conclusion gates")} sub={pick("不以短样本生成平台胜负", "No venue winner from a short sample")} className="span-3">
           <div className="gate-stack overview-gates">
             <div><span>{pick("运行中实验", "Active studies")}</span><StatusBadge tone="good">{activeExperiments.length} ACTIVE</StatusBadge></div>
@@ -315,7 +315,7 @@ export function ResearchOverview() {
           </div>
           <p className="overview-gate-note">{pick("当前可以查看原始费率、成本与现金流，但只有满足完整日期和覆盖率门槛后才输出“更线性 / 更稳定”的比较结论。", "Raw rates, costs and cashflows are visible now. ‘More linear / more stable’ comparisons remain locked until complete-day and coverage gates pass.")}</p>
         </Panel>
-      </div>
+      </div>}
       <p className="overview-refresh-state">{refreshing ? pick("正在刷新总览…", "Refreshing overview…") : `${pick("平台指标时间", "Platform metrics time")} · ${utc(platformAsOf)} · ${pick("市场状态时间", "market status time")} · ${utc(asOf)}`}</p>
     </>}
   </>;

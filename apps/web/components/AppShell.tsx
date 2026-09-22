@@ -5,21 +5,23 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { LanguageToggle, useLanguage } from "./Language";
 
+import { dexes } from "@/lib/dex";
+import { NavIcon } from "./NavIcon";
+
 const nav = [
-  { href: "/", zh: "研究总览", en: "Overview", mark: "总" },
-  { href: "/markets", zh: "市场观测", en: "Markets", mark: "市" },
-  { href: "/experiments/long-hold", zh: "长期成本对照", en: "Long-Hold Study", mark: "验" },
-  { href: "/listings", zh: "上市追踪", en: "Listings", mark: "上" },
-  { href: "/olp", zh: "OLP 监视器（测试）", en: "OLP Monitor (Test)", mark: "链", disabled: process.env.NEXT_PUBLIC_OLP_MONITOR_ENABLED !== "true" },
-  { href: "/cohorts", zh: "持仓队列", en: "Cohorts", mark: "仓", disabled: true },
-  { href: "/rolling", zh: "滚动 30 天", en: "Rolling 30D", mark: "滚", disabled: true },
-  { href: "/data-health", zh: "数据健康", en: "Data Health", mark: "健" },
-  { href: "/methodology", zh: "研究方法", en: "Methodology", mark: "法" },
+  { href: "/buybacks", zh: "价值捕获", en: "Value Capture", mark: "购", disabled: process.env.NEXT_PUBLIC_BUYBACKS_ENABLED !== "true" },
+  { href: "/experiments/long-hold", zh: "长期成本对照", en: "Long-Hold Study", mark: "验", disabled: false },
+  { href: "/olp", zh: "VAR OLP 核验", en: "VAR OLP monitor", mark: "链", disabled: process.env.NEXT_PUBLIC_OLP_MONITOR_ENABLED !== "true" },
+  { href: "/data-health", zh: "数据健康", en: "Data Health", mark: "健", disabled: false },
+  { href: "/methodology", zh: "指标与方法", en: "Methodology", mark: "法", disabled: false },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { pick } = useLanguage();
   const pathname = usePathname();
+  const dexPage = pathname.startsWith("/dex/");
+  const dex = dexes.find(item => pathname.startsWith(`/dex/${item.id}`));
+  const buybacksIsCurrent = pathname === "/buybacks";
   const marketsIsLive = pathname === "/markets";
   const overviewIsLive = pathname === "/";
   const listingsIsLive = pathname === "/listings";
@@ -27,10 +29,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const olpIsCurrent = pathname.startsWith("/olp");
   const healthIsLive = pathname === "/data-health";
   const methodologyIsCurrent = pathname === "/methodology";
-  const livePage = overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
-  const pageMode = overviewIsLive ? pick("实时总览", "Live overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
-  const pageStamp = methodologyIsCurrent ? "METHOD v2026-09-16" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
-  const bannerTitle = overviewIsLive
+  const livePage = dexPage || buybacksIsCurrent || overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
+  const pageMode = dexPage ? pick("DEX 独立板块", "DEX workspace") : buybacksIsCurrent ? pick("每日价值捕获", "Daily value capture") : overviewIsLive ? pick("每日总览", "Daily overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
+  const pageStamp = overviewIsLive ? pick("滚动 30 天", "Rolling 30 days") : dexPage ? pick("UTC · 按指标更新", "UTC · per-metric cadence") : buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-16" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
+  const bannerTitle = dexPage ? `${dex?.name ?? "DEX"} · ${pick("独立数据工作区", "data workspace")}` : buybacksIsCurrent ? pick("回购与协议金库", "Buybacks & protocol treasury") : overviewIsLive
     ? pick("研究总览已接入", "Research overview connected")
     : marketsIsLive
     ? pick("市场数据接入", "Market data connected")
@@ -45,7 +47,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         : methodologyIsCurrent
           ? pick("研究方法已同步", "Methodology synchronized")
       : pick("演示数据", "Demo data");
-  const bannerText = overviewIsLive
+  const bannerText = dexPage ? pick("快照按 UTC 日记录，市场数据按页面时间更新。VAR 金库余额不计作实际回购；缺失数据保持空值。", "Snapshots use UTC dates; market timestamps are shown per view. VAR treasury balances are not executed buybacks; missing data stays empty.") : buybacksIsCurrent ? pick("逐日保存成交与原始证据 · 覆盖状态以各日期为准 · 不将余额或公告计入回购", "Daily executions and source evidence · check coverage for each date · balances and announcements are not purchases") : overviewIsLive
     ? pick("正在汇总 Swap 市场、长期对照实验与上市事件的生产只读数据 · 样本门槛未满足前不生成平台排名", "Aggregating production read-only Swap market, long-hold study and listing-event data · no venue ranking is produced before sample gates pass")
     : marketsIsLive
     ? pick("Markets 已接入 Variational 官方公开接口 · 实际模式以页面 DATA MODE 为准 · 跨平台研究结论仍受门禁约束", "Markets uses Variational's official public endpoint · DATA MODE identifies the active source · cross-venue conclusions remain gated")
@@ -60,39 +62,33 @@ export function AppShell({ children }: { children: ReactNode }) {
         : methodologyIsCurrent
           ? pick("当前公开方法版本已包含 Swap rates / points 结算、正负现金流、不可变修正血缘、融资曲线与 CSV 审计口径", "The current public method covers Swap rates / points settlement, cashflow signs, immutable correction lineage, funding curves and CSV audit semantics")
       : pick("冻结匿名 fixture · 非真实市场状态或研究结论 · 生产发布保持阻断", "Frozen anonymized fixture · not live market status or research conclusions · production publication remains blocked");
-  const bannerStatus = overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
-  return (
-    <div className="app-frame">
-      <aside className="sidebar">
-        <Link className="brand" href="/" aria-label={pick("CarryScope 研究总览", "CarryScope Research Overview")}>
-          <span className="brand-mark"><i /><b>CS</b></span>
-          <span><strong>CarryScope</strong><small>{pick("跨市场成本观测台", "Cross-Venue Cost Observatory")}</small></span>
-        </Link>
-        <nav aria-label={pick("主要导航", "Primary navigation")}>
-          {nav.map(({ href, zh, en, mark, disabled }) => {
-            const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
-            if (disabled) return <span key={href} className="nav-disabled" aria-disabled="true" title={pick("待研究方法与生产门禁确定后上线", "Available after methodology and production gates are finalized")}><span className="nav-index">{mark}</span><span>{pick(zh, en)}</span><small>{pick("待上线", "Soon")}</small></span>;
-            return <Link href={href} key={href} className={active ? "active" : ""} aria-current={active ? "page" : undefined}><span className="nav-index">{mark}</span><span>{pick(zh, en)}</span></Link>;
-          })}
-        </nav>
-        <div className="sidebar-foot">
-          <span className="signal signal-warning" />
-          <div><small>RESEARCH MODE</small><strong>LIVE · GATED</strong></div>
-        </div>
-      </aside>
-      <main className="workspace">
-        <header className="topbar">
-          <div className="observation-line"><span className="scope-pulse" /><span>{pick("跨市场衍生品观测", "Cross-Venue Derivatives Observatory")}</span><i /></div>
-          <LanguageToggle />
-          <div className="top-meta"><span>UTC</span><span>{pageMode}</span><span className="mono">{pageStamp}</span></div>
-        </header>
-        <div className={`demo-banner ${livePage ? "live-banner" : ""}`} role="status">
+  const bannerStatus = dexPage ? (dex?.id === "variational" ? "LIVE / MIXED CADENCE" : "DAILY / EVIDENCE") : buybacksIsCurrent ? "DAILY / EVIDENCE" : overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
+  const statusDisclosure = <details className={`demo-banner ${livePage ? "live-banner" : ""}`}><summary><span className="source-dot" />{pick("数据状态与口径", "Data status & scope")}<strong>{bannerTitle}</strong><span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span></summary><div className="source-details" role="status">
           <strong>{bannerTitle}</strong>
           <span>{bannerText}</span>
-          <span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span>
-        </div>
+          </div></details>;
+  return (
+    <div className="app-frame product-shell">
+      <aside className="product-sidebar">
+        <Link className="product-brand" href="/" aria-label="CarryScope"><svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M25 6H13a10 10 0 000 20h12M25 12H13a4 4 0 000 8h12M23 3v26" stroke="currentColor" strokeWidth="3" /></svg><span>CarryScope<small>PROTOCOL ANALYTICS</small></span></Link>
+        <nav className="product-nav" aria-label={pick("主要导航", "Primary navigation")}>
+          <Link href="/" aria-current={overviewIsLive ? "page" : undefined}><NavIcon mark="总" /><span>{pick("协议总览", "Overview")}</span></Link>
+          {nav.filter(item => item.href === "/buybacks" && !item.disabled).map(item => <Link key={item.href} href={item.href} aria-current={pathname === item.href ? "page" : undefined}><NavIcon mark={item.mark} /><span>{pick(item.zh,item.en)}</span></Link>)}
+          <span className="product-nav-label">PROTOCOLS</span>
+          {dexes.map(dex => <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={pathname.startsWith(`/dex/${dex.id}`) || dex.id === "variational" && (marketsIsLive || listingsIsLive) ? "page" : undefined}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span>{dex.name}</span></Link>)}
+          <span className="product-nav-label">{pick("研究与数据", "RESEARCH & DATA")}</span>
+          {nav.filter(item => item.href !== "/buybacks" && !item.disabled).map(({href,zh,en,mark}) => <Link key={href} href={href} aria-current={pathname.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} /><span>{pick(zh,en)}</span></Link>)}
+        </nav>
+        <div className="product-sidebar-foot"><span>UTC / DAILY SNAPSHOTS</span><p>{pick("独立数据研究", "Independent research")}</p></div>
+      </aside>
+      <main className="workspace">
+        <header className="product-topbar"><div><span>Workspace</span><span>/</span><strong>{dex?.name ?? pageMode}</strong></div><div><span className="topbar-cadence">{pageStamp}</span><LanguageToggle /></div></header>
+        <div className="product-body">
+        {!overviewIsLive && !dexPage && statusDisclosure}
         <div className="page-content">{children}</div>
+        {dexPage && statusDisclosure}
         <footer>{pick("CarryScope 是独立研究项目，与 Variational 或 Hyperliquid 无隶属关系。所有时间均为 UTC。", "CarryScope is an independent research project and is not affiliated with Variational or Hyperliquid. All timestamps are UTC.")}</footer>
+        </div>
       </main>
     </div>
   );

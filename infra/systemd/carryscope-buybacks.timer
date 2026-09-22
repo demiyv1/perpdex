@@ -1,0 +1,10 @@
+[Unit]
+Description=CarryScope previous UTC day buyback capture (opt-in)
+
+[Timer]
+OnCalendar=*-*-* 00:10:00 UTC
+Persistent=true
+Unit=carryscope-job@buybacks.service
+
+[Install]
+WantedBy=timers.target

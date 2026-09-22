@@ -221,7 +221,7 @@ function TradingStatusCell({ row }: { row: MarketRow }) {
   </div>;
 }
 
-export function MarketExplorer({ view }: { view: View }) {
+export function MarketExplorer({ view, basePath = "/markets" }: { view: View; basePath?: string }) {
   const { pick } = useLanguage();
   const [rows, setRows] = useState<MarketRow[]>([]);
   const [meta, setMeta] = useState<PageMeta | null>(null);
@@ -323,10 +323,10 @@ export function MarketExplorer({ view }: { view: View }) {
 
   return <>
     <div className="market-tabs" role="tablist" aria-label={pick("Markets 数据视图", "Markets data view")}>
-      <Link role="tab" aria-selected={view === "assets"} className={view === "assets" ? "active" : ""} href="/markets?view=assets">
+      <Link role="tab" aria-selected={view === "assets"} className={view === "assets" ? "active" : ""} href={`${basePath}?view=assets`}>
         <span>01</span>{pick("资产聚合", "Asset Aggregate")}
       </Link>
-      <Link role="tab" aria-selected={view === "swaps"} className={view === "swaps" ? "active" : ""} href="/markets?view=swaps">
+      <Link role="tab" aria-selected={view === "swaps"} className={view === "swaps" ? "active" : ""} href={`${basePath}?view=swaps`}>
         <span>02</span>{pick("Swap 合约明细", "Swap Contracts")}
       </Link>
       <div className="live-source"><span className={`signal ${error ? "signal-warning" : "signal-good"}`} />VARIATIONAL PUBLIC API · 60S</div>

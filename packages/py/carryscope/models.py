@@ -35,6 +35,35 @@ class AuditMixin:
     )
 
 
+class BuybackExecution(AuditMixin, Base):
+    __tablename__ = "buyback_executions"
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    execution_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    normalized: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    raw_fill: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    __table_args__ = (
+        UniqueConstraint(
+            "platform", "execution_key", name="uq_buyback_execution_identity"
+        ),
+    )
+
+
+class BuybackCaptureRun(AuditMixin, Base):
+    __tablename__ = "buyback_capture_runs"
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    day_utc: Mapped[str] = mapped_column(String(10), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    summary: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    source_evidence: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    event_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(255))
+    __table_args__ = (
+        Index("ix_buyback_run_day", "platform", "day_utc", "created_at"),
+        CheckConstraint("status IN ('COMPLETE','PARTIAL','UNKNOWN','FAILED')", name="ck_buyback_run_status"),
+    )
+
+
 class CanonicalAsset(AuditMixin, Base):
     __tablename__ = "canonical_assets"
     canonical_identity: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
