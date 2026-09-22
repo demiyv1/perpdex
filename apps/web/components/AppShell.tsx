@@ -62,36 +62,22 @@ export function AppShell({ children }: { children: ReactNode }) {
           ? pick("当前公开方法版本已包含 Swap rates / points 结算、正负现金流、不可变修正血缘、融资曲线与 CSV 审计口径", "The current public method covers Swap rates / points settlement, cashflow signs, immutable correction lineage, funding curves and CSV audit semantics")
       : pick("冻结匿名 fixture · 非真实市场状态或研究结论 · 生产发布保持阻断", "Frozen anonymized fixture · not live market status or research conclusions · production publication remains blocked");
   const bannerStatus = buybacksIsCurrent ? "DAILY / EVIDENCE" : overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
-  return (
-    <div className="app-frame studio-shell">
-      <aside className="sidebar">
-        <Link className="brand" href="/" aria-label={pick("CarryScope 研究总览", "CarryScope Research Overview")}>
-          <span className="brand-mark"><i /><b>CS</b></span>
-          <span><strong>CarryScope</strong><small>{pick("DEX 数据与研究", "PROTOCOL INTELLIGENCE")}</small></span>
-        </Link>
-        <nav aria-label={pick("主要导航", "Primary navigation")}>
-          <Link href="/" className={overviewIsLive ? "active" : ""} aria-current={overviewIsLive ? "page" : undefined}><span className="nav-index"><NavIcon mark="总" /></span><span>{pick("DEX 总览", "DEX overview")}</span></Link>
-          <span className="nav-group-label">PROTOCOLS</span>
-          {dexes.map(dex => { const active = pathname.startsWith(`/dex/${dex.id}`) || (dex.id === "variational" && (marketsIsLive || listingsIsLive || olpIsCurrent)); return <Link key={dex.id} href={`/dex/${dex.id}`} className={active ? "active dex-nav" : "dex-nav"} aria-current={active ? "page" : undefined}><span className="nav-index dex-nav-mark" style={{ color: dex.color }}>{dex.mark}</span><span>{dex.name}</span></Link>; })}
-          <span className="nav-group-label">{pick("跨平台研究", "RESEARCH")}</span>
-          {nav.filter(item => !item.disabled).map(({ href, zh, en, mark }) => <Link href={href} key={href} className={pathname.startsWith(href) ? "active" : ""} aria-current={pathname.startsWith(href) ? "page" : undefined}><span className="nav-index"><NavIcon mark={mark} /></span><span>{pick(zh, en)}</span></Link>)}
-        </nav>
-        <div className="sidebar-foot">
-          <span className="sidebar-footer-symbol">◷</span>
-          <div><small>UTC / EVIDENCE FIRST</small><strong>{pick("可追溯的协议数据", "Traceable protocol data")}</strong></div>
-        </div>
-      </aside>
-      <main className="workspace">
-        <header className="topbar">
-          <div className="observation-line"><span className="scope-pulse" /><span>{pick("跨市场衍生品观测", "Cross-Venue Derivatives Observatory")}</span><i /></div>
-          <LanguageToggle />
-          <div className="top-meta"><span>UTC</span><span>{pageMode}</span><span className="mono">{pageStamp}</span></div>
-        </header>
-        {!overviewIsLive && <details className={`demo-banner ${livePage ? "live-banner" : ""}`}><summary><span className="source-dot" />{pick("数据状态与口径", "Data status & scope")}<strong>{bannerTitle}</strong><span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span></summary><div className="source-details" role="status">
+  const statusDisclosure = <details className={`demo-banner ${livePage ? "live-banner" : ""}`}><summary><span className="source-dot" />{pick("数据状态与口径", "Data status & scope")}<strong>{bannerTitle}</strong><span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span></summary><div className="source-details" role="status">
           <strong>{bannerTitle}</strong>
           <span>{bannerText}</span>
-          </div></details>}
+          </div></details>;
+  return (
+    <div className="app-frame studio-shell editorial-shell">
+      <header className="site-masthead">
+        <Link className="site-wordmark" href="/" aria-label="CarryScope"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M25 6H13a10 10 0 000 20h12M25 12H13a4 4 0 000 8h12" stroke="currentColor" strokeWidth="3" /><path d="M23 3v26" stroke="currentColor" strokeWidth="3" /></svg><strong>CarryScope</strong></Link>
+        <nav className="site-primary-nav" aria-label={pick("主要导航", "Primary navigation")}><Link href="/" aria-current={overviewIsLive ? "page" : undefined}>{pick("总览", "Overview")}</Link>{dexes.map(dex => <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={pathname.startsWith(`/dex/${dex.id}`) ? "page" : undefined}>{dex.name}</Link>)}</nav>
+        <div className="site-tools"><details className="research-menu" key={pathname}><summary>{pick("研究", "Research")} <span>⌄</span></summary><nav aria-label={pick("研究工具", "Research tools")}>{nav.filter(item => !item.disabled).map(({ href, zh, en, mark }) => <Link key={href} href={href} aria-current={pathname.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} />{pick(zh, en)}</Link>)}</nav></details><LanguageToggle /></div>
+      </header>
+      <main className="workspace">
+        <div className="site-edition"><span>THE PROTOCOL OBSERVATORY</span><div><span>{pageMode}</span><i /><span>{pageStamp}</span><span>UTC</span></div></div>
+        {!overviewIsLive && !dexPage && statusDisclosure}
         <div className="page-content">{children}</div>
+        {dexPage && statusDisclosure}
         <footer>{pick("CarryScope 是独立研究项目，与 Variational 或 Hyperliquid 无隶属关系。所有时间均为 UTC。", "CarryScope is an independent research project and is not affiliated with Variational or Hyperliquid. All timestamps are UTC.")}</footer>
       </main>
     </div>
