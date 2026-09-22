@@ -98,16 +98,12 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     row.update(capture=str(Decimal(end["balance_usdc"]) - Decimal(start["balance_usdc"])),
                         coverage="COMPLETE" if aligned else "PARTIAL", estimated=True,
                         reason="APPROXIMATE_DAILY_WINDOW" if aligned else "SNAPSHOT_WINDOW_MISMATCH")
-                    if vol:
-                        aligned = aligned and vol["data_quality"] == "PASS" and abs(
-                            (_utc(vol["retrieved_at"]) - end_at).total_seconds()
-                        ) <= 60
-                        row["per_billion"] = per_billion(row["capture"], row["volume"], aligned=aligned)
-                        if not aligned:
-                            row["reason"] = "SNAPSHOT_WINDOW_MISMATCH"
+                # Treasury changes are observations, not the owner's composite capture model.
+                # Leave the normalized metric empty until that separately owned model lands.
+                row["reason"] = "VAR_COMPOSITE_PENDING"
             series.append(row)
         platforms.append({"id": platform, "token": token, "unit": unit, "kind": kind,
             "source": source, "series": series,
             "available_days": sum(r["capture"] is not None for r in series)})
     return {"days": 30, "schedule": "00:10 UTC", "platforms": platforms,
-            "methodology_version": "value-capture-daily-v1"}
+            "methodology_version": "value-capture-daily-v2"}

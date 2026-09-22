@@ -76,8 +76,11 @@ def test_four_platform_window_and_var_alignment(tmp_path):
     assert all(len(p["series"]) == 30 for p in result["platforms"])
     var = {p["day"]: p for p in result["platforms"][3]["series"]}
     assert var["2026-09-18"]["per_billion"] is None
-    assert float(var["2026-09-19"]["per_billion"]) == 500
-    assert float(var["2026-09-20"]["per_billion"]) == -100
+    assert float(var["2026-09-19"]["capture"]) == 500
+    assert float(var["2026-09-20"]["capture"]) == -100
+    assert all(row["per_billion"] is None for row in var.values())
+    assert all(row["reason"] == "VAR_COMPOSITE_PENDING" for row in var.values())
+    assert float(var["2026-09-20"]["balance"]) == 1900
     assert var["2026-09-21"]["capture"] is None
 
 

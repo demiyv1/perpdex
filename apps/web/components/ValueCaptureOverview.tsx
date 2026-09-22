@@ -27,6 +27,7 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
   const isVault = platform?.kind === "TREASURY_CHANGE";
   const title = mode === "balance" ? pick("协议金库余额", "Protocol treasury balance") : mode === "per_billion" ? pick("每 1B 成交的价值捕获", "Value capture per 1B traded") : isVault ? pick("协议金库日变化", "Daily treasury change") : pick("每日回购支出", "Daily buyback consideration");
   const reason = (p: Point | undefined) => {
+    if (p?.reason === "VAR_COMPOSITE_PENDING") return pick("VAR 复合价值捕获模型待接入；金库余额和变化仅作观察，不用于计算实际价值捕获。", "VAR composite capture model is pending. Treasury balances and changes are observations, not realized capture.");
     if (p?.reason === "PUBLIC_FILLS_REQUIRE_AUTH") return pick("官方成交接口要求授权，实际回购金额暂缺。", "The official fills endpoint requires authorization; executed buyback amounts are unavailable.");
     if (p?.reason === "SNAPSHOT_WINDOW_MISMATCH") return pick("快照时间窗不匹配，不计算每 1B 指标。", "Snapshot windows do not match; no per-1B metric is calculated.");
     if (p?.per_billion != null && !p.estimated) return pick("使用同一时间窗口的捕获金额与成交量计算。", "Calculated from capture and volume in the same time window.");
