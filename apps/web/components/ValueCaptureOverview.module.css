@@ -6,8 +6,7 @@
 .daily { color:#8f9bad; font-size:9px; text-align:right; line-height:1.8; letter-spacing:.09em; }
 .daily b { display:block; font-size:16px; color:#c9d2df; font-weight:450; letter-spacing:0; }
 .statusRow { display:flex; align-items:center; gap:20px; flex-wrap:wrap; padding:11px 14px; border:1px solid #303642; border-radius:7px; color:#8f9bad; font-size:10px; }
-.statusRow button { margin-left:auto; border:1px solid #3b4453; background:#252b35; color:#cad1dc; border-radius:5px; padding:7px 11px; cursor:pointer; }
-.statusRow button:disabled { opacity:.55; cursor:default; }
+.autoState { margin-left:auto; color:#a9b7ca; }
 .platforms { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid #343b49; border-radius:8px; overflow:hidden; }
 .platforms article { display:flex; flex-direction:column; min-width:0; padding:20px; border-right:1px solid #343b49; border-bottom:2px solid var(--capture-accent); background:linear-gradient(150deg,#1d222b,#191d24); }
 .platforms article:last-child { border-right:0; }
@@ -43,4 +42,4 @@
 .root :global(.capture-volume-legend i) { width:15px; height:2px; border-radius:2px; }
 .root button:focus-visible,.root a:focus-visible { outline:2px solid #a8b7cd; outline-offset:3px; }
 @media (max-width:900px) { .platforms { grid-template-columns:repeat(2,minmax(0,1fr)); }.platforms article:nth-child(2) { border-right:0; }.platforms article:nth-child(-n+2) { border-bottom-color:#343b49; }.chartGrid { grid-template-columns:1fr; } }
-@media (max-width:600px) { .heading { align-items:flex-start; }.daily { display:none; }.statusRow { gap:8px 14px; }.statusRow button { margin-left:0; }.platforms { grid-template-columns:1fr; }.platforms article { border-right:0; border-bottom-color:#343b49; }.platforms article:last-child { border-bottom-color:var(--capture-accent); }.chartCard { padding:18px 13px 14px; }.chartMetrics { grid-template-columns:1fr; }.root :global(.capture-volume-legend) { justify-content:flex-start; flex-wrap:wrap; } }
+@media (max-width:600px) { .heading { align-items:flex-start; }.daily { display:none; }.statusRow { gap:8px 14px; }.autoState { margin-left:0; }.platforms { grid-template-columns:1fr; }.platforms article { border-right:0; border-bottom-color:#343b49; }.platforms article:last-child { border-bottom-color:var(--capture-accent); }.chartCard { padding:18px 13px 14px; }.chartMetrics { grid-template-columns:1fr; }.root :global(.capture-volume-legend) { justify-content:flex-start; flex-wrap:wrap; } }

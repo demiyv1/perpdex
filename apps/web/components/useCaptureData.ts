@@ -10,11 +10,14 @@ export function useCaptureData(enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
+    let disposed = false;
+    const timeout = window.setTimeout(() => controller.abort(), 10_000);
     fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL ?? ""}/api/v1/value-capture`, { signal: controller.signal, cache: "no-store" })
       .then(async response => { if (!response.ok) throw Error(); return response.json(); })
-      .then(result => { setPlatforms(result.data.platforms); setError(false); setLoading(false); })
-      .catch(() => { if (!controller.signal.aborted) { setError(true); setLoading(false); } });
-    return () => controller.abort();
+      .then(result => { if (!disposed) { setPlatforms(result.data.platforms); setError(false); setLoading(false); } })
+      .catch(() => { if (!disposed) { setError(true); setLoading(false); } })
+      .finally(() => window.clearTimeout(timeout));
+    return () => { disposed = true; window.clearTimeout(timeout); controller.abort(); };
   }, [enabled, revision]);
   return { platforms, loading, error, refresh: () => { setLoading(true); setRevision(value => value + 1); } };
 }

@@ -45,6 +45,8 @@ PLATFORMS = [
     ),
 ]
 
+WINDOW_DAYS = 90
+
 
 def per_billion(capture: str | None, volume: str | None, *, aligned: bool) -> str | None:
     if capture is None or volume is None or not aligned:
@@ -81,8 +83,10 @@ def _capture(platform: str, summary: dict[str, Any]) -> str | None:
 
 def overview(repository: DatabaseRepository, *, today: date | None = None) -> dict[str, Any]:
     today = today or datetime.now(UTC).date()
-    first = today - timedelta(days=30)
-    dates = [(first + timedelta(days=offset)).isoformat() for offset in range(30)]
+    first = today - timedelta(days=WINDOW_DAYS)
+    dates = [
+        (first + timedelta(days=offset)).isoformat() for offset in range(WINDOW_DAYS)
+    ]
     with Session(repository.engine) as session:
         buyback_rows = session.execute(
             select(
@@ -122,7 +126,8 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
         row["snapshot_date_utc"][:10]: row for row in repository.protocol_vault_history(365)
     }
     legacy_variational_volume = {
-        row["snapshot_date_utc"][:10]: row for row in repository.platform_metric_history(30)
+        row["snapshot_date_utc"][:10]: row
+        for row in repository.platform_metric_history(WINDOW_DAYS)
     }
     platforms = []
     for platform, token, unit, kind, source in PLATFORMS:
@@ -199,9 +204,9 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             }
         )
     return {
-        "days": 30,
+        "days": WINDOW_DAYS,
         "schedule": "00:10 UTC",
         "volume_window": "TRAILING_24H_SAMPLED_AFTER_UTC_BOUNDARY",
         "platforms": platforms,
-        "methodology_version": "value-capture-daily-v3",
+        "methodology_version": "value-capture-daily-v4",
     }

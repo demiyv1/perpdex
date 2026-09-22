@@ -41,6 +41,12 @@ export function CaptureVolumeTrend({ points, unit, label, accent }: {
   const x = (index: number) => plotLeft + index * ((plotRight - plotLeft) / Math.max(1, points.length - 1));
   const yVolume = (value: number) => plotBottom - value / maxVolume * (plotBottom - plotTop);
   const yBuyback = (value: number) => plotBottom - value / maxBuyback * (plotBottom - plotTop);
+  const tickCount = Math.min(5, points.length);
+  const tickIndexes = points.length <= 1
+    ? points.map((_, index) => index)
+    : Array.from({ length: tickCount }, (_, index) =>
+        Math.round(index * (points.length - 1) / Math.max(1, tickCount - 1)),
+      );
   return <div ref={ref} className="capture-volume-trend">
     <div className="capture-volume-legend"><span><i style={{ background: "#77a8ff" }} />{pick("24H 成交额", "24H volume")} · USD</span><span><i style={{ background: accent }} />{pick("每日回购金额", "Daily buyback")} · {unit}</span></div>
     <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${label}: ${pick("成交额与回购金额", "volume and buyback")}`}>
@@ -48,7 +54,7 @@ export function CaptureVolumeTrend({ points, unit, label, accent }: {
       <path d={linePath(volume, x, yVolume)} fill="none" stroke="#77a8ff" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
       <path d={linePath(buyback, x, yBuyback)} fill="none" stroke={accent} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
       {points.map((point, index) => <g key={point.day}>{volume[index] != null && <circle cx={x(index)} cy={yVolume(volume[index]!)} r="2" fill="#77a8ff"><title>{point.day} · {pick("成交额", "Volume")}: {volume[index]!.toLocaleString()} USD</title></circle>}{buyback[index] != null && <circle cx={x(index)} cy={yBuyback(buyback[index]!)} r="2.5" fill={accent}><title>{point.day} · {pick("回购", "Buyback")}: {buyback[index]!.toLocaleString()} {unit}</title></circle>}</g>)}
-      {[0, 7, 14, 21, 29].map(index => <text key={index} x={x(index)} y={height - 8} textAnchor="middle" fill="#8f99aa" fontSize="10">{points[index]?.day.slice(5)}</text>)}
+      {tickIndexes.map(index => <text key={index} x={x(index)} y={height - 8} textAnchor="middle" fill="#8f99aa" fontSize="10">{points[index]?.day.slice(5)}</text>)}
       {!volume.some(value => value != null) && !buyback.some(value => value != null) && <text x={width / 2} y={height / 2} textAnchor="middle" fill="#8f99aa" fontSize="13">{pick("等待首个 UTC 日快照", "Awaiting the first UTC-day snapshot")}</text>}
     </svg>
   </div>;

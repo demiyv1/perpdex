@@ -11,6 +11,30 @@ import styles from "./ValueCaptureOverview.module.css";
 const names: Record<string, string> = {
   hyperliquid: "Hyperliquid", aster: "Aster", lighter: "Lighter", variational: "Variational",
 };
+const sources: Record<DexId, string> = {
+  hyperliquid: "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees",
+  aster: "https://docs.asterdex.com/usdaster-token/tokenomics",
+  lighter: "https://docs.lighter.xyz/about-lighter/lit-utility",
+  variational: "https://docs.variational.io/omni/about-omni",
+};
+
+function emptyPlatform(id: DexId): CapturePlatform {
+  const dex = dexes.find(item => item.id === id)!;
+  return {
+    id,
+    token: dex.symbol,
+    unit: id === "aster" ? "USDT" : "USDC",
+    kind: id === "variational" ? "NO_OFFICIAL_BUYBACK_PROGRAM" : id === "lighter" ? "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS" : "OFFICIAL_BUYBACK",
+    source: sources[id],
+    series: [],
+    available_days: 0,
+    volume_available_days: 0,
+    cumulative_buyback: null,
+    cumulative_verified_days: 0,
+    cumulative_since: null,
+    cumulative_basis: "COMPLETE_CAPTURED_UTC_DAYS_ONLY",
+  };
+}
 
 function reasonText(platform: CapturePlatform, pick: (zh: string, en: string) => string) {
   if (platform.kind === "NO_OFFICIAL_BUYBACK_PROGRAM") return pick(
@@ -33,11 +57,12 @@ function reasonText(platform: CapturePlatform, pick: (zh: string, en: string) =>
 
 export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}) {
   const { pick } = useLanguage();
-  const { platforms, error, loading, refresh } = useCaptureData();
-  const visible = platformId ? platforms.filter(platform => platform.id === platformId) : platforms;
+  const { platforms, error, loading } = useCaptureData();
+  const expected = platformId ? dexes.filter(dex => dex.id === platformId) : dexes;
+  const visible = expected.map(dex => platforms.find(platform => platform.id === dex.id) ?? emptyPlatform(dex.id));
   return <section className={styles.root}>
     {!platformId && <header className={styles.heading}><div><span className={styles.eyebrow}>PROTOCOL INTELLIGENCE</span><h1>{pick("价值捕获", "Value capture")}</h1><p>{pick("按官方回购机制记录已核验回购，并在每日 UTC 边界保存 24H 成交额。", "Verified buybacks from official mechanisms, paired with trailing 24-hour volume at each UTC boundary.")}</p></div><span className={styles.daily}>{pick("每日更新", "DAILY UPDATE")}<b>00:10 UTC</b></span></header>}
-    <div className={styles.statusRow}><span>{pick("统计窗口", "Window")}: 30D</span><span>{pick("成交额口径", "Volume basis")}: {pick("UTC 边界滚动 24H", "Trailing 24H at UTC boundary")}</span><button onClick={refresh} disabled={loading}>↻ {loading ? pick("刷新中", "Refreshing") : pick("刷新", "Refresh")}</button></div>
+    <div className={styles.statusRow}><span>{pick("统计窗口", "Window")}: 90D {pick("滚动", "rolling")}</span><span>{pick("成交额口径", "Volume basis")}: {pick("UTC 边界滚动 24H", "Trailing 24H at UTC boundary")}</span><span className={styles.autoState}>{loading ? pick("读取中…", "Loading…") : pick("每日自动更新", "Automatic daily update")}</span></div>
     {error && <p role="alert" className={styles.warning}>{pick("数据读取失败；页面保留上一次成功结果。", "Refresh failed; the last successful result is retained.")}</p>}
     <div className={`${styles.platforms} ${platformId ? styles.singlePlatform : ""}`}>
       {visible.map(platform => {
@@ -48,7 +73,7 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
           <span className={styles.cardLabel}>{pick("已核验累计回购", "Verified cumulative buyback")}</span>
           <strong>{formatDecimal(platform.cumulative_buyback)} <small>{platform.unit}</small></strong>
           <p>{platform.cumulative_since ? `${platform.cumulative_since} → UTC` : pick("暂无可核验累计值", "No verified cumulative value")}</p>
-          <div><span>{platform.cumulative_verified_days} {pick("个完整回购日", "complete buyback days")}</span><span>{platform.volume_available_days}/30 {pick("个成交额日", "volume days")}</span></div>
+          <div><span>{platform.cumulative_verified_days} {pick("个完整回购日", "complete buyback days")}</span><span>{platform.volume_available_days}/90 {pick("个成交额日", "volume days")}</span></div>
         </article>;
       })}
     </div>
@@ -66,7 +91,6 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
         </article>;
       })}
     </div>
-    {!loading && !visible.length && <p className={styles.warning}>{pick("价值捕获采集尚未启用。", "Value-capture collection is not enabled.")}</p>}
     <p className={styles.footnote}>{pick("成交额为每日 00:10 UTC 附近采样的官方滚动 24H 数值，不等同精确的自然日成交额。稳定币按原币单位展示，不默认假设与美元恒定等值。", "Volume is the official trailing-24h value sampled near 00:10 UTC, not an exact calendar-day total. Stablecoins retain their native units; USD parity is not assumed.")}</p>
   </section>;
 }

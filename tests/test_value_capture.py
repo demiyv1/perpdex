@@ -113,7 +113,8 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
     repository = DatabaseRepository(Settings(database_url=url, data_mode="live"))
     result = overview(repository, today=date(2026, 9, 22))
     assert len(result["platforms"]) == 4
-    assert all(len(p["series"]) == 30 for p in result["platforms"])
+    assert result["days"] == 90
+    assert all(len(p["series"]) == 90 for p in result["platforms"])
     assert result["platforms"][0]["cumulative_buyback"] == "125.5"
     assert result["platforms"][1]["cumulative_buyback"] == "75.25"
     assert result["platforms"][2]["cumulative_buyback"] is None

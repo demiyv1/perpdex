@@ -119,7 +119,7 @@ def _buyback_meta(
 
 
 @api_get("/api/v1/buybacks", tags=["buybacks"])
-def buyback_overview(days: int = Query(7, ge=1, le=31)) -> JSONResponse:
+def buyback_overview(days: int = Query(7, ge=1, le=90)) -> JSONResponse:
     data = _buyback_reader().overview(days)
     captured = [row["captured_at"] for row in data["series"] if row["captured_at"]]
     sample_size = sum(row["run_id"] is not None for row in data["series"])

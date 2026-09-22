@@ -27,7 +27,7 @@ const stamp = (value: string | null) => value ? `${value.replace("T", " ").slice
 
 export function BuybackDashboard() {
   const { pick } = useLanguage();
-  const [days, setDays] = useState(7);
+  const [days, setDays] = useState(90);
   const [series, setSeries] = useState<Day[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
@@ -36,7 +36,6 @@ export function BuybackDashboard() {
   const [eventError, setEventError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [eventLoading, setEventLoading] = useState(false);
-  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -53,7 +52,7 @@ export function BuybackDashboard() {
         if (!controller.signal.aborted) { setError(reason.message); setLoading(false); }
       });
     return () => controller.abort();
-  }, [days, refresh]);
+  }, [days]);
 
   const day = series.find(row => row.day_utc === selected);
   const runId = day?.run_id;
@@ -65,7 +64,7 @@ export function BuybackDashboard() {
       .then(payload => { setPage(payload.data); setEventError(false); setEventLoading(false); })
       .catch(() => { if (!controller.signal.aborted) { setEventError(true); setEventLoading(false); } });
     return () => controller.abort();
-  }, [runId, offset, refresh]);
+  }, [runId, offset]);
 
   const choose = (row: Day) => {
     setSelected(row.day_utc); setOffset(0); setPage(null); setEventError(false); setEventLoading(!!row.run_id);
@@ -84,9 +83,9 @@ export function BuybackDashboard() {
 
     <div className={styles.toolbar}>
       <div><span className={styles.dot} /> <strong>Hyperliquid</strong><span>Assistance Fund · HYPE / USDC</span></div>
-      <div><label>{pick("时间范围", "Range")} <select aria-label={pick("时间范围", "Range")} value={days} onChange={event => { setDays(Number(event.target.value)); setLoading(true); setOffset(0); }}><option value={7}>7 {pick("天", "days")}</option><option value={30}>30 {pick("天", "days")}</option></select></label><button onClick={() => { setRefresh(value => value + 1); setLoading(true); }}>{pick("刷新", "Refresh")}</button></div>
+      <div><label>{pick("时间范围", "Range")} <select aria-label={pick("时间范围", "Range")} value={days} onChange={event => { setDays(Number(event.target.value)); setLoading(true); setOffset(0); }}><option value={7}>7 {pick("天", "days")}</option><option value={30}>30 {pick("天", "days")}</option><option value={90}>90 {pick("天", "days")}</option></select></label></div>
     </div>
-    {error && <div role="alert" className={styles.warning}>{error === "UNAVAILABLE" ? pick("回购模块尚未启用，或数据服务暂不可用。", "The buyback module is disabled or temporarily unavailable.") : pick("读取失败。已加载的数据保留在下方，请重试。", "Refresh failed. Previously loaded data is retained below; please retry.")}</div>}
+    {error && <div role="alert" className={styles.warning}>{error === "UNAVAILABLE" ? pick("回购模块尚未启用，或数据服务暂不可用。", "The buyback module is disabled or temporarily unavailable.") : pick("读取失败。已加载的数据保留在下方，等待下一次自动读取。", "Loading failed. Previously loaded data is retained until the next automatic read.")}</div>}
     {loading && <p role="status">{pick("正在读取已保存的成交…", "Loading recorded executions…")}</p>}
     {!loading && !error && !series.some(row => row.run_id) && <div className={styles.warning}>{pick("尚未采集到可展示的日期。未知日期不会显示为零。", "No captured dates yet. Unknown days are not represented as zero.")}</div>}
 
@@ -114,7 +113,7 @@ export function BuybackDashboard() {
 
     <section className={styles.panel}>
       <div className={styles.sectionHead}><h2>{pick("成交与证据", "Executions & evidence")}</h2><span>{selected ?? "—"} UTC</span></div>
-      {eventError ? <p role="alert">{pick("明细读取失败，请刷新重试。", "Could not load executions. Please refresh.")}</p> : eventLoading || (runId && !displayed) ? <p role="status">{pick("正在读取明细…", "Loading executions…")}</p> : !runId ? <p>{pick("该日期尚无成交覆盖证明。", "No execution coverage is available for this date.")}</p> : <>
+      {eventError ? <p role="alert">{pick("明细读取失败，等待下一次自动读取。", "Could not load executions; waiting for the next automatic read.")}</p> : eventLoading || (runId && !displayed) ? <p role="status">{pick("正在读取明细…", "Loading executions…")}</p> : !runId ? <p>{pick("该日期尚无成交覆盖证明。", "No execution coverage is available for this date.")}</p> : <>
         <div className={styles.tableWrap}><table><thead><tr><th>{pick("成交时间 UTC", "Execution time UTC")}</th><th>HYPE</th><th>{pick("价格 USDC", "Price USDC")}</th><th>{pick("支出 USDC", "Paid USDC")}</th><th>{pick("手续费", "Fee")}</th><th>{pick("原始证据", "Raw evidence")}</th></tr></thead><tbody>{displayed?.items.map(event => <tr key={event.id}><td>{stamp(event.occurred_at).slice(11, 19)}</td><td>{event.quantity}</td><td>{event.raw_fill.px}</td><td>{event.payment_quantity}</td><td>{event.raw_fill.fee} {event.raw_fill.feeToken}</td><td><a target="_blank" rel="noreferrer" href={`${apiBase}/api/v1/buybacks/evidence/${event.id}`}>#{event.execution_index} ↗</a></td></tr>)}</tbody></table></div>
         {displayed?.total === 0 && <p>{pick("此批次没有可计入的购买成交，请结合覆盖状态解读。", "No eligible purchases in this capture; interpret this alongside coverage.")}</p>}
         <div className={styles.pagination}><span>{displayed?.total ? `${offset + 1}–${offset + displayed.items.length} / ${displayed.total}` : "0 / 0"}</span><div><button disabled={offset === 0} onClick={() => { setOffset(Math.max(0, offset - 50)); setEventLoading(true); }}>{pick("上一页", "Previous")}</button><button disabled={displayed?.next_offset == null} onClick={() => { setOffset(displayed?.next_offset ?? 0); setEventLoading(true); }}>{pick("下一页", "Next")}</button></div></div>
