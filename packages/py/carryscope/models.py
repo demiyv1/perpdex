@@ -42,7 +42,11 @@ class BuybackExecution(AuditMixin, Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     normalized: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     raw_fill: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    __table_args__ = (Index("ix_buyback_execution_identity", "platform", "execution_key"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "platform", "execution_key", name="uq_buyback_execution_identity"
+        ),
+    )
 
 
 class BuybackCaptureRun(AuditMixin, Base):

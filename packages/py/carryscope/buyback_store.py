@@ -27,10 +27,22 @@ def persist_capture(session: Session, capture: BuybackCapture) -> BuybackCapture
     for event, raw in zip(capture.events, capture.raw_fills, strict=True):
         normalized = event.model_dump(mode="json")
         identity = _digest({"normalized": normalized, "raw_fill": raw})
+        execution_key = "/".join(event.identity)
+        prior = session.scalar(
+            select(BuybackExecution).where(
+                BuybackExecution.platform == event.platform,
+                BuybackExecution.execution_key == execution_key,
+            )
+        )
+        if prior is not None and prior.id != identity:
+            raise ValueError(
+                "stored execution conflict requires explicit correction lineage: "
+                f"{event.identity}"
+            )
         if session.get(BuybackExecution, identity) is None:
             session.add(BuybackExecution(
                 id=identity, platform=event.platform,
-                execution_key="/".join(event.identity), occurred_at=event.occurred_at,
+                execution_key=execution_key, occurred_at=event.occurred_at,
                 normalized=normalized, raw_fill=raw,
             ))
             session.flush()
@@ -52,6 +64,8 @@ def persist_capture(session: Session, capture: BuybackCapture) -> BuybackCapture
 def collect_buybacks(settings: Settings, day: date) -> dict[str, Any]:
     if not settings.buybacks_enabled or settings.data_mode != "live":
         raise ValueError("buybacks require BUYBACKS_ENABLED=true and DATA_MODE=live")
+    if not settings.hyperliquid_info_url:
+        raise ValueError("HYPERLIQUID_INFO_URL is required")
     engine = create_engine(settings.database_ingest_url, pool_pre_ping=True)
     try:
         try:
@@ -61,7 +75,9 @@ def collect_buybacks(settings: Settings, day: date) -> dict[str, Any]:
                 ):
                     return {"status": "LOCKED", "day": day.isoformat()}
                 with httpx.Client(timeout=httpx.Timeout(25, connect=5)) as client:
-                    capture = HyperliquidBuybackProvider(client).capture(day)
+                    capture = HyperliquidBuybackProvider(
+                        client, info_url=settings.hyperliquid_info_url
+                    ).capture(day)
                 run = persist_capture(session, capture)
                 result = {"status": run.status, "run_id": run.id, "day": run.day_utc,
                           "summary": run.summary, "requests": capture.source_evidence["requests"]}
@@ -133,6 +149,7 @@ class BuybackReader:
             )}
             return {
                 "run_id": run.id, "day_utc": run.day_utc, "coverage": run.status,
+                "captured_at": _stamp(run.created_at),
                 "source_evidence": run.source_evidence,
                 "items": [{"id": key, **by_id[key].normalized, "raw_fill": by_id[key].raw_fill}
                           for key in ids],

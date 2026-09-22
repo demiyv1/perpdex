@@ -92,17 +92,45 @@ def _buyback_reader() -> BuybackReader:
     return BuybackReader(repository.engine)
 
 
-def _buyback_meta() -> dict[str, Any]:
+def _buyback_meta(
+    *,
+    source_timestamp: str | None,
+    sample_size: int,
+    methodology_version: str = "daily-buyback-evidence-v1",
+    na_reason: str | None = None,
+) -> dict[str, Any]:
+    now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     return {
-        "data_mode": "live", "validation_status": "PROVIDER_REPORTED",
-        "notice": "Official API executions; coverage is provider-window coverage, not an independent chain audit.",
-        "methodology_version": "daily-buyback-evidence-v1",
+        "as_of": source_timestamp or now,
+        "source_timestamp": source_timestamp,
+        "retrieved_at": now,
+        "calculation_version": methodology_version,
+        "methodology_version": methodology_version,
+        "data_confidence": "PROVIDER_REPORTED" if sample_size else "INCOMPLETE",
+        "validation_status": "PARTIAL" if sample_size else "NOT_TESTED",
+        "sample_size": sample_size,
+        "na_reason": na_reason if sample_size == 0 else None,
+        "data_mode": settings.data_mode,
+        "notice": (
+            "Official API executions; coverage is provider-window coverage, "
+            "not an independent chain audit."
+        ),
     }
 
 
 @api_get("/api/v1/buybacks", tags=["buybacks"])
 def buyback_overview(days: int = Query(7, ge=1, le=31)) -> JSONResponse:
-    return api_response(_buyback_reader().overview(days), meta=_buyback_meta())
+    data = _buyback_reader().overview(days)
+    captured = [row["captured_at"] for row in data["series"] if row["captured_at"]]
+    sample_size = sum(row["run_id"] is not None for row in data["series"])
+    return api_response(
+        data,
+        meta=_buyback_meta(
+            source_timestamp=max(captured) if captured else None,
+            sample_size=sample_size,
+            na_reason="NO_CAPTURED_DAYS",
+        ),
+    )
 
 
 @api_get("/api/v1/value-capture", tags=["buybacks"])
@@ -111,10 +139,21 @@ def value_capture_overview() -> JSONResponse:
 
     _buyback_reader()
     assert isinstance(repository, DatabaseRepository)
-    return api_response(overview(repository), meta={
-        "data_mode": "live", "validation_status": "PROVIDER_REPORTED",
-        "methodology_version": "value-capture-daily-v1",
-    })
+    data = overview(repository)
+    points = [point for platform in data["platforms"] for point in platform["series"]]
+    captured = [point["captured_at"] for point in points if point["captured_at"]]
+    sample_size = sum(
+        point["capture"] is not None or point["balance"] is not None for point in points
+    )
+    return api_response(
+        data,
+        meta=_buyback_meta(
+            source_timestamp=max(captured) if captured else None,
+            sample_size=sample_size,
+            methodology_version=data["methodology_version"],
+            na_reason="NO_VALUE_CAPTURE_OBSERVATIONS",
+        ),
+    )
 
 
 @api_get("/api/v1/buybacks/runs/{run_id}", tags=["buybacks"])
@@ -124,7 +163,14 @@ def buyback_events(
     data = _buyback_reader().events(run_id, offset, limit)
     if data is None:
         raise HTTPException(status_code=404, detail="BUYBACK_RUN_NOT_FOUND")
-    return api_response(data, meta=_buyback_meta())
+    return api_response(
+        data,
+        meta=_buyback_meta(
+            source_timestamp=data["captured_at"],
+            sample_size=data["total"],
+            na_reason="CAPTURE_HAS_NO_EXECUTIONS",
+        ),
+    )
 
 
 @api_get("/api/v1/buybacks/evidence/{event_id}", tags=["buybacks"])
@@ -132,7 +178,10 @@ def buyback_evidence(event_id: str) -> JSONResponse:
     data = _buyback_reader().evidence(event_id)
     if data is None:
         raise HTTPException(status_code=404, detail="BUYBACK_EVIDENCE_NOT_FOUND")
-    return api_response(data, meta=_buyback_meta())
+    return api_response(
+        data,
+        meta=_buyback_meta(source_timestamp=data["recorded_at"], sample_size=1),
+    )
 
 
 def response_meta(sample_size: int | None = None) -> dict[str, Any]:

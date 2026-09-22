@@ -30,8 +30,18 @@ class BuybackCapture:
 
 
 class HyperliquidBuybackProvider:
-    def __init__(self, client: httpx.Client, *, max_requests: int = 40, page_limit: int = 2000):
+    def __init__(
+        self,
+        client: httpx.Client,
+        *,
+        info_url: str = INFO_URL,
+        max_requests: int = 40,
+        page_limit: int = 2000,
+    ):
         self.client = client
+        self.info_url = info_url.rstrip("/")
+        if not self.info_url.startswith("https://"):
+            raise ValueError("Hyperliquid info URL must use HTTPS")
         self.max_requests = max_requests
         self.page_limit = page_limit
         self.requests = 0
@@ -41,7 +51,7 @@ class HyperliquidBuybackProvider:
             if self.requests >= self.max_requests:
                 raise ValueError("buyback request budget exhausted")
             self.requests += 1
-            response = self.client.post(INFO_URL, json=payload)
+            response = self.client.post(self.info_url, json=payload)
             if response.status_code in (429, 502, 503, 504) and attempt < 2:
                 time.sleep(2 ** attempt)
                 continue
@@ -131,7 +141,7 @@ class HyperliquidBuybackProvider:
                 event_type="PURCHASE", occurred_at=datetime.fromtimestamp(row["time"] / 1000, UTC),
                 token_id=f"hypercore:{HYPE_ID}", quantity=quantity,
                 payment_asset_id=f"hypercore:{USDC_ID}", payment_quantity=payment,
-                evidence_uri=INFO_URL, attribution_evidence=FEES_SOURCE,
+                evidence_uri=self.info_url, attribution_evidence=FEES_SOURCE,
                 methodology_version=METHOD, finalized=True,
             ))
             accepted_raw.append(row)
@@ -140,7 +150,7 @@ class HyperliquidBuybackProvider:
             coverage="COMPLETE" if not warnings else "PARTIAL" if rows else "UNKNOWN",
             warnings=sorted(set(warnings)),
             source_evidence={
-                "endpoint": INFO_URL, "account": ASSISTANCE_FUND,
+                "endpoint": self.info_url, "account": ASSISTANCE_FUND,
                 "request": {"type": "userFillsByTime", "user": ASSISTANCE_FUND,
                             "startTime": start, "endTime": end, "aggregateByTime": False},
                 "pair": pair, "tokens": [tokens[index] for index in pair["tokens"]],

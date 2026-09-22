@@ -2,12 +2,12 @@
 import Link from "next/link";
 import { useState } from "react";
 import { dexes, type CapturePoint } from "@/lib/dex";
+import { formatDecimal } from "@/lib/formatDecimal";
 import { useLanguage } from "./Language";
 import { ProtocolSpotlight } from "./ProtocolSpotlight";
 import { useCaptureData } from "./useCaptureData";
 
 const enabled = process.env.NEXT_PUBLIC_BUYBACKS_ENABLED === "true";
-const number = (value: string | null | undefined) => value == null ? "—" : Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
 function Spark({ points, vault }: { points: CapturePoint[]; vault: boolean }) {
   const values = points.map(point => Number(point[vault ? "balance" : "capture"] ?? NaN));
   const valid = values.filter(Number.isFinite), min = Math.min(...valid), max = Math.max(...valid);
@@ -24,9 +24,15 @@ export function DexDirectory() {
     const current = data?.series.at(-1);
     return { dex, data, latest, current, behind: latest && latest.day !== current?.day };
   });
+  const normalizedAvailable = platforms.some(platform =>
+    platform.series.some(point => point.per_billion != null)
+  );
   function exportCsv() {
     const rows = [["protocol", "date_utc", "unit", "buyback_or_treasury_change", "treasury_balance", "volume_usd", "capture_per_1b", "estimated", "coverage", "captured_at", "run_id"], ...platforms.flatMap(platform => platform.series.map(day => [platform.id,day.day,platform.unit,day.capture ?? "",day.balance ?? "",day.volume ?? "",day.per_billion ?? "",String(day.estimated),day.coverage,day.captured_at ?? "",day.run_id ?? ""]))];
-    const csv = rows.map(row => row.map(cell => `"${cell.replace(/"/g,'""')}"`).join(",")).join("\r\n");
+    const csv = rows.map(row => row.map(cell => {
+      const safe = /^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell;
+      return `"${safe.replace(/"/g,'""')}"`;
+    }).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob(["\uFEFF",csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a"); link.href = url; link.download = "carryscope-daily-30d.csv"; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url),1000);
@@ -38,14 +44,14 @@ export function DexDirectory() {
       {records.map(({ dex,data,latest,behind }) => <Link className={`protocol-summary summary-${dex.id}`} key={dex.id} href={`/dex/${dex.id}`}>
         <header><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><strong>{dex.name}</strong><span className="summary-open">↗</span></header>
         <span className="summary-label">{dex.id === "variational" ? pick("协议金库余额", "Treasury balance") : pick("最近已采集日回购", "Latest captured daily buybacks")}</span>
-        <div className="summary-number"><strong>{loading && !data ? "…" : number(dex.id === "variational" ? latest?.balance : latest?.capture)}</strong><small>{data?.unit ?? (dex.id === "aster" ? "USDT" : "USDC")}</small></div>
+        <div className="summary-number"><strong>{loading && !data ? "…" : formatDecimal(dex.id === "variational" ? latest?.balance : latest?.capture)}</strong><small>{data?.unit ?? (dex.id === "aster" ? "USDT" : "USDC")}</small></div>
         <div className="summary-bottom"><div><span>{latest?.day ?? pick("暂无成交记录", "No executions")}</span><small className={behind || !latest ? "data-lag" : ""}>{behind ? pick("最新日缺失", "Latest day missing") : !latest ? pick("等待数据", "Awaiting data") : latest.coverage === "COMPLETE" ? pick("该日完整", "Day complete") : pick("覆盖待核验", "Coverage unverified")}</small></div><Spark points={data?.series ?? []} vault={dex.id === "variational"} /></div>
       </Link>)}
     </section>
     {enabled ? <ProtocolSpotlight platforms={platforms} loading={loading} /> : <p className="directory-error">{pick("每日采集尚未启用。", "Daily collection is not enabled.")}</p>}
     <section className="directory-ledger">
       <header><div><h2>{pick("平台指标", "Protocol metrics")}</h2><p>{pick("显示各平台最近有效日，不将金库余额计作回购。", "Latest available day per protocol. Treasury balances are not buybacks.")}</p></div><label className="protocol-search"><span aria-hidden="true">⌕</span><input aria-label={pick("搜索平台", "Search protocols")} placeholder={pick("搜索平台…", "Search protocols…")} value={query} onChange={event => setQuery(event.target.value)} /></label></header>
-      <div className="directory-table-scroll"><table><thead><tr><th>{pick("平台", "Protocol")}</th><th>{pick("回购支出", "Buyback spend")}</th><th>{pick("协议金库余额", "Treasury balance")}</th><th>{pick("每 1B 成交捕获", "Capture / 1B traded")}</th><th>{pick("数据日期 / UTC", "Data date / UTC")}</th><th>{pick("已覆盖日期", "Covered dates")}</th><th /></tr></thead><tbody>{records.filter(({dex}) => `${dex.name} ${dex.symbol}`.toLowerCase().includes(query.trim().toLowerCase())).map(({dex,data,latest}) => <tr key={dex.id}><td><Link className="protocol-table-name" href={`/dex/${dex.id}`}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span><strong>{dex.name}</strong><small>{dex.symbol}</small></span></Link></td><td>{dex.id === "variational" ? <span className="cell-na">{pick("不适用", "N/A")}</span> : <>{number(latest?.capture)} <small>{data?.unit}</small></>}</td><td>{dex.id === "variational" ? <>{number(latest?.balance)} <small>USDC</small></> : <span className="cell-na">—</span>}</td><td>{latest?.estimated && latest.per_billion != null ? "≈ " : ""}{number(latest?.per_billion)}{latest?.per_billion != null && <small>{data?.unit} / 1B USD</small>}</td><td>{latest?.day ?? "—"}</td><td><span className="coverage-count">{data?.available_days ?? "—"}<small>/ 30</small></span></td><td><Link href={`/dex/${dex.id}/history`}>{pick("记录", "Records")} ↗</Link></td></tr>)}</tbody></table></div>
+      <div className="directory-table-scroll"><table><thead><tr><th>{pick("平台", "Protocol")}</th><th>{pick("回购支出", "Buyback spend")}</th><th>{pick("协议金库余额", "Treasury balance")}</th>{normalizedAvailable && <th>{pick("每 1B 成交捕获", "Capture / 1B traded")}</th>}<th>{pick("数据日期 / UTC", "Data date / UTC")}</th><th>{pick("已覆盖日期", "Covered dates")}</th><th /></tr></thead><tbody>{records.filter(({dex}) => `${dex.name} ${dex.symbol}`.toLowerCase().includes(query.trim().toLowerCase())).map(({dex,data,latest}) => <tr key={dex.id}><td><Link className="protocol-table-name" href={`/dex/${dex.id}`}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span><strong>{dex.name}</strong><small>{dex.symbol}</small></span></Link></td><td>{dex.id === "variational" ? <span className="cell-na">{pick("不适用", "N/A")}</span> : <>{formatDecimal(latest?.capture)} <small>{data?.unit}</small></>}</td><td>{dex.id === "variational" ? <>{formatDecimal(latest?.balance)} <small>USDC</small></> : <span className="cell-na">—</span>}</td>{normalizedAvailable && <td>{latest?.estimated && latest.per_billion != null ? "≈ " : ""}{formatDecimal(latest?.per_billion)}{latest?.per_billion != null && <small>{data?.unit} / 1B USD</small>}</td>}<td>{latest?.day ?? "—"}</td><td><span className="coverage-count">{data?.available_days ?? "—"}<small>/ 30</small></span></td><td><Link href={`/dex/${dex.id}/history`}>{pick("记录", "Records")} ↗</Link></td></tr>)}</tbody></table></div>
       {!records.some(({dex}) => `${dex.name} ${dex.symbol}`.toLowerCase().includes(query.trim().toLowerCase())) && <p className="directory-footnote">{pick("没有匹配的平台。", "No matching protocols.")}</p>}
       <div className="directory-footnote">{pick("稳定币保留原币单位；≈ 表示估算。已覆盖日期可能包含部分覆盖日，详见每日记录。", "Original stablecoin units; ≈ indicates estimates. Covered dates may include partial days; inspect daily records.")}</div>
     </section>

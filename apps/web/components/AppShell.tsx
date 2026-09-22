@@ -20,7 +20,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { pick } = useLanguage();
   const pathname = usePathname();
   const dexPage = pathname.startsWith("/dex/");
-  const buybacksIsCurrent = pathname === "/buybacks" || dexPage;
+  const dex = dexes.find(item => pathname.startsWith(`/dex/${item.id}`));
+  const buybacksIsCurrent = pathname === "/buybacks";
   const marketsIsLive = pathname === "/markets";
   const overviewIsLive = pathname === "/";
   const listingsIsLive = pathname === "/listings";
@@ -28,10 +29,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const olpIsCurrent = pathname.startsWith("/olp");
   const healthIsLive = pathname === "/data-health";
   const methodologyIsCurrent = pathname === "/methodology";
-  const livePage = buybacksIsCurrent || overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
+  const livePage = dexPage || buybacksIsCurrent || overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
   const pageMode = dexPage ? pick("DEX 独立板块", "DEX workspace") : buybacksIsCurrent ? pick("每日价值捕获", "Daily value capture") : overviewIsLive ? pick("每日总览", "Daily overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
   const pageStamp = overviewIsLive ? pick("滚动 30 天", "Rolling 30 days") : dexPage ? pick("UTC · 按指标更新", "UTC · per-metric cadence") : buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-16" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
-  const bannerTitle = buybacksIsCurrent ? pick("回购与协议金库", "Buybacks & protocol treasury") : overviewIsLive
+  const bannerTitle = dexPage ? `${dex?.name ?? "DEX"} · ${pick("独立数据工作区", "data workspace")}` : buybacksIsCurrent ? pick("回购与协议金库", "Buybacks & protocol treasury") : overviewIsLive
     ? pick("研究总览已接入", "Research overview connected")
     : marketsIsLive
     ? pick("市场数据接入", "Market data connected")
@@ -61,7 +62,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         : methodologyIsCurrent
           ? pick("当前公开方法版本已包含 Swap rates / points 结算、正负现金流、不可变修正血缘、融资曲线与 CSV 审计口径", "The current public method covers Swap rates / points settlement, cashflow signs, immutable correction lineage, funding curves and CSV audit semantics")
       : pick("冻结匿名 fixture · 非真实市场状态或研究结论 · 生产发布保持阻断", "Frozen anonymized fixture · not live market status or research conclusions · production publication remains blocked");
-  const bannerStatus = buybacksIsCurrent ? "DAILY / EVIDENCE" : overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
+  const bannerStatus = dexPage ? (dex?.id === "variational" ? "LIVE / MIXED CADENCE" : "DAILY / EVIDENCE") : buybacksIsCurrent ? "DAILY / EVIDENCE" : overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
   const statusDisclosure = <details className={`demo-banner ${livePage ? "live-banner" : ""}`}><summary><span className="source-dot" />{pick("数据状态与口径", "Data status & scope")}<strong>{bannerTitle}</strong><span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span></summary><div className="source-details" role="status">
           <strong>{bannerTitle}</strong>
           <span>{bannerText}</span>
@@ -81,7 +82,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="product-sidebar-foot"><span>UTC / DAILY SNAPSHOTS</span><p>{pick("独立数据研究", "Independent research")}</p></div>
       </aside>
       <main className="workspace">
-        <header className="product-topbar"><div><span>Workspace</span><span>/</span><strong>{dexes.find(dex => pathname.startsWith(`/dex/${dex.id}`))?.name ?? pageMode}</strong></div><div><span className="topbar-cadence">{pageStamp}</span><LanguageToggle /></div></header>
+        <header className="product-topbar"><div><span>Workspace</span><span>/</span><strong>{dex?.name ?? pageMode}</strong></div><div><span className="topbar-cadence">{pageStamp}</span><LanguageToggle /></div></header>
         <div className="product-body">
         {!overviewIsLive && !dexPage && statusDisclosure}
         <div className="page-content">{children}</div>

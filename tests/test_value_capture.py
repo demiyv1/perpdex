@@ -9,9 +9,14 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from carryscope.buyback_aster import WALLET, capture_aster
+from carryscope.buyback_aster import WALLET, capture_aster, collect_aster
 from carryscope.config import Settings
-from carryscope.models import Base, PlatformMetricDailySnapshot, ProtocolVaultDailySnapshot
+from carryscope.models import (
+    Base,
+    BuybackCaptureRun,
+    PlatformMetricDailySnapshot,
+    ProtocolVaultDailySnapshot,
+)
 from carryscope.repository import DatabaseRepository
 from carryscope.value_capture import overview, per_billion
 
@@ -50,6 +55,26 @@ def test_aster_saturation_private_and_rpc_errors():
     with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"error": {}}))) as client:
         with pytest.raises(ValueError, match="RPC error"):
             capture_aster(client, day)
+
+
+def test_aster_collector_persists_failed_attempt(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'aster-failure.db'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+
+    def fail(*args, **kwargs):
+        raise ValueError("upstream unavailable")
+
+    monkeypatch.setattr("carryscope.buyback_aster.capture_aster", fail)
+    settings = Settings(data_mode="live", buybacks_enabled=True, database_ingest_url=url)
+    with pytest.raises(ValueError, match="upstream unavailable"):
+        collect_aster(settings, date(2026, 9, 20))
+    with Session(engine) as session:
+        run = session.query(BuybackCaptureRun).one()
+        assert run.platform == "aster"
+        assert run.status == "FAILED"
+        assert run.reason == "ValueError"
+    engine.dispose()
 
 
 def test_four_platform_window_and_var_alignment(tmp_path):

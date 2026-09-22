@@ -65,7 +65,7 @@ def fill(tid=1, timestamp=START + 1000, **overrides):
             "hash": "0x" + "0" * 64, "tid": tid, **overrides}
 
 
-def provider(rows, *, anchor=True, limit=2000):
+def provider(rows, *, anchor=True, limit=2000, info_url="https://api.hyperliquid.xyz/info"):
     def handler(request):
         body = json.loads(request.content)
         assert request.url.path == "/info"
@@ -77,7 +77,10 @@ def provider(rows, *, anchor=True, limit=2000):
         selected = [row for row in rows if body["startTime"] <= row["time"] <= body["endTime"]]
         return httpx.Response(200, json=selected[:limit])
     return HyperliquidBuybackProvider(
-        httpx.Client(transport=httpx.MockTransport(handler)), page_limit=limit, max_requests=120,
+        httpx.Client(transport=httpx.MockTransport(handler)),
+        info_url=info_url,
+        page_limit=limit,
+        max_requests=120,
     )
 
 
@@ -88,6 +91,15 @@ def test_real_shape_zero_hashes_use_distinct_tids_and_do_not_assume_usd():
     assert capture.events[0].payment_quantity == Decimal("980.65289")
     assert capture.events[0].usd_value is None
     assert capture.source_evidence["confirmation_basis"].startswith("OFFICIAL_API")
+
+
+def test_provider_uses_configured_https_info_url():
+    configured = "https://mirror.example/info"
+    capture = provider([fill()], info_url=configured).capture(DAY, now=NOW)
+    assert capture.source_evidence["endpoint"] == configured
+    assert capture.events[0].evidence_uri == configured
+    with pytest.raises(ValueError, match="HTTPS"):
+        provider([fill()], info_url="http://mirror.example/info")
 
 
 def test_saturated_intervals_bisect_without_dropping_same_timestamp_fills():
@@ -119,7 +131,7 @@ def test_conflicts_invalid_direction_and_open_day_fail_closed():
         source.capture(DAY, now=NOW)
 
 
-def test_persistence_retries_corrections_and_failed_capture_preserve_evidence(tmp_path, monkeypatch):
+def test_persistence_retries_conflicts_and_failed_capture_preserve_evidence(tmp_path, monkeypatch):
     url = f"sqlite+pysqlite:///{tmp_path / 'buybacks.db'}"
     engine = create_engine(url)
     Base.metadata.create_all(engine)
@@ -128,18 +140,20 @@ def test_persistence_retries_corrections_and_failed_capture_preserve_evidence(tm
         first = persist_capture(session, capture)
         first_id = first.id
     with Session(engine) as session, session.begin():
-        persist_capture(session, capture)
+        retry = persist_capture(session, capture)
+        retry_id = retry.id
         assert session.scalar(select(func.count()).select_from(BuybackExecution)) == 1
     corrected = provider([fill(sz="11")]).capture(DAY, now=NOW)
     with Session(engine) as session, session.begin():
-        new = persist_capture(session, corrected)
-        new_id = new.id
-        assert session.scalar(select(func.count()).select_from(BuybackExecution)) == 2
+        with pytest.raises(ValueError, match="explicit correction lineage"):
+            persist_capture(session, corrected)
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(BuybackExecution)) == 1
     with Session(engine) as session, session.begin():
         partial = provider([fill()], anchor=False).capture(DAY, now=NOW)
         persist_capture(session, partial)
     retained = BuybackReader(engine).overview(1, today=DAY + timedelta(days=1))["series"][0]
-    assert retained["run_id"] == new_id
+    assert retained["run_id"] == retry_id
     assert retained["last_attempt_status"] == "PARTIAL"
     assert retained["using_previous_capture"] is True
     settings = Settings(data_mode="live", buybacks_enabled=True, database_ingest_url=url)
@@ -151,11 +165,10 @@ def test_persistence_retries_corrections_and_failed_capture_preserve_evidence(tm
     reader = BuybackReader(engine)
     day = reader.overview(1, today=DAY + timedelta(days=1))["series"][0]
     assert day["last_attempt_status"] == "FAILED"
-    assert day["run_id"] == new_id
+    assert day["run_id"] == retry_id
     assert reader.events(first_id, 0, 1)["items"][0]["quantity"] == "10.57"
-    assert reader.events(new_id, 0, 1)["items"][0]["quantity"] == "11"
-    evidence = reader.events(new_id, 0, 1)["items"][0]["id"]
-    assert reader.evidence(evidence)["raw_fill"]["sz"] == "11"
+    evidence = reader.events(first_id, 0, 1)["items"][0]["id"]
+    assert reader.evidence(evidence)["raw_fill"]["sz"] == "10.57"
     assert reader.events("missing", 0, 1) is None
     assert reader.overview(2, today=DAY + timedelta(days=1))["series"][0]["summary"] is None
     engine.dispose()
@@ -173,7 +186,13 @@ def test_buyback_api_pagination_evidence_and_disabled_state(tmp_path, monkeypatc
     repo = DatabaseRepository(settings)
     monkeypatch.setattr(api_module, "repository", repo)
     client = TestClient(api_module.app)
-    assert client.get("/api/v1/buybacks?days=7").status_code == 200
+    overview = client.get("/api/v1/buybacks?days=7")
+    assert overview.status_code == 200
+    assert overview.json()["meta"]["validation_status"] == "PARTIAL"
+    assert {
+        "as_of", "source_timestamp", "retrieved_at", "calculation_version",
+        "sample_size", "na_reason",
+    } <= overview.json()["meta"].keys()
     first = client.get(f"/api/v1/buybacks/runs/{run_id}?limit=1").json()["data"]
     assert first["next_offset"] == 1
     second = client.get(f"/api/v1/buybacks/runs/{run_id}?offset=1&limit=1").json()["data"]

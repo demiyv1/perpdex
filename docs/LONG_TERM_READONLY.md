@@ -4,7 +4,7 @@
 
 这比给账号普通 shell 再限制 sudo 更适合长期状态读取。账号无 sudo、无 docker 组、无日志读取权限；不能改文件、查看 .env、读数据库业务行或部署。没有新增公开 HTTP 管理端口。连接不触发 root 命令，避免频繁请求放大服务器负载。
 
-依据 [OpenSSH 官方配置文档](https://man.openbsd.org/sshd_config)：ForceCommand 固定入口；DisableForwarding 禁止转发；PermitTTY 和 PermitUserRC 关闭。配置以独立文件添加 AllowUsers，不改临时账号会恢复的 `00-carryscope-hardening.conf`。管理员需核查实际版本的 AllowUsers 合并、DenyUsers、Match 顺序和有效配置，不能仅凭模板认为部署成功。
+依据 [OpenSSH 官方配置文档](https://man.openbsd.org/sshd_config)：ForceCommand 固定入口；DisableForwarding 禁止转发；PermitTTY 和 PermitUserRC 关闭。独立模板不声明 `AllowUsers`，因为多个 drop-in 中该选项不是可安全追加的列表；安装时必须把 `carryscope-monitor` 加入服务器现有、唯一且权威的全局 `AllowUsers` 行。管理员需核查实际版本的 AllowUsers、DenyUsers、Match 顺序和有效配置，不能仅凭模板认为部署成功。
 
 ## 管理员安装步骤（当前未执行）
 
@@ -15,7 +15,7 @@
 3. 创建 `/etc/carryscope-monitor`（root:root 0755）及 `/var/lib/carryscope-monitor`（root:carryscope-monitor 0750）。公钥写入 `/etc/carryscope-monitor/authorized_keys`（root:root 0644），每行以 `restrict` 开头。
 4. 将 `infra/security/carryscope-monitor-read` 安装到 `/usr/local/sbin/`，root:root 0755；将 `carryscope-monitor-snapshot.py` 安装到同目录，root:root 0644。
 5. 将 snapshot service/timer 安装到 `/etc/systemd/system/`，root:root 0644；运行 `systemd-analyze verify`、`systemctl daemon-reload`，先手工启动一次 service，检查 JSON 与权限，再启用 timer。文件时间超过 15 分钟应视为过期，失败命令的 ok=false 不能被当成正常。
-6. 将 `92-carryscope-monitor.conf` 安装到 `/etc/ssh/sshd_config.d/`。先 `sshd -t`，再 `sshd -T -C user=carryscope-monitor,host=localhost,addr=客户端地址` 核对强制命令和禁用项；只有通过后才 reload SSH。
+6. 先把 `carryscope-monitor` 加入服务器现有的全局 `AllowUsers` 白名单，保留 `root`、`ubuntu`、部署及已批准审计账号；不要在第二个 drop-in 中另写一条 `AllowUsers`。再将 `92-carryscope-monitor.conf` 安装到 `/etc/ssh/sshd_config.d/`。执行 `sshd -t`，并分别用 `sshd -T -C user=carryscope-monitor,...` 与当前管理员用户核对有效配置；只有两类账号都通过后才 reload SSH。
 7. 客户端核验主机密钥指纹，使用 `ssh -o BatchMode=yes -o IdentitiesOnly=yes -i 专用私钥 carryscope-monitor@43.152.67.95 status`。测试 `id`、`cat /etc/passwd`、SFTP 和端口转发均被拒绝，并确认原管理员仍可登录。
 
 ## 维护和撤销

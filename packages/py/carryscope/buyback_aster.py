@@ -15,6 +15,7 @@ from .models import BuybackCaptureRun
 WALLET = "0xa0edBaBcb48034e368de286b49F9603C7AfA1b60"
 URL = "https://tapi.asterdex.com/info"
 SOURCE = "https://docs.asterdex.com/usdaster-token/tokenomics"
+METHOD = "aster-public-fills-v1"
 
 
 def capture_aster(client: httpx.Client, day: date, *, now: datetime | None = None) -> dict[str, Any]:
@@ -72,7 +73,7 @@ def capture_aster(client: httpx.Client, day: date, *, now: datetime | None = Non
         "summary": {"payment": str(payment), "quantity": str(quantity), "purchase_count": count,
                     "unit": "USDT", "private": private, "unsupported": unsupported},
         "evidence": {"source": URL, "attribution": SOURCE, "wallet": WALLET,
-            "methodology_version": "aster-public-fills-v1", "requests": requests,
+            "methodology_version": METHOD, "requests": requests,
             "fills": fills, "confirmation_basis": "OFFICIAL_API_WINDOW_ONLY",
             "identity_notice": "API has no execution IDs; preserve the full disjoint-window snapshot, not fabricated transaction hashes."}}
 
@@ -82,14 +83,40 @@ def collect_aster(settings: Settings, day: date) -> dict[str, Any]:
         raise ValueError("buybacks require live mode and explicit enablement")
     engine = create_engine(settings.database_ingest_url)
     try:
-        with httpx.Client(timeout=httpx.Timeout(25, connect=5)) as client:
-            data = capture_aster(client, day)
-        with Session(engine) as session, session.begin():
-            run = BuybackCaptureRun(id=uuid.uuid4().hex, platform="aster", day_utc=day.isoformat(),
-                status=data["status"], summary=data["summary"], source_evidence=data["evidence"],
-                event_ids=[])
-            session.add(run)
-            session.flush()
-            return {"status": run.status, "run_id": run.id, "summary": run.summary}
+        try:
+            with httpx.Client(timeout=httpx.Timeout(25, connect=5)) as client:
+                data = capture_aster(client, day)
+            with Session(engine) as session, session.begin():
+                run = BuybackCaptureRun(
+                    id=uuid.uuid4().hex,
+                    platform="aster",
+                    day_utc=day.isoformat(),
+                    status=data["status"],
+                    summary=data["summary"],
+                    source_evidence=data["evidence"],
+                    event_ids=[],
+                )
+                session.add(run)
+                session.flush()
+                return {"status": run.status, "run_id": run.id, "summary": run.summary}
+        except Exception as error:
+            with Session(engine) as session, session.begin():
+                session.add(
+                    BuybackCaptureRun(
+                        id=uuid.uuid4().hex,
+                        platform="aster",
+                        day_utc=day.isoformat(),
+                        status="FAILED",
+                        summary={},
+                        source_evidence={
+                            "source": URL,
+                            "wallet": WALLET,
+                            "methodology_version": METHOD,
+                        },
+                        event_ids=[],
+                        reason=type(error).__name__,
+                    )
+                )
+            raise
     finally:
         engine.dispose()
