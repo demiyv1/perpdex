@@ -72,11 +72,14 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Link className="product-brand" href="/" aria-label="CarryScope"><svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M25 6H13a10 10 0 000 20h12M25 12H13a4 4 0 000 8h12M23 3v26" stroke="currentColor" strokeWidth="3" /></svg><span>CarryScope<small>PROTOCOL ANALYTICS</small></span></Link>
         <nav className="product-nav" aria-label={pick("主要导航", "Primary navigation")}>
           <Link href="/" aria-current={overviewIsLive ? "page" : undefined}><NavIcon mark="总" /><span>{pick("协议总览", "Overview")}</span></Link>
-          {nav.filter(item => item.href === "/buybacks" && !item.disabled).map(item => <Link key={item.href} href={item.href} aria-current={pathname === item.href ? "page" : undefined}><NavIcon mark={item.mark} /><span>{pick(item.zh,item.en)}</span></Link>)}
-          <span className="product-nav-label">PROTOCOLS</span>
-          {dexes.map(dex => <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={pathname.startsWith(`/dex/${dex.id}`) || dex.id === "variational" && (marketsIsLive || listingsIsLive) ? "page" : undefined}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span>{dex.name}</span></Link>)}
+          <span className="product-nav-label">{pick("协议平台", "PROTOCOLS")}</span>
+          {dexes.map(dex => dex.id === "variational"
+            ? <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={pathname.startsWith(`/dex/${dex.id}`) || marketsIsLive || listingsIsLive ? "page" : undefined}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span>{dex.name}</span></Link>
+            : <span key={dex.id} className="product-nav-disabled" aria-disabled="true" title={pick(`${dex.name} 暂待支持`, `${dex.name} is pending support`)}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span>{dex.name}</span><small>{pick("（待支持）", "(Pending)")}</small></span>)}
           <span className="product-nav-label">{pick("研究与数据", "RESEARCH & DATA")}</span>
-          {nav.filter(item => item.href !== "/buybacks" && !item.disabled).map(({href,zh,en,mark}) => <Link key={href} href={href} aria-current={pathname.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} /><span>{pick(zh,en)}</span></Link>)}
+          {nav.map(({href,zh,en,mark,disabled}) => disabled
+            ? <span key={href} className="product-nav-disabled" aria-disabled="true"><NavIcon mark={mark} /><span>{pick(zh,en)}</span><small>{pick("（待支持）", "(Pending)")}</small></span>
+            : <Link key={href} href={href} aria-current={pathname.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} /><span>{pick(zh,en)}</span></Link>)}
         </nav>
         <div className="product-sidebar-foot"><span>UTC / DAILY SNAPSHOTS</span><p>{pick("独立数据研究", "Independent research")}</p></div>
       </aside>
