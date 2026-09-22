@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./studio.css";
+import "./dex.css";
 import { AppShell } from "@/components/AppShell";
 import { LanguageProvider } from "@/components/Language";
 

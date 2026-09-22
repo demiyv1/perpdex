@@ -137,7 +137,7 @@ function utc(value: string | null | undefined) {
   return Number.isNaN(date.valueOf()) ? "N/A" : `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
-export function ResearchOverview() {
+export function ResearchOverview({ showModules = true }: { showModules?: boolean } = {}) {
   const { pick } = useLanguage();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -294,7 +294,7 @@ export function ResearchOverview() {
         </> : <div className="empty-state"><strong>{pick("等待首个 UTC 日快照", "Waiting for the first UTC daily snapshot")}</strong><p>NO_DAILY_SNAPSHOT</p></div>}
       </Panel>
 
-      <section className="module-preview-section">
+      {showModules && <section className="module-preview-section">
         <header><div><span>{pick("已上线研究板块", "Live research modules")}</span><h2>{pick("从总览直达每一条证据链", "Open every evidence trail from the overview")}</h2></div><small>{pick("数据预览 · 点击进入完整板块", "Live preview · open the full module")}</small></header>
         <div className="module-preview-grid">
           {modules.map((module) => <Link href={module.href} className="module-preview-card" key={module.href}>
@@ -303,9 +303,9 @@ export function ResearchOverview() {
             <span className="module-open">{pick("打开板块", "Open module")} <b>↗</b></span>
           </Link>)}
         </div>
-      </section>
+      </section>}
 
-      <div className="dashboard-grid overview-live-grid">
+      {showModules && <div className="dashboard-grid overview-live-grid">
         <Panel title={pick("研究结论闸门", "Research conclusion gates")} sub={pick("不以短样本生成平台胜负", "No venue winner from a short sample")} className="span-3">
           <div className="gate-stack overview-gates">
             <div><span>{pick("运行中实验", "Active studies")}</span><StatusBadge tone="good">{activeExperiments.length} ACTIVE</StatusBadge></div>
@@ -315,7 +315,7 @@ export function ResearchOverview() {
           </div>
           <p className="overview-gate-note">{pick("当前可以查看原始费率、成本与现金流，但只有满足完整日期和覆盖率门槛后才输出“更线性 / 更稳定”的比较结论。", "Raw rates, costs and cashflows are visible now. ‘More linear / more stable’ comparisons remain locked until complete-day and coverage gates pass.")}</p>
         </Panel>
-      </div>
+      </div>}
       <p className="overview-refresh-state">{refreshing ? pick("正在刷新总览…", "Refreshing overview…") : `${pick("平台指标时间", "Platform metrics time")} · ${utc(platformAsOf)} · ${pick("市场状态时间", "market status time")} · ${utc(asOf)}`}</p>
     </>}
   </>;
