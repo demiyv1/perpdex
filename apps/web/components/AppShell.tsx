@@ -12,7 +12,6 @@ const nav = [
   { href: "/buybacks", zh: "价值捕获", en: "Value Capture", mark: "购", disabled: process.env.NEXT_PUBLIC_BUYBACKS_ENABLED !== "true" },
   { href: "/experiments/long-hold", zh: "长期成本对照", en: "Long-Hold Study", mark: "验", disabled: false },
   { href: "/olp", zh: "VAR OLP 核验", en: "VAR OLP monitor", mark: "链", disabled: process.env.NEXT_PUBLIC_OLP_MONITOR_ENABLED !== "true" },
-  { href: "/data-health", zh: "数据健康", en: "Data Health", mark: "健", disabled: false },
   { href: "/methodology", zh: "指标与方法", en: "Methodology", mark: "法", disabled: false },
 ];
 

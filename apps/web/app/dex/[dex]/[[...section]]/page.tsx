@@ -8,6 +8,7 @@ import { ResearchOverview } from "@/components/ResearchOverview";
 import { MarketExplorer } from "@/components/MarketExplorer";
 import { ListingTracker } from "@/components/ListingTracker";
 import { BuybackDashboard } from "@/components/BuybackDashboard";
+import { VariationalDataHealth } from "@/components/VariationalDataHealth";
 import { Localized } from "@/components/Language";
 import { Panel } from "@/components/UI";
 import { bi } from "@/lib/i18n";
@@ -32,6 +33,7 @@ export default async function DexPage({ params, searchParams }: Props) {
       : current === "executions" ? <BuybackDashboard />
       : current === "markets" ? <Panel title={bi("Variational 市场", "Variational markets")} sub={bi("官方公开市场数据 · 费率单位逐项标注", "Official public market data · rate units labeled explicitly")}><Suspense fallback={<div className="market-loading">Loading…</div>}><MarketExplorer key={view} view={view} basePath="/dex/variational/markets" /></Suspense></Panel>
       : current === "listings" ? <Panel title={bi("市场发现与变更", "Market discovery & changes")} sub={bi("首次发现不等于官方上市时间", "First observed is not official listing time")}><ListingTracker /></Panel>
+      : current === "data-health" ? <VariationalDataHealth />
       : dex.id === "variational" && current === "" ? <ResearchOverview showModules={false} />
       : <ValueCaptureOverview key={dex.id} platformId={dex.id} />}
   </>;

@@ -248,7 +248,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
       tone: "info" as const,
     },
     {
-      href: "/data-health",
+      href: "/dex/variational/data-health",
       code: "DH",
       title: pick("数据健康", "Data Health"),
       value: snapshot?.dataHealth.overall ?? "N/A",
