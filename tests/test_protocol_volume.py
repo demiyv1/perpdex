@@ -9,7 +9,7 @@ from carryscope.protocol_volume import (
     fetch_aster_volume,
     fetch_hyperliquid_volume,
     fetch_lighter_volume,
-    fetch_variational_volume,
+    variational_volume_from_payload,
 )
 
 
@@ -46,19 +46,18 @@ def test_lighter_and_variational_volume_reject_missing_or_negative_values():
         "code": 200, "total": 2, "daily_usd_volume": "123.45"
     })) as client:
         assert fetch_lighter_volume(client, Settings()).volume_24h_usd == Decimal("123.45")
-    with _client(lambda _: httpx.Response(200, json={
+    result = variational_volume_from_payload({
         "total_volume_24h": "987.65",
         "listings": [
             {"name": "Bitcoin", "volume_24h": "900"},
             {"name": "Swap on Gold", "volume_24h": "87.65"},
         ],
-    })) as client:
-        result = fetch_variational_volume(client, Settings())
-        assert result.volume_24h_usd == Decimal("987.65")
-        assert result.evidence["business_subtotals"] == {
-            "perp_volume_24h_usd": "900",
-            "swap_volume_24h_usd": "87.65",
-        }
+    })
+    assert result.volume_24h_usd == Decimal("987.65")
+    assert result.evidence["business_subtotals"] == {
+        "perp_volume_24h_usd": "900",
+        "swap_volume_24h_usd": "87.65",
+    }
 
 
 def test_protocol_volume_day_semantics_are_closed_utc_day():

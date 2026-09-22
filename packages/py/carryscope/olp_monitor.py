@@ -31,12 +31,14 @@ from .models import (
     SettlementPoolParty,
     VariationalListingCurrent,
     VariationalListingSnapshot,
-    VariationalStatsCurrent,
     VariationalStatsSnapshot,
     WalletBalanceSnapshot,
     WalletRegistry,
 )
-from .providers import VariationalPublicProvider
+from .variational_snapshot import (
+    capture_variational_market_snapshot,
+    read_variational_market_snapshot,
+)
 
 USDC_DECIMALS = 6
 USDC_SCALE = Decimal(10) ** USDC_DECIMALS
@@ -1412,41 +1414,70 @@ class OLPIndexer:
             return {"job": "balances", "status": run.status, "block_number": safe_block, "observed_count": len(balances), "changed_count": changed, "settlement_pool_tvl": str(run.total_usdc)}
 
     def _capture_stats(self, *, listing_history: bool) -> dict[str, Any]:
-        provider = VariationalPublicProvider(self.settings)
-        snapshot = provider.snapshot(force=True)
-        stats = snapshot.stats
-        now = snapshot.retrieved_at.replace(second=0, microsecond=0)
-        loss_size = Decimal(str(stats.loss_refund.get("pool_size", "0")))
-        refunded = Decimal(str(stats.loss_refund.get("refunded_24h", "0")))
+        if not listing_history:
+            snapshot, refreshed = capture_variational_market_snapshot(self.settings)
+            return {
+                "job": "stats",
+                "status": "COMPLETE",
+                "timestamp": snapshot.retrieved_at.isoformat(),
+                "market_count": len(snapshot.stats.listings),
+                "content_hash": snapshot.content_hash,
+                "upstream_refreshed": refreshed,
+                "source": "VARIATIONAL_CANONICAL_MINUTE_SNAPSHOT",
+            }
+
+        snapshot = read_variational_market_snapshot(
+            self.settings,
+            database_url=self.settings.database_ingest_url,
+        )
+        snapshot_minute = snapshot.retrieved_at.replace(second=0, microsecond=0)
+        written = 0
         with Session(self.engine) as session:
-            current = session.scalar(select(VariationalStatsCurrent).where(VariationalStatsCurrent.singleton_key == "current"))
-            values = dict(timestamp=now, official_tvl=stats.tvl, official_total_oi=stats.open_interest, volume_24h=stats.total_volume_24h, cumulative_volume=stats.cumulative_volume, num_markets=stats.num_markets, loss_refund_pool_size=loss_size, loss_refunded_24h=refunded, content_hash=snapshot.content_hash)
-            if current is None:
-                session.add(VariationalStatsCurrent(id="variational-stats-current", singleton_key="current", updated_at=snapshot.retrieved_at, **values))
-            else:
-                for key, value in values.items():
-                    setattr(current, key, value)
-                current.updated_at = snapshot.retrieved_at
-            if session.scalar(select(VariationalStatsSnapshot.id).where(VariationalStatsSnapshot.timestamp == now, VariationalStatsSnapshot.content_hash == snapshot.content_hash)) is None:
-                session.add(VariationalStatsSnapshot(id=_id("stats", now, snapshot.content_hash), **values))
-            for listing in stats.listings:
-                quote_payload: dict[str, Any] = {}
-                if listing.quotes:
-                    for level in ("base", "size_1k", "size_100k", "size_1m"):
-                        quote = getattr(listing.quotes, level)
-                        quote_payload[level] = None if quote is None else {"bid": str(quote.bid), "ask": str(quote.ask)}
-                listing_values = dict(timestamp=now, ticker=listing.ticker, name=listing.name, mark_price=listing.mark_price, volume_24h=listing.volume_24h, long_oi=listing.open_interest.long_open_interest, short_oi=listing.open_interest.short_open_interest, funding_rate=listing.funding_rate, funding_interval_s=listing.funding_interval_s, base_spread_bps=listing.base_spread_bps, quote_updated_at=listing.quotes.updated_at if listing.quotes else None, quotes=quote_payload)
-                row = session.scalar(select(VariationalListingCurrent).where(VariationalListingCurrent.ticker == listing.ticker))
-                if row is None:
-                    session.add(VariationalListingCurrent(id=_id("listing-current", listing.ticker), updated_at=snapshot.retrieved_at, **listing_values))
-                else:
-                    for key, value in listing_values.items():
-                        setattr(row, key, value)
-                    row.updated_at = snapshot.retrieved_at
-                if listing_history and session.scalar(select(VariationalListingSnapshot.id).where(VariationalListingSnapshot.ticker == listing.ticker, VariationalListingSnapshot.timestamp == now)) is None:
-                    session.add(VariationalListingSnapshot(id=_id("listing", listing.ticker, now), **listing_values))
+            rows = list(
+                session.scalars(
+                    select(VariationalListingCurrent).where(
+                        VariationalListingCurrent.updated_at == snapshot.retrieved_at
+                    )
+                )
+            )
+            for row in rows:
+                exists = session.scalar(
+                    select(VariationalListingSnapshot.id).where(
+                        VariationalListingSnapshot.ticker == row.ticker,
+                        VariationalListingSnapshot.timestamp == snapshot_minute,
+                    )
+                )
+                if exists is not None:
+                    continue
+                session.add(
+                    VariationalListingSnapshot(
+                        id=_id("listing", row.ticker, snapshot_minute),
+                        timestamp=snapshot_minute,
+                        ticker=row.ticker,
+                        name=row.name,
+                        mark_price=row.mark_price,
+                        volume_24h=row.volume_24h,
+                        long_oi=row.long_oi,
+                        short_oi=row.short_oi,
+                        funding_rate=row.funding_rate,
+                        funding_interval_s=row.funding_interval_s,
+                        base_spread_bps=row.base_spread_bps,
+                        quote_updated_at=row.quote_updated_at,
+                        quotes=row.quotes,
+                    )
+                )
+                written += 1
             session.commit()
-        return {"job": "listings" if listing_history else "stats", "status": "COMPLETE", "timestamp": now.isoformat(), "market_count": len(stats.listings), "content_hash": snapshot.content_hash}
+        return {
+            "job": "listings",
+            "status": "COMPLETE",
+            "timestamp": snapshot_minute.isoformat(),
+            "market_count": len(rows),
+            "rows_written": written,
+            "content_hash": snapshot.content_hash,
+            "upstream_refreshed": False,
+            "source": "POSTGRES_CANONICAL_SNAPSHOT",
+        }
 
     def _aggregate(self) -> dict[str, Any]:
         with Session(self.engine) as session:

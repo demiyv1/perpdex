@@ -54,6 +54,7 @@ from .providers import (
     schema_fingerprint,
 )
 from .trading_hours import evaluate_trading_status
+from .variational_snapshot import current_or_refresh_for_entry
 
 EXPERIMENT_JOBS = {
     "experiment-discover",
@@ -888,14 +889,18 @@ def _open(
     settings: Settings,
     now: datetime,
     xyz_provider: TradeXYZProvider,
-    market_provider: VariationalPublicProvider,
+    market_provider: VariationalPublicProvider | None,
 ) -> tuple[int, dict[str, Any]]:
     writes = 0
     outcomes: list[dict[str, Any]] = []
     snapshot: ProviderSnapshot | None = None
     variational_listings: dict[str, VariationalListing] = {}
     try:
-        snapshot = market_provider.snapshot(force=True)
+        snapshot = (
+            market_provider.snapshot(force=True)
+            if market_provider is not None
+            else current_or_refresh_for_entry(settings, now=now)
+        )
         variational_listings = {item.ticker: item for item in snapshot.stats.listings}
         _source_capture(
             session,
@@ -1659,7 +1664,9 @@ def run_experiment_job(
         else VariationalSwapFundingProvider(settings)
     )
     xyz_client = xyz_provider or TradeXYZProvider(settings)
-    market_client = market_provider or VariationalPublicProvider(settings)
+    # A supplied provider is a test/validation seam. Production entry reads the
+    # PostgreSQL minute snapshot and refreshes it only when the 60-second gate expires.
+    market_client = market_provider
     run_id = _identity("experiment-job", job, now.isoformat())
     with Session(engine) as session:
         if engine.dialect.name == "postgresql":

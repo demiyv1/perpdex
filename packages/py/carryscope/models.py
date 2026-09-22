@@ -968,6 +968,22 @@ class VariationalStatsCurrent(AuditMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class VariationalMarketSnapshotCurrent(AuditMixin, Base):
+    """Latest validated public market response shared by every application process."""
+
+    __tablename__ = "variational_market_snapshot_current"
+    singleton_key: Mapped[str] = mapped_column(String(16), unique=True, nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    source_response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    response_headers: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    schema_fingerprint: Mapped[str] = mapped_column(String(128), nullable=False)
+    upstream_rate_limit_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    upstream_request_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class VariationalStatsSnapshot(AuditMixin, Base):
     __tablename__ = "variational_stats_snapshots"
     __table_args__ = (

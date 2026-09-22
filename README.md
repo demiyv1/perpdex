@@ -14,7 +14,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-将 `.env` 中的 `DATA_MODE` 改为 `live` 可启用 Variational 近实时 Markets；保持 `fixture` 则使用冻结演示数据。官方市场统计接口无需 Token。一次 `/metadata/stats` 请求覆盖全部标的及双边 OI，服务端采用 60 秒缓存、并发请求合并、1.1 秒最小请求间隔和 429 有界退避。
+将 `.env` 中的 `DATA_MODE` 改为 `live` 可启用 Variational 近实时 Markets；保持 `fixture` 则使用冻结演示数据。官方市场统计接口无需 Token。唯一的分钟快照任务用一次 `/metadata/stats` 请求覆盖全部标的及双边 OI，将已验证响应写入 PostgreSQL；API、OLP、普通采集和价值捕获只读该快照。长期实验仅在快照超过 60 秒时通过共享 advisory lock 刷新一次。上游客户端继续保留 1.1 秒最小请求间隔和 429 有界退避。
 
 discovery 发现名称严格以 `Swap on ` 开头的新合约时，会读取 Variational 官方 Swap Markdown 文档并自动核验标准交易时段；既有映射每 24 小时复核一次。唯一匹配自动启用，歧义、文档缺失或格式变化保持 `UNKNOWN` 并进入 Data Health 告警，不影响市场和 OI 展示。
 

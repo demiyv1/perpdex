@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from .config import Settings
 from .models import ProtocolVolumeDailySnapshot
+from .variational_snapshot import read_variational_market_snapshot
 
 METHOD = "protocol-volume-utc-boundary-v1"
 HYPERLIQUID_SOURCE = (
@@ -134,10 +135,27 @@ def fetch_lighter_volume(client: httpx.Client, settings: Settings) -> VolumeObse
 
 
 def fetch_variational_volume(
-    client: httpx.Client, settings: Settings
+    _client: httpx.Client, settings: Settings
 ) -> VolumeObservation:
-    endpoint = f"{settings.effective_variational_stats_api_base}/metadata/stats"
-    payload = _json(client.get(endpoint))
+    snapshot = read_variational_market_snapshot(
+        settings,
+        database_url=settings.database_ingest_url,
+    )
+    if snapshot.cache_status != "FRESH":
+        raise ValueError("Variational canonical snapshot is stale")
+    return variational_volume_from_payload(
+        snapshot.payload,
+        content_hash=snapshot.content_hash,
+        retrieved_at=snapshot.retrieved_at,
+    )
+
+
+def variational_volume_from_payload(
+    payload: object,
+    *,
+    content_hash: str | None = None,
+    retrieved_at: datetime | None = None,
+) -> VolumeObservation:
     if not isinstance(payload, dict):
         raise ValueError("unexpected Variational metadata response")
     listings = payload.get("listings")
@@ -158,7 +176,9 @@ def fetch_variational_volume(
         volume_24h_usd=_decimal(payload.get("total_volume_24h"), field="total_volume_24h"),
         source=VARIATIONAL_SOURCE,
         evidence={
-            "endpoint": endpoint,
+            "source": "POSTGRES_CANONICAL_SNAPSHOT",
+            "snapshot_content_hash": content_hash,
+            "snapshot_retrieved_at": retrieved_at.isoformat() if retrieved_at else None,
             "business_subtotals": {
                 "perp_volume_24h_usd": str(perp_volume),
                 "swap_volume_24h_usd": str(swap_volume),

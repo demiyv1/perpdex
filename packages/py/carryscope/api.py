@@ -28,10 +28,13 @@ from .providers import ProviderSnapshot, ProviderUnavailable, VariationalPublicP
 from .repository import DatabaseRepository, paginate, repository_for
 from .security import redact
 from .trading_hours import SWAP_SCHEDULES, swap_schedule_coverage
+from .variational_snapshot import read_variational_market_snapshot
 
 settings = get_settings()
 repository = repository_for(settings)
-live_market_provider = VariationalPublicProvider(settings) if settings.data_mode == "live" else None
+# Test-only injection seam. Production API reads the canonical PostgreSQL snapshot and
+# never contacts Variational directly.
+live_market_provider: VariationalPublicProvider | None = None
 olp_vault_provider = ArbitrumOLPVaultProvider(settings) if settings.data_mode == "live" else None
 app = FastAPI(
     title="CarryScope Public Read-Only API",
@@ -348,7 +351,7 @@ def summary() -> JSONResponse:
 @api_get("/api/v1/platform-stats", tags=["markets"])
 def platform_stats() -> JSONResponse:
     """Return platform-wide metrics without conflating user and OLP exposure."""
-    if live_market_provider is None:
+    if settings.data_mode != "live":
         return api_response(
             {
                 "user_open_interest_usd": None,
@@ -586,10 +589,10 @@ def paginated_response(
 
 
 def _live_snapshot() -> ProviderSnapshot:
-    if live_market_provider is None:
-        raise HTTPException(503, "live market provider is not configured")
     try:
-        return live_market_provider.snapshot()
+        if live_market_provider is not None:
+            return live_market_provider.snapshot()
+        return read_variational_market_snapshot(settings)
     except ProviderUnavailable as error:
         raise HTTPException(
             503,

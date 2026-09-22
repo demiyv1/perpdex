@@ -34,6 +34,7 @@ from .providers import (
 )
 from .swap_schedule_sync import maybe_sync_swap_schedules
 from .trading_hours import SWAP_SCHEDULES, SwapSchedule, evaluate_trading_status
+from .variational_snapshot import read_variational_market_snapshot
 
 ALLOWED_JOBS = {"discovery", "observation", "funding-sync", "daily-snapshot"}
 LOGGER = logging.getLogger(__name__)
@@ -193,7 +194,10 @@ def run_job(
     try:
         provider = provider_for(settings, job)
         if isinstance(provider, VariationalPublicProvider):
-            snapshot = provider.snapshot(force=True)
+            snapshot = read_variational_market_snapshot(
+                settings,
+                database_url=settings.database_ingest_url,
+            )
             payload = snapshot.payload
         elif job in {"discovery", "daily-snapshot"}:
             payload = provider.discover()
