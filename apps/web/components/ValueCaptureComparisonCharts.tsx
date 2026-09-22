@@ -91,10 +91,9 @@ export function VariationalBusinessTrend({ data }: { data: VariationalBusinessDa
   const points = data?.series ?? [];
   const perpVolume = points.map(point => numberOrNull(point.perp_volume));
   const swapVolume = points.map(point => numberOrNull(point.swap_volume));
-  const perpCapture = points.map(point => numberOrNull(point.perp_reference_capture));
-  const swapCapture = points.map(point => numberOrNull(point.swap_reference_capture));
+  const referenceBuyback = points.map(point => numberOrNull(point.reference_buyback));
   const volumes = [...perpVolume, ...swapVolume].filter((value): value is number => value != null);
-  const captures = [...perpCapture, ...swapCapture].filter((value): value is number => value != null);
+  const captures = referenceBuyback.filter((value): value is number => value != null);
   const maxVolume = Math.max(1, ...volumes);
   const maxCapture = Math.max(1, ...captures);
   const height = 300, left = 58, right = width - 58, top = 22, bottom = height - 38;
@@ -104,12 +103,11 @@ export function VariationalBusinessTrend({ data }: { data: VariationalBusinessDa
   const series = [
     { key: "perp-volume", label: pick("Perp 成交额", "Perp volume"), values: perpVolume, color: "#77a8ff", y: yVolume, dash: undefined },
     { key: "swap-volume", label: pick("Swap 成交额", "Swap volume"), values: swapVolume, color: "#58cfc1", y: yVolume, dash: undefined },
-    { key: "perp-capture", label: pick("Perp 参考价值", "Perp reference value"), values: perpCapture, color: "#e8bf80", y: yCapture, dash: "7 5" },
-    { key: "swap-capture", label: pick("Swap 参考价值", "Swap reference value"), values: swapCapture, color: "#d58fff", y: yCapture, dash: "7 5" },
+    { key: "reference-buyback", label: pick("回购额（协议收入30%假设）", "Buyback value (30% protocol-revenue assumption)"), values: referenceBuyback, color: "#d58fff", y: yCapture, dash: "7 5" },
   ];
   return <div ref={ref} className="value-comparison-chart">
     <div className="value-comparison-legend">{series.map(row => <span key={row.key}><i style={{ background: row.color }} />{row.label}</span>)}</div>
-    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={pick("Variational Perp 与 Swap 每日成交额和参考价值", "Variational daily Perp and Swap volume and reference value")}>
+    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={pick("Variational Perp 与 Swap 每日成交额价值，以及协议收入 30% 假设回购额", "Variational daily Perp and Swap volume value with assumed buyback at 30% of protocol revenue")}>
       {[0, .5, 1].map(step => <g key={step}><line x1={left} x2={right} y1={bottom - step * (bottom - top)} y2={bottom - step * (bottom - top)} stroke="#343944" strokeDasharray="3 6" /><text x={left - 8} y={bottom - step * (bottom - top) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(maxVolume * step)}</text><text x={right + 8} y={bottom - step * (bottom - top) + 4} textAnchor="start" fill="#8f99aa" fontSize="10">{compact(maxCapture * step)}</text></g>)}
       {series.map(row => <path key={row.key} d={path(row.values, x, row.y)} fill="none" stroke={row.color} strokeWidth="2.2" strokeDasharray={row.dash} strokeLinecap="round" strokeLinejoin="round" />)}
       {indexes(points.length).map(index => <text key={index} x={x(index)} y={height - 9} textAnchor="middle" fill="#8f99aa" fontSize="10">{points[index]?.day.slice(5)}</text>)}

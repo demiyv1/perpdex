@@ -47,7 +47,7 @@ PLATFORMS = [
 
 WINDOW_DAYS = 90
 VARIATIONAL_REFERENCE_RATE = Decimal("0.30")
-VARIATIONAL_REFERENCE_BASIS = "POSITIVE_DAILY_TREASURY_CHANGE_X_30_PERCENT"
+VARIATIONAL_REFERENCE_BASIS = "POSITIVE_DAILY_TREASURY_INCREASE_X_30_PERCENT"
 VARIATIONAL_REFERENCE_NOTE = (
     "Variational 未发币，当前数据采用官方早前 30% 回购作为参考口径"
 )
@@ -164,6 +164,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     volume_at = legacy["retrieved_at"]
             balance = None
             treasury_change = None
+            treasury_increase = None
             if platform == "variational":
                 end_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
                 start_vault = vault_by_date.get(day)
@@ -174,7 +175,9 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                         start_vault["balance_usdc"]
                     )
                     treasury_change = str(change)
-                    amount = str(max(change, Decimal(0)) * VARIATIONAL_REFERENCE_RATE)
+                    treasury_increase_decimal = max(change, Decimal(0))
+                    treasury_increase = str(treasury_increase_decimal)
+                    amount = str(treasury_increase_decimal * VARIATIONAL_REFERENCE_RATE)
             if platform == "lighter":
                 reason = "BUYBACK_EXECUTIONS_UNAVAILABLE"
             elif platform == "variational":
@@ -217,29 +220,14 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 )
                 perp_volume = subtotals.get("perp_volume_24h_usd")
                 swap_volume = subtotals.get("swap_volume_24h_usd")
-                perp_reference = None
-                swap_reference = None
-                if amount is not None and perp_volume is not None and swap_volume is not None:
-                    perp_decimal = Decimal(str(perp_volume))
-                    swap_decimal = Decimal(str(swap_volume))
-                    total_business_volume = perp_decimal + swap_decimal
-                    if total_business_volume > 0:
-                        reference_decimal = Decimal(amount)
-                        perp_reference = str(
-                            reference_decimal * perp_decimal / total_business_volume
-                        )
-                        swap_reference = str(
-                            reference_decimal * swap_decimal / total_business_volume
-                        )
                 variational_business_series.append(
                     {
                         "day": day,
                         "perp_volume": str(perp_volume) if perp_volume is not None else None,
                         "swap_volume": str(swap_volume) if swap_volume is not None else None,
-                        "perp_reference_capture": perp_reference,
-                        "swap_reference_capture": swap_reference,
-                        "total_reference_capture": amount,
+                        "reference_buyback": amount,
                         "treasury_change": treasury_change,
+                        "daily_treasury_increase": treasury_increase,
                         "coverage": (
                             "PARTIAL"
                             if amount is not None
@@ -287,7 +275,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             "reference_rate": str(VARIATIONAL_REFERENCE_RATE),
             "reference_basis": VARIATIONAL_REFERENCE_BASIS,
             "reference_note": VARIATIONAL_REFERENCE_NOTE,
-            "allocation_basis": "DAILY_VOLUME_SHARE",
+            "business_value_basis": "VOLUME_ONLY_NO_BUYBACK_ALLOCATION",
             "series": variational_business_series,
         },
         "methodology_version": "value-capture-daily-v5",

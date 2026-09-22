@@ -99,8 +99,8 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
       <p className={styles.note}>{pick("Variational 线为实验性参考值；USDC 与 USDT 保留原币单位，未假设稳定币永久等于 1 美元。", "The Variational line is an experimental reference. USDC and USDT retain native units; permanent USD parity is not assumed.")}</p>
     </article>}
     {(!platformId || platformId === "variational") && <article className={`${styles.chartCard} ${styles.comparisonCard}`}>
-      <header><div><span className={styles.eyebrow}>VARIATIONAL BUSINESS MIX</span><h2>{pick("Perp / Swap 成交额与参考价值", "Perp / Swap volume and reference value")}</h2></div><span className={`${styles.sourceBadge} ${styles.experimentalBadge}`}>{pick("实验性参考", "Experimental")}</span></header>
-      <p className={styles.chartIntro}>{pick("每日参考价值按 Perp 与 Swap 当日成交额占比分配，用于观察两类业务的价值捕获贡献，不代表实际分账或真实回购。", "Daily reference value is allocated by Perp and Swap volume share to study business contribution; it is not an observed distribution or executed buyback.")}</p>
+      <header><div><span className={styles.eyebrow}>VARIATIONAL BUSINESS MIX</span><h2>{pick("Perp / Swap 成交额价值", "Perp / Swap volume value")}</h2></div><span className={`${styles.sourceBadge} ${styles.experimentalBadge}`}>{pick("实验性参考", "Experimental")}</span></header>
+      <p className={styles.chartIntro}>{pick("展示 Perp 与 Swap 当日成交额，并以协议金库当天新增 USDC 的 30% 计算假设回购额；不把回购额分摊给任一业务线。", "Shows daily Perp and Swap volume, with assumed buyback calculated as 30% of the protocol treasury's daily USDC increase. The buyback value is not allocated to either business line.")}</p>
       <VariationalBusinessTrend data={variationalBusiness} />
       <p className={`${styles.note} ${styles.referenceNote}`}>{pick("Variational 未发币，当前数据采用官方早前 30% 回购作为参考口径。", "Variational is pre-TGE. The current data uses the earlier official 30% buyback reference.")}</p>
     </article>}

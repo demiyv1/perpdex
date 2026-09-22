@@ -7,8 +7,8 @@ export const dexes = [
 export type DexId = typeof dexes[number]["id"];
 export type CapturePoint = { day: string; capture: string | null; balance: string | null; volume: string | null; per_billion: string | null; coverage: string; volume_coverage: string; run_id: string | null; captured_at: string | null; volume_captured_at: string | null; reason: string | null; estimated: boolean };
 export type CapturePlatform = { id: string; token: string; unit: string; kind: string; source: string; series: CapturePoint[]; available_days: number; volume_available_days: number; cumulative_buyback: string | null; cumulative_verified_days: number; cumulative_since: string | null; cumulative_basis: string };
-export type VariationalBusinessPoint = { day: string; perp_volume: string | null; swap_volume: string | null; perp_reference_capture: string | null; swap_reference_capture: string | null; total_reference_capture: string | null; treasury_change: string | null; coverage: string; reason: string };
-export type VariationalBusinessData = { reference_rate: string; reference_basis: string; reference_note: string; allocation_basis: string; series: VariationalBusinessPoint[] };
+export type VariationalBusinessPoint = { day: string; perp_volume: string | null; swap_volume: string | null; reference_buyback: string | null; treasury_change: string | null; daily_treasury_increase: string | null; coverage: string; reason: string };
+export type VariationalBusinessData = { reference_rate: string; reference_basis: string; reference_note: string; business_value_basis: string; series: VariationalBusinessPoint[] };
 export function dexSections(id: DexId) {
   if (id === "variational") return [
     { slug: "", zh: "平台总览", en: "Overview" }, { slug: "treasury", zh: "协议金库", en: "Treasury" },

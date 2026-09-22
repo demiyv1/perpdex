@@ -140,9 +140,15 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
     point = business["2026-09-20"]
     assert Decimal(point["perp_volume"]) == Decimal("750000000")
     assert Decimal(point["swap_volume"]) == Decimal("250000000")
-    assert Decimal(point["perp_reference_capture"]) == Decimal("135")
-    assert Decimal(point["swap_reference_capture"]) == Decimal("45")
+    assert Decimal(point["daily_treasury_increase"]) == Decimal("600")
+    assert Decimal(point["reference_buyback"]) == Decimal("180")
+    assert "perp_reference_capture" not in point
+    assert "swap_reference_capture" not in point
     assert result["variational_business"]["reference_rate"] == "0.30"
+    assert (
+        result["variational_business"]["business_value_basis"]
+        == "VOLUME_ONLY_NO_BUYBACK_ALLOCATION"
+    )
 
 
 @pytest.mark.parametrize("command", ["id", "status; id", "status\nid", "cat /etc/passwd", "internal-sftp", "status --help"])
