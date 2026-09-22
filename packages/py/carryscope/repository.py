@@ -1235,30 +1235,40 @@ class DatabaseRepository:
                 )
             )
             leg_ids = {row.leg_id for row in rows}
-            funding_events = (
-                list(
-                    session.scalars(
-                        select(SimulationCostEvent)
-                        .where(
-                            SimulationCostEvent.leg_id.in_(leg_ids),
-                            SimulationCostEvent.event_type == "FUNDING_PAYMENT",
-                        )
-                        .order_by(SimulationCostEvent.event_timestamp)
-                    )
+            legs = {
+                leg.id: leg
+                for leg in session.scalars(select(CohortLeg).where(CohortLeg.id.in_(leg_ids)))
+            }
+            events = list(
+                session.scalars(
+                    select(SimulationCostEvent)
+                    .where(SimulationCostEvent.leg_id.in_(leg_ids))
+                    .order_by(SimulationCostEvent.event_timestamp)
                 )
-                if leg_ids
-                else []
-            )
-            funding_events = _effective_cost_events(funding_events)
-        funding_by_leg: dict[str, list[SimulationCostEvent]] = {}
-        for event in funding_events:
-            funding_by_leg.setdefault(event.leg_id, []).append(event)
+            ) if leg_ids else []
+        events_by_leg: dict[str, list[SimulationCostEvent]] = {}
+        for event in _effective_cost_events(events):
+            events_by_leg.setdefault(event.leg_id, []).append(event)
         result = []
         for row in rows:
-            funding_cost = sum(
-                (event.cost_usd or Decimal("0"))
-                for event in funding_by_leg.get(row.leg_id, [])
+            effective = [
+                event for event in events_by_leg.get(row.leg_id, [])
                 if event.event_timestamp <= row.state_date
+            ]
+            cost = sum((event.cost_usd or Decimal("0") for event in effective), Decimal("0"))
+            cashflow = sum(
+                (event.signed_cashflow_usd or Decimal("0") for event in effective), Decimal("0")
+            )
+            funding_cost = sum(
+                (event.cost_usd or Decimal("0") for event in effective
+                 if event.event_type == "FUNDING_PAYMENT"), Decimal("0")
+            )
+            leg = legs.get(row.leg_id)
+            pnl = row.values.get("unrealized_pnl_usd")
+            equity = (
+                leg.initial_cash_usd + Decimal(str(pnl)) + cashflow
+                if leg is not None and leg.initial_cash_usd is not None and pnl is not None
+                else None
             )
             result.append(
                 {
@@ -1266,7 +1276,14 @@ class DatabaseRepository:
                     "leg_id": row.leg_id,
                     "timestamp": _scalar(row.state_date),
                     **row.values,
+                    "cumulative_cost_usd": _scalar(cost),
+                    "cumulative_cashflow_usd": _scalar(cashflow),
                     "cumulative_funding_cost_usd": _scalar(funding_cost),
+                    "simulated_equity_usd": _scalar(equity),
+                    "hypothetical_negative_equity": equity < 0 if equity is not None else None,
+                    "series_basis": "RESTATED_EFFECTIVE_LEDGER",
+                    "series_calculation_version": "effective-ledger-series-v1",
+                    "recorded_values": dict(row.values),
                     "calculation_version": row.calculation_version,
                 }
             )

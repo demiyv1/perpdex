@@ -23,9 +23,9 @@ export function ProtocolVaultChart({ points }: { points: ProtocolVaultPoint[] })
       grid: { left: 14, right: 20, top: 26, bottom: 26, containLabel: true },
       tooltip: {
         trigger: "axis",
-        backgroundColor: "#122638",
-        borderColor: "#2b455b",
-        textStyle: { color: "#eef7fb" },
+        backgroundColor: "#1a1e26",
+        borderColor: "#343b49",
+        textStyle: { color: "#eceef4" },
         formatter: (items: Array<{ dataIndex: number }>) => {
           const point = points[items[0]?.dataIndex ?? 0];
           if (!point) return "";
@@ -37,21 +37,21 @@ export function ProtocolVaultChart({ points }: { points: ProtocolVaultPoint[] })
       xAxis: {
         type: "category",
         data: points.map((point) => point.snapshot_date_utc.slice(5, 10)),
-        axisLine: { lineStyle: { color: "#294158" } },
+        axisLine: { lineStyle: { color: "#343b49" } },
         axisLabel: { color: "#7790a4" },
       },
       yAxis: {
         type: "value",
         scale: true,
         axisLabel: { color: "#7790a4", formatter: (value: number) => `${(value / 1_000_000).toFixed(1)}M` },
-        splitLine: { lineStyle: { color: "#172b3d" } },
+        splitLine: { lineStyle: { color: "#303540" } },
       },
       series: [{
         name: "USDC Balance",
         type: "bar",
         data: points.map((point) => Number(point.balance_usdc)),
         barMaxWidth: 36,
-        itemStyle: { color: "#34c4dd", borderRadius: [4, 4, 0, 0] },
+        itemStyle: { color: "#9472c5", borderRadius: [4, 4, 0, 0] },
       }],
     });
     const resize = () => chart.resize();

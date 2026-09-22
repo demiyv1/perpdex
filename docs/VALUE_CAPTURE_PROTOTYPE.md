@@ -1,0 +1,56 @@
+# 价值捕获雏形：运行与交接
+
+本地预览：`http://127.0.0.1:3100/buybacks`。代码仍在开发分支，未部署生产、未创建 PR。生产完整备份尚未验证，继续保留先备份再开 PR 的要求。
+
+## 当前真实能力（2026-09-22）
+
+| 平台 | 数据接入 | 页面 |
+|---|---|---|
+| HYPE | 官方 Assistance Fund HYPE/USDC 成交；已保存 3 日，其中 1 日部分覆盖 | 日支出、30 日窗口曲线、逐笔分页和内容哈希 |
+| Aster | 官方买回钱包的公开 spot fills；已补齐 2026-08-22 至 09-20 共 30 日 | 完整 30 日支出曲线、日期选择、每日原始响应证据 |
+| Lighter | 官方机制地址已核对；零地址下有多个账户；index=0 成交查询返回要求授权 | 显示明确缺口，不用金库余额冒充实际回购 |
+| VAR | 从现有生产公开 API 镜像了 5 条金库、8 条成交量快照到本地 | 金库余额和相邻快照差值仅作观察；复合价值捕获由仓库维护者接入，每 1B 暂留空 |
+
+VAR 本地快照 source 标为 `VARSCOPE_PUBLIC_API_MIRROR`，不是本轮独立 RPC 验证。生产环境运行时直接读取该环境原有每日快照表，不向 varscope.xyz 发请求。镜像原始响应在被 Git 忽略的 `local-data/var-vault.txt`、`var-volume.txt`。
+
+HYPE/Aster 的同窗口平台成交额口径尚未核验，因此每 1B 指标暂缺。HYPE userFees 返回 exchange 字段，但尚未确认其现货加权、双边统计等含义，不直接当统一平台成交量。Lighter 不使用他人账户授权，也不尝试绕过接口认证。
+
+## 指标与曲线
+
+`GET /api/v1/value-capture` 返回四个平台各 30 个已结束 UTC 日期。未采集值是 null，曲线断开；部分覆盖用金色点标注。只查询小型日汇总，Aster 的完整原始证据不随每次页面刷新读取。页面没有自动轮询交易平台。
+
+每 1B = 捕获金额 / 对应成交量 × 1,000,000,000，输出为 USDC 或 USDT / 1B USD traded。未假定稳定币始终等于一美元，不跨币种直接排名。金额计算用 Decimal，只有图形坐标和展示转换为浮点。
+
+VAR 用次日零点附近金库快照减当日快照，将结果归属于前一完整日；必须同钱包、同币种、同链、区块非倒退，快照间距与 24 小时偏差不超过 60 秒，结束时点与 UTC 零点偏差不超过 60 秒。成交量快照与结束时点也需相差不超过 60 秒。转账、资金调拨可影响差值，负值保留。2026-09-22 分工调整：已撤下差值除成交量的每 1B 估算，所有 VAR 行返回 per_billion=null、reason=VAR_COMPOSITE_PENDING；复合模型由仓库维护者提供，不从金库差值推断实际价值捕获。
+
+## Aster 来源与采集
+
+- [官方 tokenomics](https://docs.asterdex.com/usdaster-token/tokenomics) 指定买回钱包 `0xa0edBaBcb48034e368de286b49F9603C7AfA1b60`。
+- [官方 RPC 文档](https://github.com/asterdex/api-docs/blob/master/RPC/aster-chain-rpc.md) 定义 `aster_spotUserFills`，每次最多 1000 条、时间窗不超过 7 日。
+- 实现单日查询，满 1000 条递归拆成互不重叠毫秒区间，每日最多 40 请求；单毫秒饱和、返回时间窗或钱包不匹配时失败。privacy 非 disabled 或存在未适配成交时降为 PARTIAL。
+- API 没有交易 ID；不捏造交易哈希，也不按同时间同金额去重。完整原始 fills 保存在不可变 run 的 source_evidence 中，汇总只计算 ASTERUSDT BUY 的 price × qty，不含手续费。COMPLETE 仅表示该公开 API 查询范围在此检查下完整，不是独立链上证明。
+- [Lighter 官方机制](https://docs.lighter.xyz/about-lighter/lit-utility) 与 [官方 SDK trades 文档](https://github.com/elliottech/lighter-python/blob/main/docs/OrderApi.md#trades) 是后续接入依据。
+
+## 日更命令
+
+```bash
+BUYBACKS_ENABLED=true DATA_MODE=live DATABASE_INGEST_URL=实际写入数据库 \
+  .venv/bin/carryscope value-capture-daily
+```
+
+按顺序采 HYPE、Aster；某平台失败仍尝试另一平台，汇总失败退出非零。VAR 沿用已存在的 daily-snapshot；Lighter 尚未伪装成已启用采集。`carryscope-buybacks.timer` 对应 00:10 UTC，目前只提供配置，未在生产启用。
+
+压缩归档与 Drive 兼容性见 [DAILY_STORAGE.md](DAILY_STORAGE.md)。自动上传授权及远端下载校验尚未完成，不清理任何证据。
+
+## 状态监控交接
+
+见 [LONG_TERM_READONLY.md](LONG_TERM_READONLY.md)。五分钟状态 JSON 与交易数据日更互相独立。专用监控账号只读固定文件，没有 sudo 或 docker 组权限。当前仓库提供强制命令、快照脚本、SSH 配置和 systemd 单元，尚未远端安装。
+
+本机 OpenSSH 用一次性本地主机密钥通过配置解析和 `-T` 有效策略检查；六类非白名单命令被拒绝。Linux systemd 实机行为、完整生产 SSH 配置合并仍需管理员验证。本轮 02:52 北京时间经原只读账号重新读取服务器：根分区 62%（约 22 GB 可用），内存可用约 2.0 GiB；未修改远端状态。
+
+## 完成本地验证
+
+- Python 全套 193 passed、1 skipped（未配置 PostgreSQL 集成环境）；ruff、mypy 通过。
+- 前端全量 ESLint、TypeScript 和生产构建通过。
+- Aster 30 日、50,497 条已保存原始买入记录，价格乘数量及数量逐日独立复算与汇总一致。
+- 浏览器实测平台切换、Aster 曲线、VAR 每 1B 估算、Lighter 授权缺口、中英文切换；已检查桌面截图。移动端真机与 Linux 生产安装未验证。

@@ -4,6 +4,9 @@ set -eu
 job="${1:?job name required}"
 compose="docker compose -f docker-compose.yml -f infra/compose/docker-compose.prod.yml"
 case "$job" in
+  buybacks)
+    exec $compose --profile jobs run --rm --name "carryscope-job-$job" collector carryscope value-capture-daily
+    ;;
   discovery|observation|funding-sync|daily-snapshot)
     exec $compose --profile jobs run --rm --name "carryscope-job-$job" collector carryscope collect "$job" --persist
     ;;

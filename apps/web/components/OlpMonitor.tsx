@@ -87,15 +87,15 @@ function OlpChart({ points, keys, labels }: { points: MetricPoint[]; keys: strin
     const chart = echarts.init(ref.current, undefined, { renderer: "svg" });
     const timestamps = Array.from(new Set(points.map((point) => point.timestamp))).sort();
     const lookup = new Map(points.map((point) => [`${point.timestamp}:${point.metric_key}`, point.value]));
-    const palette = ["#34c4dd", "#b68cff", "#4fd0a0", "#e7ad4f"];
+    const palette = ["#9472c5", "#aa83cf", "#4a9c7c", "#bb914c"];
     chart.setOption({
       animationDuration: 350,
       backgroundColor: "transparent",
       grid: { left: 18, right: 20, top: 42, bottom: 30, containLabel: true },
       legend: { top: 8, textStyle: { color: "#89a0b3" } },
-      tooltip: { trigger: "axis", backgroundColor: "#102437", borderColor: "#243b50", textStyle: { color: "#eff7fa" }, valueFormatter: (value: unknown) => money(String(value)) },
-      xAxis: { type: "category", data: timestamps.map((value) => value.slice(5, 16).replace("T", " ")), axisLabel: { color: "#7890a2" }, axisLine: { lineStyle: { color: "#294158" } } },
-      yAxis: { type: "value", scale: true, axisLabel: { color: "#7890a2", formatter: (value: number) => money(String(value)) }, splitLine: { lineStyle: { color: "#172b3d" } } },
+      tooltip: { trigger: "axis", backgroundColor: "#1a1e26", borderColor: "#343b49", textStyle: { color: "#eceef4" }, valueFormatter: (value: unknown) => money(String(value)) },
+      xAxis: { type: "category", data: timestamps.map((value) => value.slice(5, 16).replace("T", " ")), axisLabel: { color: "#7890a2" }, axisLine: { lineStyle: { color: "#343b49" } } },
+      yAxis: { type: "value", scale: true, axisLabel: { color: "#7890a2", formatter: (value: number) => money(String(value)) }, splitLine: { lineStyle: { color: "#303540" } } },
       series: keys.map((key, index) => ({ name: labels[key] ?? key, type: "line", showSymbol: timestamps.length < 16, connectNulls: false, data: timestamps.map((timestamp) => chartNumber(lookup.get(`${timestamp}:${key}`) ?? null)), lineStyle: { width: 2, color: palette[index] }, itemStyle: { color: palette[index] } })),
     });
     const resize = () => chart.resize();

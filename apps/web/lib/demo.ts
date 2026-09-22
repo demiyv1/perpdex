@@ -68,7 +68,7 @@ export const methodology = [
   },
   {
     title: "协议金库日余额口径",
-    body: "“协议金库（净收入）”是看板产品标签。CarryScope 每日 00:00 UTC 对 Arbitrum 原生 USDC 合约调用 balanceOf(0x5e91…d645)，在 PostgreSQL 中追加一条不可修改的日快照。柱状图展示该钱包的 USDC 余额存量，并不是会计净收入；充值、转出、运营拨款或其他资金调度同样会改变余额。首次上线补抓显示真实 retrieved_at，不伪装成午夜链上状态。",
+    body: "CarryScope 每日 00:00 UTC 对 Arbitrum 原生 USDC 合约调用 balanceOf(0x5e91…d645)，在 PostgreSQL 中追加一条不可修改的日快照。柱状图展示该钱包的 USDC 余额存量，并不是会计净收入；充值、转出、运营拨款或其他资金调度同样会改变余额。首次上线补抓显示真实 retrieved_at，不伪装成午夜链上状态。",
     formula: "daily_wallet_balance_usdc = USDC.balanceOf(protocol_wallet) ÷ 10⁶",
     tags: ["DAILY 00:00 UTC", "APPEND-ONLY", "WALLET BALANCE", "NOT ACCOUNTING PROFIT"],
     sources: [

@@ -611,5 +611,8 @@ def test_four_leg_open_is_atomic_and_uses_equal_quantity(tmp_path: object) -> No
         Settings(data_mode="live", database_url=url, database_compute_url=url)
     ).long_hold_series("long-hold-v4-xaus")
     assert funding_series[0]["cumulative_funding_cost_usd"] == "100.00000000"
-    assert funding_series[0]["cumulative_cost_usd"] == "999999"
+    assert funding_series[0]["cumulative_cost_usd"] != "999999"
+    assert funding_series[0]["recorded_values"]["cumulative_cost_usd"] == "999999"
+    assert funding_series[0]["series_basis"] == "RESTATED_EFFECTIVE_LEDGER"
+    assert funding_series[0]["simulated_equity_usd"] is None
     engine.dispose()
