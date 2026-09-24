@@ -9,6 +9,10 @@
 5. 使用 `docker compose -f docker-compose.yml -f infra/compose/docker-compose.prod.yml up -d`。
 6. 检查 health、公开 GET、写请求拒绝和数据库行数。
 
+常规本地备份默认保留最近 3 份已生成 checksum 的 `carryscope-*.dump`；
+`pre-*` 命名的人工恢复点不参与自动轮换。可通过
+`CARRYSCOPE_BACKUP_RETENTION_COUNT` 调整数量，但生产值不得小于 2。
+
 ## 长期实验运行检查
 
 1. `/api/v1/experiments/long-hold/health` 必须显示五类任务的最近运行时间；systemd 为 active 不代表研究任务健康。
