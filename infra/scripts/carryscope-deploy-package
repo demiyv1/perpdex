@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+active_dir=/opt/carryscope
+deploy_home=/var/lib/carryscope-deploy
+incoming_dir="$deploy_home/incoming"
+release_root="$deploy_home/releases"
+state_dir="$deploy_home/state"
+lock_file=/run/lock/carryscope-deploy.lock
+health_host=varscope.xyz
+compose=(docker compose --env-file .env -f docker-compose.yml -f infra/compose/docker-compose.prod.yml)
+
+usage() {
+  echo "usage: carryscope-deploy-package <archive.tar.gz> <40-character-git-sha> <sha256>" >&2
+  exit 64
+}
+
+if [[ ${EUID} -ne 0 ]]; then
+  echo "run as root" >&2
+  exit 77
+fi
+
+[[ $# -eq 3 ]] || usage
+archive=$1
+target_sha=${2,,}
+expected_checksum=${3,,}
+[[ $target_sha =~ ^[0-9a-f]{40}$ ]] || usage
+[[ $expected_checksum =~ ^[0-9a-f]{64}$ ]] || usage
+
+install -d -o root -g root -m 0750 "$incoming_dir" "$release_root" "$state_dir"
+archive=$(readlink -f -- "$archive")
+case "$archive" in
+  "$incoming_dir"/*) ;;
+  *) echo "archive must be installed below $incoming_dir" >&2; exit 65 ;;
+esac
+[[ -f $archive && ! -L $archive ]] || { echo "deployment archive is missing or unsafe" >&2; exit 66; }
+
+exec 9>"$lock_file"
+flock -n 9 || { echo "another CarryScope deployment is running" >&2; exit 75; }
+[[ -r $active_dir/.env ]] || { echo "production .env is missing" >&2; exit 66; }
+
+actual_checksum=$(sha256sum "$archive" | awk '{print $1}')
+[[ $actual_checksum == "$expected_checksum" ]] || {
+  echo "archive checksum mismatch" >&2
+  exit 65
+}
+
+while IFS= read -r member; do
+  case "$member" in
+    /*|../*|*/../*|*/..)
+      echo "unsafe archive member: $member" >&2
+      exit 65
+      ;;
+  esac
+done < <(tar -tzf "$archive")
+
+for required in docker-compose.yml infra/compose/docker-compose.prod.yml alembic.ini; do
+  tar -tzf "$archive" "$required" >/dev/null 2>&1 || {
+    echo "archive is missing required file: $required" >&2
+    exit 65
+  }
+done
+
+release_dir="$release_root/local-$target_sha"
+if [[ -d $release_dir ]]; then
+  [[ -r $release_dir/.archive-sha256 ]] || {
+    echo "existing release has no checksum marker: $release_dir" >&2
+    exit 65
+  }
+  [[ $(<"$release_dir/.archive-sha256") == "$expected_checksum" ]] || {
+    echo "existing release checksum marker differs" >&2
+    exit 65
+  }
+else
+  staging_dir=$(mktemp -d "$release_root/.staging-$target_sha.XXXXXX")
+  tar -xzf "$archive" -C "$staging_dir" --no-same-owner --no-same-permissions
+  printf '%s\n' "$expected_checksum" > "$staging_dir/.archive-sha256"
+  chmod 0440 "$staging_dir/.archive-sha256"
+  chown -R root:root "$staging_dir"
+  chmod 0750 "$staging_dir"
+  mv "$staging_dir" "$release_dir"
+fi
+
+mapfile -t active_timers < <(
+  systemctl list-units 'carryscope-*.timer' --type=timer --state=active \
+    --no-legend --plain | awk '{print $1}' | grep -v '^carryscope-auditor-expire\.timer$' || true
+)
+
+restore_timers() {
+  local unit
+  for unit in "${active_timers[@]}"; do
+    systemctl start "$unit" || true
+  done
+}
+trap restore_timers EXIT
+
+if ((${#active_timers[@]})); then
+  systemctl stop "${active_timers[@]}"
+fi
+
+systemctl reset-failed carryscope-job@backup.service 2>/dev/null || true
+systemctl start carryscope-job@backup.service
+[[ $(systemctl show carryscope-job@backup.service -p Result --value) == success ]] || {
+  echo "verified pre-deployment backup failed" >&2
+  exit 70
+}
+
+previous_sha=UNKNOWN
+[[ -r $state_dir/deployed-sha ]] && previous_sha=$(<"$state_dir/deployed-sha")
+printf '%s\n' "$previous_sha" > "$state_dir/previous-sha"
+
+rsync -a --delete --chown=ubuntu:ubuntu \
+  --exclude=.env \
+  --exclude=backups/ \
+  --exclude=deploy-backups/ \
+  --exclude=infra-staging/ \
+  --exclude=.ui-backup/ \
+  --exclude=.git/ \
+  --exclude=.archive-sha256 \
+  --exclude='*.pre-origin' \
+  --exclude='*.bak' \
+  --exclude='*.backup' \
+  --exclude=/olp_monitor.py \
+  "$release_dir/" "$active_dir/"
+
+cd "$active_dir"
+"${compose[@]}" config --quiet
+"${compose[@]}" build migrate api web collector research
+"${compose[@]}" up -d postgres
+"${compose[@]}" run --rm migrate
+
+# The production origin proxy is managed on the host and already owns 80/443.
+# Starting the optional Compose Caddy service here would conflict with it.
+"${compose[@]}" up -d api web
+
+for attempt in {1..45}; do
+  if curl -ksSf --resolve "$health_host:443:127.0.0.1" \
+    "https://$health_host/health/ready" >/dev/null; then
+    break
+  fi
+  if [[ $attempt -eq 45 ]]; then
+    echo "deployment health check failed; database was not downgraded" >&2
+    exit 70
+  fi
+  sleep 2
+done
+
+# Populate the shared Variational snapshot from the freshly deployed collector.
+# This remains fail-closed: a failed canonical snapshot does not get hidden by a
+# successful HTTP health check.
+systemctl reset-failed carryscope-job@olp-stats.service 2>/dev/null || true
+systemctl start carryscope-job@olp-stats.service
+[[ $(systemctl show carryscope-job@olp-stats.service -p Result --value) == success ]] || {
+  echo "post-deployment canonical Variational snapshot failed" >&2
+  exit 70
+}
+
+printf '%s\n' "$target_sha" > "$state_dir/deployed-sha"
+printf '%s\n' "$previous_sha" > "$state_dir/previous-sha"
+printf '%s\n' "$expected_checksum" > "$state_dir/deployed-archive-sha256"
+printf '%s\n' LOCAL_CHECKSUMMED_PACKAGE > "$state_dir/deployed-source"
+printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$state_dir/deployed-at-utc"
+chmod 0640 "$state_dir"/*
+echo "DEPLOY_PASS sha=$target_sha previous=$previous_sha source=LOCAL_CHECKSUMMED_PACKAGE"

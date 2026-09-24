@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+target_host=${1:-var}
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then
+  echo "refusing to deploy a dirty worktree; commit or stash changes first" >&2
+  exit 65
+fi
+
+target_sha=$(git rev-parse HEAD)
+[[ $target_sha =~ ^[0-9a-f]{40}$ ]] || {
+  echo "HEAD did not resolve to a full Git commit SHA" >&2
+  exit 65
+}
+
+temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/carryscope-deploy.XXXXXX")
+cleanup() {
+  rm -rf -- "$temp_dir"
+}
+trap cleanup EXIT
+
+archive_name="carryscope-$target_sha.tar.gz"
+archive="$temp_dir/$archive_name"
+remote_tmp="/tmp/$archive_name"
+remote_archive="/var/lib/carryscope-deploy/incoming/$archive_name"
+
+git archive --format=tar.gz --output="$archive" HEAD
+if command -v sha256sum >/dev/null 2>&1; then
+  checksum=$(sha256sum "$archive" | awk '{print $1}')
+else
+  checksum=$(shasum -a 256 "$archive" | awk '{print $1}')
+fi
+
+echo "target_host=$target_host"
+echo "target_sha=$target_sha"
+echo "archive_sha256=$checksum"
+
+scp "$archive" "$target_host:$remote_tmp"
+ssh "$target_host" \
+  "sudo -n install -d -o root -g root -m 0750 /var/lib/carryscope-deploy/incoming && sudo -n install -o root -g root -m 0640 '$remote_tmp' '$remote_archive' && rm -f '$remote_tmp'"
+ssh "$target_host" \
+  "sudo -n /usr/local/sbin/carryscope-deploy-package '$remote_archive' '$target_sha' '$checksum'"

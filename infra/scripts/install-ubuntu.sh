@@ -31,7 +31,11 @@ install -d -o root -g root -m 0755 /etc/systemd/journald.conf.d
 install -o root -g root -m 0644 \
   infra/systemd/90-carryscope-journald.conf \
   /etc/systemd/journald.conf.d/90-carryscope.conf
+install -o root -g root -m 0750 \
+  infra/scripts/carryscope-deploy-package \
+  /usr/local/sbin/carryscope-deploy-package
 chmod 0750 infra/scripts/*.sh
+chmod 0750 infra/scripts/deploy-local infra/scripts/carryscope-deploy-package
 systemctl daemon-reload
 systemctl restart systemd-journald
 systemctl disable --now carryscope-olp-logs.timer 2>/dev/null || true
