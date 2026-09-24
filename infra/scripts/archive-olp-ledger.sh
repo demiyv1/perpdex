@@ -125,7 +125,7 @@ export_dataset() {
   gzip -t "$partial"
 
   local actual_rows
-  actual_rows=$(gzip -cd "$partial" | awk 'END {print NR > 0 ? NR - 1 : 0}')
+  actual_rows=$(gzip -cd "$partial" | awk 'END {if (NR > 0) print NR - 1; else print 0}')
   [[ $actual_rows == "$expected_rows" ]] || {
     echo "$dataset row-count mismatch: database=$expected_rows archive=$actual_rows" >&2
     exit 74
