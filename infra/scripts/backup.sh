@@ -8,6 +8,14 @@ timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 output="$backup_dir/carryscope-$timestamp.dump"
 mkdir -p "$backup_dir"
 
+cleanup_incomplete() {
+  if [ -f "$output" ] && [ ! -f "$output.sha256" ]; then
+    rm -f -- "$output"
+  fi
+}
+trap cleanup_incomplete EXIT
+trap 'cleanup_incomplete; exit 1' HUP INT TERM
+
 case "$retention_count" in
   ''|*[!0-9]*)
     echo "CARRYSCOPE_BACKUP_RETENTION_COUNT must be an integer of at least 2" >&2
