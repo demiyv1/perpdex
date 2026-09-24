@@ -14,6 +14,8 @@
 `CARRYSCOPE_BACKUP_RETENTION_COUNT` 调整数量，但生产值不得小于 2。
 systemd journal 默认最多占用 300MB、保留 7 天，并为根文件系统预留
 至少 2GB；该限制由 `infra/systemd/90-carryscope-journald.conf` 管理。
+旧 `funding-sync` 和尚未开放的 `rolling-create` 默认禁用；长期实验继续使用
+独立的 `experiment-variational-funding` 与 `experiment-funding` 任务。
 
 ## 长期实验运行检查
 
