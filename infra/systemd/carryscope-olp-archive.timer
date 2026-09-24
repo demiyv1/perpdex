@@ -1,0 +1,11 @@
+[Unit]
+Description=Monthly CarryScope OLP cold archive retention
+
+[Timer]
+OnCalendar=*-*-01 03:40:00 UTC
+Persistent=true
+RandomizedDelaySec=900
+Unit=carryscope-olp-archive.service
+
+[Install]
+WantedBy=timers.target

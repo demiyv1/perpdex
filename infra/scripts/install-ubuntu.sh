@@ -23,7 +23,8 @@ if [ ! -f /opt/carryscope/.env ]; then
   exit 1
 fi
 
-install -d -o carryscope -g carryscope -m 0750 /opt/carryscope /opt/carryscope/backups
+install -d -o carryscope -g carryscope -m 0750 \
+  /opt/carryscope /opt/carryscope/backups /opt/carryscope/archives /opt/carryscope/archives/olp
 chown carryscope:carryscope /opt/carryscope/.env
 chmod 0600 /opt/carryscope/.env
 install -m 0644 infra/systemd/*.service infra/systemd/*.timer /etc/systemd/system/
@@ -42,5 +43,5 @@ systemctl disable --now carryscope-olp-logs.timer 2>/dev/null || true
 systemctl disable --now carryscope-olp-receipt-flows.timer 2>/dev/null || true
 systemctl disable --now carryscope-funding-sync.timer 2>/dev/null || true
 systemctl disable --now carryscope-rolling-create.timer 2>/dev/null || true
-systemctl enable --now carryscope-discovery.timer carryscope-observation.timer carryscope-daily-snapshot.timer carryscope-cohort-state.timer carryscope-maturity.timer carryscope-experiment-discover.timer carryscope-experiment-open.timer carryscope-experiment-variational-funding.timer carryscope-experiment-funding.timer carryscope-experiment-value.timer carryscope-experiment-reconcile.timer carryscope-olp-pool-created.timer carryscope-olp-protocol-events.timer carryscope-olp-pool-returns.timer carryscope-olp-reconcile.timer carryscope-olp-balances.timer carryscope-olp-stats.timer carryscope-olp-listings.timer carryscope-olp-aggregate.timer carryscope-backup.timer
+systemctl enable --now carryscope-discovery.timer carryscope-observation.timer carryscope-daily-snapshot.timer carryscope-cohort-state.timer carryscope-maturity.timer carryscope-experiment-discover.timer carryscope-experiment-open.timer carryscope-experiment-variational-funding.timer carryscope-experiment-funding.timer carryscope-experiment-value.timer carryscope-experiment-reconcile.timer carryscope-olp-pool-created.timer carryscope-olp-protocol-events.timer carryscope-olp-pool-returns.timer carryscope-olp-reconcile.timer carryscope-olp-balances.timer carryscope-olp-stats.timer carryscope-olp-listings.timer carryscope-olp-aggregate.timer carryscope-olp-archive.timer carryscope-backup.timer
 echo "Systemd timers installed. Firewall, SSH hardening, secrets and Cloudflare settings require operator review."

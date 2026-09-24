@@ -1072,3 +1072,31 @@ class OLPAnomaly(AuditMixin, Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     resolved: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OLPArchiveManifest(AuditMixin, Base):
+    """Immutable receipt for a verified off-table OLP evidence archive."""
+
+    __tablename__ = "olp_archive_manifests"
+    __table_args__ = (
+        UniqueConstraint(
+            "dataset", "cutoff_at", "sha256", name="uq_olp_archive_manifest"
+        ),
+        Index("ix_olp_archive_manifest_dataset_time", "dataset", "created_at"),
+        CheckConstraint(
+            "status IN ('VERIFIED_LOCAL','VERIFIED_OFFSITE','RESTORE_VERIFIED')",
+            name="ck_olp_archive_manifest_status",
+        ),
+    )
+    dataset: Mapped[str] = mapped_column(String(64), nullable=False)
+    cutoff_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    row_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    archive_format: Mapped[str] = mapped_column(String(32), nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

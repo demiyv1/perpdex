@@ -62,3 +62,8 @@ def test_olp_backfill_work_limits_are_bounded() -> None:
         Settings(olp_rpc_batch_size=201)
     with pytest.raises(ValidationError):
         Settings(olp_protocol_log_chunk_max=20_001)
+
+
+def test_olp_pool_balance_history_defaults_to_aggregate_only() -> None:
+    assert Settings().olp_pool_balance_history_enabled is False
+    assert Settings(olp_pool_balance_history_enabled=True).olp_pool_balance_history_enabled is True

@@ -17,7 +17,18 @@
 
 采集、数据库提交、导出、上传、远端下载校验应依次执行；上传失败不丢失已采集结果。日更降低请求频率，压缩归档减少本地明细占用，但不能解决全量采集的计算成本，也不能保证上游接口保留完整一天的历史。必须继续检查接口覆盖；超出上游保留窗口时标记不完整。
 
-当前未实现自动清理。现有证据表在 PostgreSQL 中禁止 UPDATE/DELETE，不能为省磁盘绕过不可变约束。实际释放空间前需完成归档索引、旧证据读取方式、隔离恢复验证和专门的保留策略迁移。生产备份与回购证据归档是不同事项，仍需先验证稳定生产版本的完整备份再创建 PR。
+## OLP 热数据与冷归档
+
+OLP 账本采用以下保留模型：
+
+- PostgreSQL 保留当前 Pool 余额、完整 snapshot run 汇总、指标时间序列和最近 90 天的 OLP 关联 ERC20 流。
+- 每个 Pool 的历史余额变化不再写入明细表；页面使用当前余额和聚合指标历史，不受影响。
+- Variational listing current 仍每分钟更新；完整 listing 历史由每小时降为每日一次。
+- 超过 90 天的 `erc20_flows` 与既有 `pool_balance_snapshots` 先导出为 CSV gzip，再验证 gzip、行数和 SHA-256；只有验证成功后才用事务性 table swap 释放数据库空间。
+- `olp_archive_manifests` 保存不可变归档回执；`/opt/carryscope/archives/olp` 必须与部署 rsync 隔离，不能随版本发布被删除。
+- 历史回填中存在 `1970-01-01` 时间戳的行不会被猜测修正。归档回执将其标记为 `PARTIAL_HISTORICAL_TIMESTAMP_UNAVAILABLE`，同时保留区块号、交易哈希和日志序号作为可验证身份。
+
+月度 `carryscope-olp-archive.timer` 执行同一流程。归档前必须先生成校验通过的 PostgreSQL 备份；任何导出、计数或哈希检查失败都会保留数据库原表并恢复采集定时器。
 
 ## 已实现的归档命令
 

@@ -97,6 +97,7 @@ printf '%s\n' "$previous_sha" > "$state_dir/previous-sha"
 rsync -a --delete --chown=ubuntu:ubuntu \
   --exclude=.env \
   --exclude=backups/ \
+  --exclude=archives/ \
   --exclude=deploy-backups/ \
   --exclude=infra-staging/ \
   --exclude=.ui-backup/ \

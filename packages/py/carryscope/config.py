@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     olp_protocol_log_chunk_max: int = Field(default=5_000, ge=100, le=20_000)
     olp_log_max_chunks_per_stream: int = Field(default=12, ge=1, le=96)
     olp_backfill_balance_interval_seconds: int = Field(default=3_600, ge=300, le=86_400)
+    olp_pool_balance_history_enabled: bool = False
     olp_reconcile_max_events_per_run: int = Field(default=250, ge=1, le=2_000)
     olp_rpc_batch_size: int = Field(default=10, ge=1, le=200)
     olp_multicall_batch_size: int = Field(default=750, ge=50, le=1_000)

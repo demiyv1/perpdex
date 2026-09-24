@@ -1394,7 +1394,8 @@ class OLPIndexer:
                 current = current_by_pool.get(pool.pool_address)
                 if current is None or int(current.amount_raw) != amount:
                     changed += 1
-                    session.add(PoolBalanceSnapshot(id=_id("pool-balance", pool.pool_address, safe_block), snapshot_run_id=run.id, timestamp=captured, block_number=safe_block, block_hash=run.block_hash, pool_address=pool.pool_address, amount_raw=Decimal(amount), usdc_balance=raw_usdc(amount)))
+                    if self.settings.olp_pool_balance_history_enabled:
+                        session.add(PoolBalanceSnapshot(id=_id("pool-balance", pool.pool_address, safe_block), snapshot_run_id=run.id, timestamp=captured, block_number=safe_block, block_hash=run.block_hash, pool_address=pool.pool_address, amount_raw=Decimal(amount), usdc_balance=raw_usdc(amount)))
                     if current is None:
                         session.add(PoolCurrentBalance(id=_id("pool-current", pool.pool_address), pool_address=pool.pool_address, snapshot_run_id=run.id, timestamp=captured, block_number=safe_block, amount_raw=Decimal(amount), usdc_balance=raw_usdc(amount), updated_at=datetime.now(UTC)))
                     else:
@@ -1411,7 +1412,7 @@ class OLPIndexer:
             run.status = "COMPLETE" if caught_up else "BACKFILLING"
             run.failure_reason = None if caught_up else "POOL_REGISTRY_BACKFILL_INCOMPLETE"
             session.commit()
-            return {"job": "balances", "status": run.status, "block_number": safe_block, "observed_count": len(balances), "changed_count": changed, "settlement_pool_tvl": str(run.total_usdc)}
+            return {"job": "balances", "status": run.status, "block_number": safe_block, "observed_count": len(balances), "changed_count": changed, "settlement_pool_tvl": str(run.total_usdc), "history_mode": "PER_POOL_CHANGES" if self.settings.olp_pool_balance_history_enabled else "AGGREGATE_ONLY"}
 
     def _capture_stats(self, *, listing_history: bool) -> dict[str, Any]:
         if not listing_history:

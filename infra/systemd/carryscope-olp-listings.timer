@@ -1,8 +1,8 @@
 [Unit]
-Description=CarryScope hourly Variational listing risk history
+Description=CarryScope daily Variational listing risk history
 
 [Timer]
-OnCalendar=*-*-* *:03:00 UTC
+OnCalendar=*-*-* 00:13:00 UTC
 Persistent=true
 RandomizedDelaySec=30
 Unit=carryscope-job@olp-listings.service

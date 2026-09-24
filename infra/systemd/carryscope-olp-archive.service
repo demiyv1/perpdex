@@ -1,0 +1,18 @@
+[Unit]
+Description=CarryScope verified OLP cold archive and hot-table retention
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/carryscope
+ExecStart=/opt/carryscope/infra/scripts/archive-olp-ledger.sh
+TimeoutStartSec=12h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+[Install]
+WantedBy=multi-user.target

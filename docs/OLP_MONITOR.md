@@ -14,6 +14,7 @@ VARIATIONAL_STATS_API_BASE=https://omni-client-api.prod.ap-northeast-1.variation
 DATABASE_URL=postgresql+psycopg://carryscope_readonly:...@postgres:5432/carryscope
 DATABASE_INGEST_URL=postgresql+psycopg://carryscope_ingest:...@postgres:5432/carryscope
 OLP_DATA_SCOPE=core
+OLP_POOL_BALANCE_HISTORY_ENABLED=false
 NEXT_PUBLIC_OLP_MONITOR_ENABLED=false
 ```
 
