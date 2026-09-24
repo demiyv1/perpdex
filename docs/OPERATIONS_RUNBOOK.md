@@ -12,6 +12,8 @@
 常规本地备份默认保留最近 3 份已生成 checksum 的 `carryscope-*.dump`；
 `pre-*` 命名的人工恢复点不参与自动轮换。可通过
 `CARRYSCOPE_BACKUP_RETENTION_COUNT` 调整数量，但生产值不得小于 2。
+systemd journal 默认最多占用 300MB、保留 7 天，并为根文件系统预留
+至少 2GB；该限制由 `infra/systemd/90-carryscope-journald.conf` 管理。
 
 ## 长期实验运行检查
 

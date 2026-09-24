@@ -27,8 +27,13 @@ install -d -o carryscope -g carryscope -m 0750 /opt/carryscope /opt/carryscope/b
 chown carryscope:carryscope /opt/carryscope/.env
 chmod 0600 /opt/carryscope/.env
 install -m 0644 infra/systemd/*.service infra/systemd/*.timer /etc/systemd/system/
+install -d -o root -g root -m 0755 /etc/systemd/journald.conf.d
+install -o root -g root -m 0644 \
+  infra/systemd/90-carryscope-journald.conf \
+  /etc/systemd/journald.conf.d/90-carryscope.conf
 chmod 0750 infra/scripts/*.sh
 systemctl daemon-reload
+systemctl restart systemd-journald
 systemctl disable --now carryscope-olp-logs.timer 2>/dev/null || true
 systemctl disable --now carryscope-olp-receipt-flows.timer 2>/dev/null || true
 systemctl enable --now carryscope-discovery.timer carryscope-observation.timer carryscope-funding-sync.timer carryscope-daily-snapshot.timer carryscope-rolling-create.timer carryscope-cohort-state.timer carryscope-maturity.timer carryscope-experiment-discover.timer carryscope-experiment-open.timer carryscope-experiment-variational-funding.timer carryscope-experiment-funding.timer carryscope-experiment-value.timer carryscope-experiment-reconcile.timer carryscope-olp-pool-created.timer carryscope-olp-protocol-events.timer carryscope-olp-pool-returns.timer carryscope-olp-reconcile.timer carryscope-olp-balances.timer carryscope-olp-stats.timer carryscope-olp-listings.timer carryscope-olp-aggregate.timer carryscope-backup.timer
