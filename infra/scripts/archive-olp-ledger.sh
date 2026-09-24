@@ -27,7 +27,9 @@ postgres_db=$(awk -F= '/^POSTGRES_DB=/{print substr($0, index($0, "=") + 1); exi
 }
 
 mkdir -p "$archive_dir"
-chown carryscope:carryscope "$archive_dir"
+archive_owner=$(stat -c '%U' "$active_dir")
+archive_group=$(stat -c '%G' "$active_dir")
+chown "$archive_owner:$archive_group" "$archive_dir"
 chmod 0750 "$archive_dir"
 
 mapfile -t active_timers < <(
@@ -115,7 +117,7 @@ export_dataset() {
   }
 
   mv "$partial" "$output"
-  chown carryscope:carryscope "$output"
+  chown "$archive_owner:$archive_group" "$output"
   chmod 0640 "$output"
 
   local digest bytes period_start period_end manifest manifest_digest
@@ -130,7 +132,7 @@ export_dataset() {
   manifest_digest=$(sha256sum "$manifest" | awk '{print $1}')
   printf '%s  %s\n%s  %s\n' "$digest" "$(basename "$output")" \
     "$manifest_digest" "$(basename "$manifest")" > "$output.sha256"
-  chown carryscope:carryscope "$manifest" "$output.sha256"
+  chown "$archive_owner:$archive_group" "$manifest" "$output.sha256"
   chmod 0640 "$manifest" "$output.sha256"
 
   local manifest_id
