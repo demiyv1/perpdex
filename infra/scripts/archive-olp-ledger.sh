@@ -62,12 +62,27 @@ if ((${#active_jobs[@]})); then
   systemctl stop "${active_jobs[@]}"
 fi
 
-systemctl reset-failed carryscope-job@backup.service 2>/dev/null || true
-systemctl start carryscope-job@backup.service
-[[ $(systemctl show carryscope-job@backup.service -p Result --value) == success ]] || {
-  echo "verified pre-compaction backup failed" >&2
-  exit 70
-}
+recent_backup_max_age=${CARRYSCOPE_RECENT_BACKUP_MAX_AGE_SECONDS:-7200}
+latest_backup=$(
+  find /opt/carryscope/backups -maxdepth 1 -type f -name 'carryscope-*.dump' \
+    -printf '%T@ %p\n' | sort -nr | awk 'NR == 1 {print $2}'
+)
+reuse_backup=false
+if [[ -n $latest_backup && -f $latest_backup.sha256 ]]; then
+  backup_age=$(( $(date +%s) - $(stat -c '%Y' "$latest_backup") ))
+  if ((backup_age <= recent_backup_max_age)) && sha256sum -c "$latest_backup.sha256" >/dev/null; then
+    reuse_backup=true
+    echo "reusing verified recent backup: $latest_backup"
+  fi
+fi
+if [[ $reuse_backup != true ]]; then
+  systemctl reset-failed carryscope-job@backup.service 2>/dev/null || true
+  systemctl start carryscope-job@backup.service
+  [[ $(systemctl show carryscope-job@backup.service -p Result --value) == success ]] || {
+    echo "verified pre-compaction backup failed" >&2
+    exit 70
+  }
+fi
 
 available_kb=$(df -Pk "$active_dir" | awk 'NR==2 {print $4}')
 if ((available_kb < 8 * 1024 * 1024)); then
@@ -171,13 +186,13 @@ if ((flow_rows > 0)); then
     flow_quality=PARTIAL_HISTORICAL_TIMESTAMP_UNAVAILABLE
   fi
   export_dataset erc20_flows \
-    "SELECT id, created_at, chain_id, block_number, block_hash, block_timestamp, tx_hash, log_index, from_address, to_address, amount_raw, amount_usdc, from_role, to_role FROM erc20_flows WHERE block_timestamp < '$cutoff_utc'::timestamptz ORDER BY block_number, tx_hash, log_index" \
+    "SELECT id, created_at, chain_id, block_number, block_hash, block_timestamp, tx_hash, log_index, from_address, to_address, amount_raw, amount_usdc, from_role, to_role FROM erc20_flows WHERE block_timestamp < '$cutoff_utc'::timestamptz" \
     "$flow_rows" "$flow_period" "$flow_quality"
 fi
 
 if ((pool_rows > 0)); then
   export_dataset pool_balance_snapshots \
-    "SELECT id, created_at, snapshot_run_id, timestamp, block_number, block_hash, pool_address, amount_raw, usdc_balance FROM pool_balance_snapshots ORDER BY block_number, pool_address" \
+    "SELECT id, created_at, snapshot_run_id, timestamp, block_number, block_hash, pool_address, amount_raw, usdc_balance FROM pool_balance_snapshots" \
     "$pool_rows" "$pool_period" PASS
 fi
 
