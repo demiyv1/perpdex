@@ -29,10 +29,13 @@ case "$job" in
         printf '%s\n' "$output"
         [ "$result" -eq 0 ] || exit "$result"
         if printf '%s\n' "$output" | grep -q '"status": "CAUGHT_UP"'; then
-          # The normal ten-minute timer remains enabled. Once historical
-          # alignment is complete, retire only the temporary acceleration.
-          systemctl disable --now carryscope-olp-protocol-backfill.timer \
-            >/dev/null 2>&1 || true
+          # Restore the normal cadence before retiring temporary acceleration,
+          # so a failed systemd operation can never leave the stream unscheduled.
+          if systemctl enable --now carryscope-olp-protocol-events.timer \
+            >/dev/null 2>&1; then
+            systemctl disable --now carryscope-olp-protocol-backfill.timer \
+              >/dev/null 2>&1 || true
+          fi
         fi
         exit 0
       fi
