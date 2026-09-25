@@ -115,6 +115,7 @@ export_dataset() {
   local expected_rows=$3
   local period=$4
   local timestamp_quality=$5
+  local dataset_epoch_rows=$6
   local output="$archive_dir/${dataset}-${archive_stamp}.csv.gz"
   local partial="$output.partial"
 
@@ -143,7 +144,7 @@ export_dataset() {
   manifest="$output.manifest.json"
   printf '{\n  "dataset": "%s",\n  "cutoff_utc": "%s",\n  "period_start": "%s",\n  "period_end": "%s",\n  "row_count": %s,\n  "byte_size": %s,\n  "sha256": "%s",\n  "format": "CSV_GZIP_V1",\n  "schema_version": "olp-archive-v1",\n  "timestamp_quality": "%s",\n  "epoch_timestamp_rows": %s\n}\n' \
     "$dataset" "$cutoff_utc" "$period_start" "$period_end" "$expected_rows" \
-    "$bytes" "$digest" "$timestamp_quality" "$epoch_rows" > "$manifest"
+    "$bytes" "$digest" "$timestamp_quality" "$dataset_epoch_rows" > "$manifest"
   manifest_digest=$(sha256sum "$manifest" | awk '{print $1}')
   printf '%s  %s\n%s  %s\n' "$digest" "$(basename "$output")" \
     "$manifest_digest" "$(basename "$manifest")" > "$output.sha256"
@@ -158,7 +159,7 @@ export_dataset() {
     --set=cutoff_utc="$cutoff_utc" --set=period_start="$period_start" \
     --set=period_end="$period_end" --set=row_count="$expected_rows" \
     --set=byte_size="$bytes" --set=sha256="$digest" --set=storage_path="$output" \
-    --set=timestamp_quality="$timestamp_quality" --set=epoch_rows="$epoch_rows" <<'SQL'
+    --set=timestamp_quality="$timestamp_quality" --set=epoch_rows="$dataset_epoch_rows" <<'SQL'
 INSERT INTO olp_archive_manifests (
     id, created_at, dataset, cutoff_at, period_start, period_end, row_count,
     byte_size, sha256, storage_path, archive_format, schema_version, status,
@@ -187,13 +188,13 @@ if ((flow_rows > 0)); then
   fi
   export_dataset erc20_flows \
     "SELECT id, created_at, chain_id, block_number, block_hash, block_timestamp, tx_hash, log_index, from_address, to_address, amount_raw, amount_usdc, from_role, to_role FROM erc20_flows WHERE block_timestamp < '$cutoff_utc'::timestamptz" \
-    "$flow_rows" "$flow_period" "$flow_quality"
+    "$flow_rows" "$flow_period" "$flow_quality" "$epoch_rows"
 fi
 
 if ((pool_rows > 0)); then
   export_dataset pool_balance_snapshots \
     "SELECT id, created_at, snapshot_run_id, timestamp, block_number, block_hash, pool_address, amount_raw, usdc_balance FROM pool_balance_snapshots" \
-    "$pool_rows" "$pool_period" PASS
+    "$pool_rows" "$pool_period" PASS 0
 fi
 
 "${compose[@]}" exec -T postgres psql -X --set ON_ERROR_STOP=1 \
