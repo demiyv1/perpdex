@@ -1217,15 +1217,21 @@ class OLPIndexer:
                     "resolved_anomalies": 0,
                     "calculation_version": RECONCILIATION_VERSION,
                 }
-            reconciled_ids = select(OLPReconciliationResult.clearing_event_id).where(
-                OLPReconciliationResult.calculation_version == RECONCILIATION_VERSION
+            already_reconciled = (
+                select(OLPReconciliationResult.id)
+                .where(
+                    OLPReconciliationResult.clearing_event_id == ClearingEvent.id,
+                    OLPReconciliationResult.calculation_version
+                    == RECONCILIATION_VERSION,
+                )
+                .exists()
             )
             events = list(
                 session.scalars(
                     select(ClearingEvent)
                     .where(
                         ClearingEvent.event_type == "olp_to_pool_transfer",
-                        ClearingEvent.id.not_in(reconciled_ids),
+                        ~already_reconciled,
                     )
                     .order_by(ClearingEvent.block_number, ClearingEvent.log_index)
                     .limit(self.settings.olp_reconcile_max_events_per_run)
