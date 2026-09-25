@@ -18,6 +18,11 @@ OLP_POOL_BALANCE_HISTORY_ENABLED=false
 NEXT_PUBLIC_OLP_MONITOR_ENABLED=false
 ```
 
+公共 RPC 的 Pool Multicall 默认逐批轻微错峰，并在单批失败时进行有限指数退避重试；
+可通过 `OLP_MULTICALL_BATCH_ATTEMPTS`、`OLP_MULTICALL_RETRY_BASE_SECONDS` 和
+`OLP_MULTICALL_BATCH_PAUSE_SECONDS` 调整。任何批次最终失败时，整轮仍标记为
+`INCOMPLETE`，不会发布部分 TVL，也不会用零值填补。
+
 公共 RPC 可能无法稳定完成约 2 亿区块的历史日志回填。RPC 限流或缺少历史
 `eth_getLogs` 能力时，保留 `NEXT_PUBLIC_OLP_MONITOR_ENABLED=false`，不得改用
 未经核验的第三方快照冒充链上验证。

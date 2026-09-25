@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     olp_reconcile_max_events_per_run: int = Field(default=250, ge=1, le=2_000)
     olp_rpc_batch_size: int = Field(default=10, ge=1, le=200)
     olp_multicall_batch_size: int = Field(default=750, ge=50, le=1_000)
+    olp_multicall_batch_attempts: int = Field(default=4, ge=1, le=8)
+    olp_multicall_retry_base_seconds: float = Field(default=1.0, ge=0.1, le=30.0)
+    olp_multicall_batch_pause_seconds: float = Field(default=0.05, ge=0.0, le=2.0)
     olp_vault_address: str = "0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd"
     loss_refund_pool_address: str = "0xc47756133753280c37b227c24782984e021c4544"
     settlement_pool_factory_address: str = "0x0f820b9afc270d658a9fd7d16b1bdc45b70f074c"

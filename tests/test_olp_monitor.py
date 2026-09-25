@@ -266,6 +266,33 @@ def test_multicall_failed_batch_is_split_without_changing_order() -> None:
         rpc.close()
 
 
+def test_pool_balance_batch_retries_with_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FlakyRPC:
+        calls = 0
+
+        def balances(self, addresses: list[str], block: int) -> list[int]:
+            del block
+            self.calls += 1
+            if self.calls < 3:
+                raise OLPProviderError("temporary public RPC failure")
+            return list(range(len(addresses)))
+
+    rpc = FlakyRPC()
+    indexer = object.__new__(OLPIndexer)
+    indexer.settings = Settings(
+        olp_multicall_batch_attempts=4,
+        olp_multicall_retry_base_seconds=1,
+    )
+    indexer.rpc = rpc
+    sleeps: list[float] = []
+    monkeypatch.setattr("carryscope.olp_monitor.time.sleep", sleeps.append)
+
+    addresses = [f"0x{value:040x}" for value in range(3)]
+    assert indexer._read_pool_balance_batch(addresses, 123) == [0, 1, 2]
+    assert rpc.calls == 3
+    assert sleeps == [1, 2]
+
+
 def test_log_block_timestamp_avoids_redundant_block_requests() -> None:
     class NoBlockFetchRPC:
         def blocks(self, numbers: object) -> object:

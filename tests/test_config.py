@@ -67,3 +67,16 @@ def test_olp_backfill_work_limits_are_bounded() -> None:
 def test_olp_pool_balance_history_defaults_to_aggregate_only() -> None:
     assert Settings().olp_pool_balance_history_enabled is False
     assert Settings(olp_pool_balance_history_enabled=True).olp_pool_balance_history_enabled is True
+
+
+def test_olp_multicall_retry_limits_are_bounded() -> None:
+    settings = Settings(
+        olp_multicall_batch_attempts=6,
+        olp_multicall_retry_base_seconds=2.5,
+        olp_multicall_batch_pause_seconds=0.1,
+    )
+    assert settings.olp_multicall_batch_attempts == 6
+    assert settings.olp_multicall_retry_base_seconds == 2.5
+    assert settings.olp_multicall_batch_pause_seconds == 0.1
+    with pytest.raises(ValidationError):
+        Settings(olp_multicall_batch_attempts=9)

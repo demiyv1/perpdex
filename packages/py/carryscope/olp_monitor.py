@@ -1332,6 +1332,23 @@ class OLPIndexer:
                 written += 1
         return written
 
+    def _read_pool_balance_batch(
+        self, addresses: Sequence[str], safe_block: int
+    ) -> list[int]:
+        """Read one pool batch with a cooldown after transient public-RPC failures."""
+        last_error: OLPProviderError | None = None
+        for attempt in range(self.settings.olp_multicall_batch_attempts):
+            try:
+                return self.rpc.balances(addresses, safe_block)
+            except OLPProviderError as error:
+                last_error = error
+                if attempt + 1 >= self.settings.olp_multicall_batch_attempts:
+                    break
+                time.sleep(
+                    self.settings.olp_multicall_retry_base_seconds * (2**attempt)
+                )
+        raise OLPProviderError("Multicall batch retry budget exhausted") from last_error
+
     def _snapshot_balances(self) -> dict[str, Any]:
         safe_block = self.rpc.latest_block() - self.settings.arbitrum_safe_block_lag
         block = self._block(safe_block)
@@ -1378,10 +1395,15 @@ class OLPIndexer:
             try:
                 for offset in range(0, len(pools), self.settings.olp_multicall_batch_size):
                     addresses = [pool.pool_address for pool in pools[offset : offset + self.settings.olp_multicall_batch_size]]
-                    balances.extend(self.rpc.balances(addresses, safe_block))
-            except Exception:
+                    balances.extend(self._read_pool_balance_batch(addresses, safe_block))
+                    if self.settings.olp_multicall_batch_pause_seconds:
+                        time.sleep(self.settings.olp_multicall_batch_pause_seconds)
+            except Exception as error:
                 run.status = "INCOMPLETE"
-                run.failure_reason = "MULTICALL_BATCH_FAILED"
+                run.failure_reason = (
+                    f"MULTICALL_BATCH_FAILED_AT_{len(balances)}:"
+                    f"{type(error).__name__}"
+                )
                 run.observed_count = len(balances)
                 session.commit()
                 return {"job": "balances", "status": "INCOMPLETE", "block_number": safe_block, "observed_count": len(balances), "expected_count": len(pools)}
