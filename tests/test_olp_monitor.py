@@ -25,6 +25,7 @@ from carryscope.olp_monitor import (
     decode_transfer,
     decode_try_aggregate_result,
     encode_try_aggregate_balance_calls,
+    protocol_event_source_address,
     raw_usdc,
     reconcile_olp_transfers,
     risk_metrics,
@@ -61,6 +62,16 @@ def test_raw_usdc_never_uses_binary_float() -> None:
     assert raw_usdc(123_456_789) == Decimal("123.456789")
     with pytest.raises(ValueError):
         raw_usdc(-1)
+
+
+def test_protocol_events_use_oracle_address_filter_only_in_core_scope() -> None:
+    oracle = "0x84BE56470d45b7f6629A66A219a38681F6BA6172"
+    assert protocol_event_source_address(
+        Settings(olp_data_scope="core", variational_oracle_address=oracle)
+    ) == oracle.lower()
+    assert protocol_event_source_address(
+        Settings(olp_data_scope="full", variational_oracle_address=oracle)
+    ) is None
 
 
 def test_pool_created_decoder_handles_dynamic_other_addresses() -> None:

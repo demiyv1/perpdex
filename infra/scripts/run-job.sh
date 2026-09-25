@@ -13,9 +13,16 @@ case "$job" in
   olp-logs|olp-pool-created|olp-protocol-events|olp-pool-returns|olp-receipt-flows|olp-balances|olp-stats|olp-listings|olp-aggregate|olp-reconcile)
     olp_job="${job#olp-}"
     if [ "$job" = "olp-logs" ] || [ "$job" = "olp-pool-created" ] || [ "$job" = "olp-protocol-events" ] || [ "$job" = "olp-pool-returns" ] || [ "$job" = "olp-receipt-flows" ]; then
+      max_chunks="${OLP_LOG_MAX_CHUNKS_OVERRIDE:-${OLP_LOG_MAX_CHUNKS_PER_STREAM:-12}}"
+      if [ "$job" = "olp-protocol-events" ]; then
+        # Protocol-event history is the only remaining deep backfill. Give it
+        # an independent limit so the conservative systemd default for the
+        # other log jobs does not silently override the deployment setting.
+        max_chunks="${OLP_PROTOCOL_LOG_MAX_CHUNKS_PER_STREAM:-${OLP_LOG_MAX_CHUNKS_PER_STREAM:-24}}"
+      fi
       exec $compose --profile jobs run --rm \
         --name "carryscope-job-$job" \
-        -e "OLP_LOG_MAX_CHUNKS_PER_STREAM=${OLP_LOG_MAX_CHUNKS_OVERRIDE:-${OLP_LOG_MAX_CHUNKS_PER_STREAM:-12}}" \
+        -e "OLP_LOG_MAX_CHUNKS_PER_STREAM=$max_chunks" \
         collector carryscope olp "$olp_job"
     fi
     exec $compose --profile jobs run --rm --name "carryscope-job-$job" collector carryscope olp "$olp_job"

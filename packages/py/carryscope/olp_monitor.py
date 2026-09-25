@@ -72,6 +72,13 @@ def normalize_address(value: str) -> str:
     return normalized
 
 
+def protocol_event_source_address(settings: Settings) -> str | None:
+    """Return the safe RPC address filter for the configured ledger scope."""
+    if settings.olp_data_scope != "core":
+        return None
+    return normalize_address(settings.variational_oracle_address)
+
+
 def uint128_to_uuid(value: int) -> str | None:
     if value == 0:
         return None
@@ -936,6 +943,12 @@ class OLPIndexer:
         return written
 
     def _index_protocol_events(self) -> dict[str, Any]:
+        # In the compact/core ledger, OLPToPoolTransfer is emitted by the
+        # configured Variational Oracle. Supplying the address alongside the
+        # event topic lets archive RPCs use both indexes instead of searching
+        # every contract for the same signature. Full mode also reads events
+        # emitted by Settlement Pools, so it must remain topic-only.
+        source_address = protocol_event_source_address(self.settings)
         topics = (
             [OLP_TO_POOL_TOPIC]
             if self.settings.olp_data_scope == "core"
@@ -1014,7 +1027,7 @@ class OLPIndexer:
                 if session.scalar(select(SettlementPoolParty.id).where(SettlementPoolParty.pool_address == pool, SettlementPoolParty.party_address == party)) is None:
                     session.add(SettlementPoolParty(id=_id("party", pool, party), pool_address=pool, party_address=party, source="other_party_added", first_seen_block=block_number, first_seen_tx=tx_hash, first_seen_at=timestamp))
             return True
-        result = self._scan("protocol_events", None, [[*topics]], process)
+        result = self._scan("protocol_events", source_address, [[*topics]], process)
         if self.settings.olp_data_scope == "core":
             with Session(self.engine) as session:
                 checkpoint = session.scalar(
