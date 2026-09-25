@@ -19,6 +19,22 @@ case "$job" in
         # an independent limit so the conservative systemd default for the
         # other log jobs does not silently override the deployment setting.
         max_chunks="${OLP_PROTOCOL_LOG_MAX_CHUNKS_PER_STREAM:-${OLP_LOG_MAX_CHUNKS_PER_STREAM:-24}}"
+        set +e
+        output=$($compose --profile jobs run --rm \
+          --name "carryscope-job-$job" \
+          -e "OLP_LOG_MAX_CHUNKS_PER_STREAM=$max_chunks" \
+          collector carryscope olp "$olp_job" 2>&1)
+        result=$?
+        set -e
+        printf '%s\n' "$output"
+        [ "$result" -eq 0 ] || exit "$result"
+        if printf '%s\n' "$output" | grep -q '"status": "CAUGHT_UP"'; then
+          # The normal ten-minute timer remains enabled. Once historical
+          # alignment is complete, retire only the temporary acceleration.
+          systemctl disable --now carryscope-olp-protocol-backfill.timer \
+            >/dev/null 2>&1 || true
+        fi
+        exit 0
       fi
       exec $compose --profile jobs run --rm \
         --name "carryscope-job-$job" \

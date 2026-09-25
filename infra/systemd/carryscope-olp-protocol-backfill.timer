@@ -1,0 +1,11 @@
+[Unit]
+Description=CarryScope accelerated OLP protocol-event backfill
+
+[Timer]
+OnCalendar=*-*-* *:0/3:05 UTC
+Persistent=true
+RandomizedDelaySec=2
+Unit=carryscope-job@olp-protocol-events.service
+
+[Install]
+WantedBy=timers.target
