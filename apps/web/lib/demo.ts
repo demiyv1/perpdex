@@ -67,10 +67,10 @@ export const methodology = [
     ],
   },
   {
-    title: "协议金库日余额口径",
-    body: "CarryScope 每日 00:00 UTC 对 Arbitrum 原生 USDC 合约调用 balanceOf(0x5e91…d645)，在 PostgreSQL 中追加一条不可修改的日快照。柱状图展示该钱包的 USDC 余额存量，并不是会计净收入；充值、转出、运营拨款或其他资金调度同样会改变余额。首次上线补抓显示真实 retrieved_at，不伪装成午夜链上状态。",
-    formula: "daily_wallet_balance_usdc = USDC.balanceOf(protocol_wallet) ÷ 10⁶",
-    tags: ["DAILY 00:00 UTC", "APPEND-ONLY", "WALLET BALANCE", "NOT ACCOUNTING PROFIT"],
+    title: "协议金库收入口径",
+    body: "CarryScope 在每日 UTC 0 点日界后读取 0x5e91…d645 的 Arbitrum 原生 USDC 余额，并追加不可修改的 PostgreSQL 日快照。“协议金库收入”按 max(当日余额 − 前一日余额, 0) 计算，是用于趋势观察的实验口径；充值、运营拨款和其他调拨同样可能形成正向余额变化，因此不是经审计的会计收入。",
+    formula: "experimental_treasury_income = max(balance_today - balance_previous_day, 0)",
+    tags: ["UTC DAY BOUNDARY", "APPEND-ONLY", "EXPERIMENTAL", "NOT AUDITED REVENUE"],
     sources: [
       { label: "Arbiscan · Protocol Wallet", href: "https://arbiscan.io/address/0x5e91b40467fb8902c46a7b6cb90482363188d645" },
       { label: "Arbiscan · Native USDC", href: "https://arbiscan.io/token/0xaf88d065e77c8cc2239327c5edb3a432268e5831" },
@@ -78,7 +78,7 @@ export const methodology = [
   },
   {
     title: "Variational 价值捕获口径",
-    body: "Variational 最新公开说法是：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细执行规则将在 TGE 前公布。CarryScope 使用与平台总览“协议金库每日余额”完全相同的 UTC 日快照，以每日正向 USDC 余额增量的 100% 作为实验参考。金库增量可能来自充值、调拨或其他资金流，因此不等于已确认协议收入或已执行回购。7D/30D 年化参考额只在对应连续窗口完整时计算，公式为窗口增量总额 ÷ 窗口天数 × 365。",
+    body: "Variational 最新公开说法是：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细执行规则将在 TGE 前公布。CarryScope 使用与平台总览“协议金库收入”完全相同的 UTC 日快照实验口径。金库增量可能来自充值、调拨或其他资金流，因此不等于经审计收入或已执行回购。7D/30D 年化参考额只在对应连续窗口完整时计算；每 1B 成交额收入使用同日 Perp 与 Swap 成交额之和作为分母。",
     formula: "experimental_reference = max(daily_treasury_balance_change, 0) × 100%",
     tags: ["EXPERIMENTAL", "SAME DAILY VAULT SNAPSHOT", "NOT REVENUE", "NOT EXECUTED BUYBACK"],
     sources: [

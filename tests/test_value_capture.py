@@ -152,6 +152,8 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
     assert Decimal(point["swap_volume"]) == Decimal("250000000")
     assert Decimal(point["daily_treasury_increase"]) == Decimal("600")
     assert Decimal(point["reference_buyback"]) == Decimal("600")
+    assert Decimal(point["treasury_income"]) == Decimal("600")
+    assert Decimal(point["income_per_billion"]) == Decimal("600")
     assert "perp_reference_capture" not in point
     assert "swap_reference_capture" not in point
     assert result["variational_business"]["reference_rate"] == "1.00"

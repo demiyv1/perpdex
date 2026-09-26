@@ -50,8 +50,8 @@ VARIATIONAL_REFERENCE_RATE = Decimal("1.00")
 VARIATIONAL_REFERENCE_BASIS = "POSITIVE_DAILY_TREASURY_INCREASE_X_100_PERCENT"
 VARIATIONAL_REFERENCE_NOTE = (
     "Variational 已宣布 TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR；"
-    "当前序列以协议金库每日正向 USDC 余额增量的 100% 作为实验参考；"
-    "余额变化不等于已确认收入，也不代表已执行回购"
+    "‘协议金库收入’按每日正向 USDC 余额增量计算，属于实验口径；"
+    "充值和调拨也会改变余额，因此不等于经审计收入或已执行回购"
 )
 
 
@@ -235,12 +235,23 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 )
                 perp_volume = subtotals.get("perp_volume_24h_usd")
                 swap_volume = subtotals.get("swap_volume_24h_usd")
+                business_volume = None
+                if perp_volume is not None and swap_volume is not None:
+                    business_volume = str(Decimal(str(perp_volume)) + Decimal(str(swap_volume)))
                 variational_business_series.append(
                     {
                         "day": day,
                         "perp_volume": str(perp_volume) if perp_volume is not None else None,
                         "swap_volume": str(swap_volume) if swap_volume is not None else None,
+                        # Compatibility: reference_buyback remains while the treasury page
+                        # adopts the reader-facing "protocol treasury income" label.
                         "reference_buyback": amount,
+                        "treasury_income": amount,
+                        "income_per_billion": per_billion(
+                            amount,
+                            business_volume,
+                            aligned=business_volume is not None,
+                        ),
                         "treasury_change": treasury_change,
                         "daily_treasury_increase": treasury_increase,
                         "coverage": (
@@ -258,14 +269,18 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
         cumulative_since = first_capture_day
         cumulative_basis = "COMPLETE_CAPTURED_UTC_DAYS_ONLY"
         if platform == "variational":
-            observed = [row for row in series if row["capture"] is not None]
+            observed: list[tuple[str, str]] = []
+            for row in series:
+                capture_value = row.get("capture")
+                if isinstance(capture_value, str):
+                    observed.append((str(row["day"]), capture_value))
             cumulative_buyback = (
-                str(sum((Decimal(row["capture"]) for row in observed), Decimal(0)))
+                str(sum((Decimal(capture) for _, capture in observed), Decimal(0)))
                 if observed
                 else None
             )
             cumulative_days = len(observed)
-            cumulative_since = observed[0]["day"] if observed else None
+            cumulative_since = observed[0][0] if observed else None
             cumulative_basis = "SUM_OF_DAILY_POSITIVE_TREASURY_INCREASE_100_PERCENT_VALUES"
         platforms.append(
             {
@@ -308,5 +323,5 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             "business_value_basis": "VOLUME_ONLY_NO_BUYBACK_ALLOCATION",
             "series": variational_business_series,
         },
-        "methodology_version": "value-capture-daily-v7",
+        "methodology_version": "value-capture-daily-v8",
     }

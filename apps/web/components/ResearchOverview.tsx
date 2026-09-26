@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLanguage } from "./Language";
 import { MetricCard, Panel, StatusBadge } from "./UI";
-import { ProtocolVaultChart, type ProtocolVaultPoint } from "./ProtocolVaultChart";
+import { ProtocolTreasuryIncomeChart, type ProtocolVaultPoint } from "./ProtocolVaultChart";
 import { PlatformMetricCharts, type PlatformMetricPoint } from "./PlatformMetricCharts";
 import { cachedApiFetch } from "@/lib/api-cache";
 
@@ -311,10 +311,10 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
         </> : <div className="empty-state"><strong>{pick("等待首个 UTC 日快照", "Waiting for the first UTC daily snapshot")}</strong><p>NO_DAILY_PLATFORM_SNAPSHOT</p></div>}
       </Panel>
 
-      <Panel title={pick("协议金库每日余额", "Protocol vault daily balance")} sub={pick("Arbitrum 原生 USDC · UTC 日快照", "Arbitrum native USDC · UTC daily snapshots")} className="protocol-vault-panel">
+      <Panel title={pick("协议金库收入", "Protocol treasury income")} sub={pick("每日正向 USDC 余额增量 · UTC 0 点日界", "Positive daily USDC balance change · UTC day boundary")} className="protocol-vault-panel">
         {snapshot?.protocolVault.series.length ? <>
-          <ProtocolVaultChart points={snapshot.protocolVault.series} />
-          <p className="protocol-vault-disclaimer">{pick("柱状图展示钱包 USDC 余额存量，不代表收入、利润或回购额。充值、转出或资金调拨也会改变余额。", "The bars show wallet USDC balance, not revenue, profit or buybacks; deposits, withdrawals and treasury transfers also change it.")}</p>
+          <ProtocolTreasuryIncomeChart points={snapshot.protocolVault.series} />
+          <p className="protocol-vault-disclaimer">{pick("实验口径：每日收入 = max(当日金库余额 − 前一日金库余额, 0)。充值、调拨等同样会增加余额，因此该指标不是经审计的会计收入。", "Experimental basis: daily income = max(current treasury balance − prior-day balance, 0). Deposits and transfers can also increase the balance, so this is not audited accounting revenue.")}</p>
         </> : <div className="empty-state"><strong>{pick("等待首个 UTC 日快照", "Waiting for the first UTC daily snapshot")}</strong><p>NO_DAILY_SNAPSHOT</p></div>}
       </Panel>
 

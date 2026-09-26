@@ -814,7 +814,7 @@ class OLPIndexer:
                         ),
                         {"payload": payload, "cutoff": cutoff},
                     )
-                    total_rows += int(result.rowcount or 0)
+                    total_rows += int(cast(Any, result).rowcount or 0)
                 session.execute(
                     text("ALTER TABLE clearing_events ENABLE TRIGGER clearing_events_immutable")
                 )

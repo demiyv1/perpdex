@@ -91,27 +91,36 @@ export function VariationalBusinessTrend({ data }: { data: VariationalBusinessDa
   const points = data?.series ?? [];
   const perpVolume = points.map(point => numberOrNull(point.perp_volume));
   const swapVolume = points.map(point => numberOrNull(point.swap_volume));
-  const referenceBuyback = points.map(point => numberOrNull(point.reference_buyback));
+  const treasuryIncome = points.map(point => numberOrNull(point.treasury_income ?? point.reference_buyback));
+  const incomePerBillion = points.map(point => numberOrNull(point.income_per_billion));
   const volumes = [...perpVolume, ...swapVolume].filter((value): value is number => value != null);
-  const captures = referenceBuyback.filter((value): value is number => value != null);
+  const incomes = treasuryIncome.filter((value): value is number => value != null);
+  const normalized = incomePerBillion.filter((value): value is number => value != null);
   const maxVolume = Math.max(1, ...volumes);
-  const maxCapture = Math.max(1, ...captures);
-  const height = 300, left = 58, right = width - 58, top = 22, bottom = height - 38;
+  const maxIncome = Math.max(1, ...incomes);
+  const maxNormalized = Math.max(1, ...normalized);
+  const height = 320, left = 58, right = width - 102, top = 30, bottom = height - 38;
   const x = (index: number) => left + index * ((right - left) / Math.max(1, points.length - 1));
   const yVolume = (value: number) => bottom - value / maxVolume * (bottom - top);
-  const yCapture = (value: number) => bottom - value / maxCapture * (bottom - top);
+  const yIncome = (value: number) => bottom - value / maxIncome * (bottom - top);
+  const yNormalized = (value: number) => bottom - value / maxNormalized * (bottom - top);
   const series = [
-    { key: "perp-volume", label: pick("Perp 成交额", "Perp volume"), values: perpVolume, color: "#77a8ff", y: yVolume, dash: undefined },
-    { key: "swap-volume", label: pick("Swap 成交额", "Swap volume"), values: swapVolume, color: "#58cfc1", y: yVolume, dash: undefined },
-    { key: "reference-buyback", label: pick("正向金库日增量（100%实验参考）", "Positive daily treasury increase (100% experimental)"), values: referenceBuyback, color: "#d58fff", y: yCapture, dash: "7 5" },
+    { key: "perp-volume", label: pick("Perp 成交额 · USD", "Perp volume · USD"), values: perpVolume, color: "#77a8ff", y: yVolume, dash: undefined },
+    { key: "swap-volume", label: pick("Swap 成交额 · USD", "Swap volume · USD"), values: swapVolume, color: "#58cfc1", y: yVolume, dash: undefined },
+    { key: "treasury-income", label: pick("金库新增收入 · USDC", "Treasury income · USDC"), values: treasuryIncome, color: "#d58fff", y: yIncome, dash: "7 5" },
+    { key: "income-per-billion", label: pick("每 1B 成交额收入 · USDC", "Income per USD 1B traded · USDC"), values: incomePerBillion, color: "#f4bc69", y: yNormalized, dash: "2 5" },
   ];
   return <div ref={ref} className="value-comparison-chart">
     <div className="value-comparison-legend">{series.map(row => <span key={row.key}><i style={{ background: row.color }} />{row.label}</span>)}</div>
-    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={pick("Variational Perp 与 Swap 每日成交额，以及正向金库日增量的 100% 实验参考值", "Variational daily Perp and Swap volume with the 100% experimental positive treasury-increase reference")}>
-      {[0, .5, 1].map(step => <g key={step}><line x1={left} x2={right} y1={bottom - step * (bottom - top)} y2={bottom - step * (bottom - top)} stroke="#343944" strokeDasharray="3 6" /><text x={left - 8} y={bottom - step * (bottom - top) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(maxVolume * step)}</text><text x={right + 8} y={bottom - step * (bottom - top) + 4} textAnchor="start" fill="#8f99aa" fontSize="10">{compact(maxCapture * step)}</text></g>)}
+    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={pick("Variational Perp 与 Swap 成交额、协议金库新增收入和每 10 亿美元成交额收入的 90 天曲线", "90-day Variational Perp and Swap volume, protocol treasury income, and income per USD 1B traded")}>
+      <text x={left} y={14} fill="#77a8ff" fontSize="9">{pick("左轴：成交额 USD", "Left: volume USD")}</text>
+      <text x={right} y={14} textAnchor="end" fill="#d58fff" fontSize="9">{pick("右轴：收入 USDC", "Right: income USDC")}</text>
+      <text x={width - 4} y={14} textAnchor="end" fill="#f4bc69" fontSize="9">{pick("外轴：USDC / 1B", "Outer: USDC / 1B")}</text>
+      {[0, .5, 1].map(step => <g key={step}><line x1={left} x2={right} y1={bottom - step * (bottom - top)} y2={bottom - step * (bottom - top)} stroke="#343944" strokeDasharray="3 6" /><text x={left - 8} y={bottom - step * (bottom - top) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(maxVolume * step)}</text><text x={right + 7} y={bottom - step * (bottom - top) + 4} textAnchor="start" fill="#d58fff" fontSize="9">{compact(maxIncome * step)}</text><text x={width - 4} y={bottom - step * (bottom - top) + 4} textAnchor="end" fill="#f4bc69" fontSize="9">{compact(maxNormalized * step)}</text></g>)}
       {series.map(row => <path key={row.key} d={path(row.values, x, row.y)} fill="none" stroke={row.color} strokeWidth="2.2" strokeDasharray={row.dash} strokeLinecap="round" strokeLinejoin="round" />)}
+      {series.flatMap(row => row.values.map((value, index) => value == null ? null : <circle key={`${row.key}-${points[index]?.day}`} cx={x(index)} cy={row.y(value)} r="2" fill={row.color}><title>{points[index]?.day} · {row.label}: {value.toLocaleString()}</title></circle>))}
       {indexes(points.length).map(index => <text key={index} x={x(index)} y={height - 9} textAnchor="middle" fill="#8f99aa" fontSize="10">{points[index]?.day.slice(5)}</text>)}
-      {!volumes.length && !captures.length && <text x={width / 2} y={height / 2} textAnchor="middle" fill="#8f99aa" fontSize="13">{pick("等待 Variational 业务分拆日快照", "Awaiting Variational business-split daily snapshots")}</text>}
+      {!volumes.length && !incomes.length && !normalized.length && <text x={width / 2} y={height / 2} textAnchor="middle" fill="#8f99aa" fontSize="13">{pick("等待 Variational 业务分拆与金库日快照", "Awaiting Variational business-split and treasury daily snapshots")}</text>}
     </svg>
   </div>;
 }
