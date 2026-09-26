@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     data_mode: Literal["fixture", "live"] = "fixture"
     carryscope_domain: str = "localhost"
     database_url: str = "sqlite+pysqlite:///:memory:"
+    database_migrator_url: str = "sqlite+pysqlite:///:memory:"
     database_ingest_url: str = "sqlite+pysqlite:///:memory:"
     database_compute_url: str = "sqlite+pysqlite:///:memory:"
     variational_market_schema_verified: bool = False

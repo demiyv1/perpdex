@@ -2372,9 +2372,13 @@ class OLPIndexer:
 def run_olp_job(settings: Settings, job: str) -> dict[str, Any]:
     indexer = OLPIndexer(
         settings,
-        database_url=settings.database_compute_url
-        if job == "aggregate"
-        else settings.database_ingest_url,
+        database_url=(
+            settings.database_compute_url
+            if job == "aggregate"
+            else settings.database_migrator_url
+            if job == "repair-timestamps"
+            else settings.database_ingest_url
+        ),
     )
     try:
         return indexer.run(job)
