@@ -194,6 +194,10 @@ td { padding: 14px; border-top: 1px solid var(--line-soft); color: #b7c7d1; vert
 tbody tr { transition: background .15s; } tbody tr:hover { background: rgba(52,196,221,.035); }
 td strong { display: block; color: var(--text); font-size: 12px; } td small { display: block; margin-top: 5px; color: #688093; font-size: 9px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.olp-full-address { white-space: nowrap; }
+.olp-address-list { min-width: 360px; }
+.olp-address-list span { display: block; white-space: nowrap; }
+.olp-address-list span + span { margin-top: 4px; }
 .evidence-link { color: var(--cyan); font-size: 10px; white-space: nowrap; }.evidence-link span { margin-left: 3px; }
 
 .listing-stats { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); margin-bottom: 16px; background: var(--panel); }
