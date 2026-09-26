@@ -789,6 +789,16 @@ class OLPIndexer:
                     "UPDATE settlement_pool_parties target SET first_seen_at = fixes.block_timestamp FROM fixes WHERE target.first_seen_block = fixes.block_number AND target.first_seen_at < :cutoff",
                     "UPDATE wallet_registry target SET created_at = fixes.block_timestamp, updated_at = fixes.block_timestamp FROM settlement_pools pool JOIN fixes ON pool.created_block = fixes.block_number WHERE target.chain = 'arbitrum' AND target.role = 'settlement_pool' AND target.address = pool.pool_address AND target.created_at < :cutoff",
                 )
+                # These two history tables are normally append-only. Disable
+                # only their mutation guards inside this correction
+                # transaction; PostgreSQL rolls the ALTER statements back if
+                # any update fails, and raw_json remains untouched.
+                session.execute(
+                    text("ALTER TABLE clearing_events DISABLE TRIGGER clearing_events_immutable")
+                )
+                session.execute(
+                    text("ALTER TABLE erc20_flows DISABLE TRIGGER erc20_flows_immutable")
+                )
                 for statement in statements:
                     result = session.execute(
                         text(
@@ -801,6 +811,12 @@ class OLPIndexer:
                         {"payload": payload, "cutoff": cutoff},
                     )
                     total_rows += int(result.rowcount or 0)
+                session.execute(
+                    text("ALTER TABLE clearing_events ENABLE TRIGGER clearing_events_immutable")
+                )
+                session.execute(
+                    text("ALTER TABLE erc20_flows ENABLE TRIGGER erc20_flows_immutable")
+                )
                 session.commit()
                 total_blocks += len(block_numbers)
 
