@@ -1184,6 +1184,9 @@ class OLPIndexer:
     def _record_transfer(self, session: Session, log: dict[str, Any], timestamp: datetime) -> bool:
         tx_hash = str(log["transactionHash"]).lower()
         log_index = int(str(log["logIndex"]), 16)
+        block_number = int(str(log["blockNumber"]), 16)
+        if timestamp < MIN_VALID_BLOCK_TIME or timestamp > datetime.now(UTC) + timedelta(days=1):
+            timestamp = _block_time(self._block(block_number))
         existing = session.scalar(
             select(ERC20Flow).where(
                 ERC20Flow.chain_id == self.settings.arbitrum_chain_id,
@@ -1197,7 +1200,7 @@ class OLPIndexer:
         row = ERC20Flow(
             id=_id("flow", tx_hash, log_index),
             chain_id=self.settings.arbitrum_chain_id,
-            block_number=int(str(log["blockNumber"]), 16),
+            block_number=block_number,
             block_hash=str(log["blockHash"]).lower(),
             block_timestamp=timestamp,
             tx_hash=tx_hash,
