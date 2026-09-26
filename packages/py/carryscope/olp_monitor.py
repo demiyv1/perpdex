@@ -1920,9 +1920,21 @@ class OLPReader:
         )
         return next((row for row in rows if row["pool_address"] == address), None)
 
-    def settlements(self) -> list[dict[str, Any]]:
+    def settlements(self, event_type: str | None = None) -> list[dict[str, Any]]:
+        allowed_event_types = {"pool_created", "olp_to_pool_transfer"}
+        if event_type is not None and event_type not in allowed_event_types:
+            raise ValueError("unsupported core-ledger event type")
         with Session(self.engine) as session:
-            rows = list(session.scalars(select(ClearingEvent).where(ClearingEvent.event_type.in_(["pool_created", "olp_to_pool_transfer"])).order_by(ClearingEvent.block_timestamp.desc()).limit(500)))
+            statement = select(ClearingEvent).where(
+                ClearingEvent.event_type.in_(allowed_event_types)
+            )
+            if event_type is not None:
+                statement = statement.where(ClearingEvent.event_type == event_type)
+            rows = list(
+                session.scalars(
+                    statement.order_by(ClearingEvent.block_timestamp.desc()).limit(500)
+                )
+            )
             reconciliation_rows = list(
                 session.scalars(
                     select(OLPReconciliationResult).where(
@@ -1933,7 +1945,7 @@ class OLPReader:
                 )
             ) if rows else []
         reconciliations = {row.clearing_event_id: row for row in reconciliation_rows}
-        return [{"timestamp": row.block_timestamp, "event_type": row.event_type, "pool_address": row.pool_address, "tx_hash": row.tx_hash, "party_one": row.party_one, "party_two": row.party_two, "party_one_amount": decimal_string(row.party_one_amount), "party_two_amount": decimal_string(row.party_two_amount), "reconciled": reconciliations[row.id].status == "PASS" if row.id in reconciliations else row.reconciled, "reconciliation_path": reconciliations[row.id].reconciliation_path if row.id in reconciliations else None, "reconciliation_version": reconciliations[row.id].calculation_version if row.id in reconciliations else None, "rfq_uuid_string": row.rfq_uuid_string, "parent_quote_uuid_string": row.parent_quote_uuid_string} for row in rows]
+        return [{"timestamp": row.block_timestamp, "event_type": row.event_type, "pool_address": row.pool_address, "tx_hash": row.tx_hash, "party_one": row.party_one, "party_two": row.party_two, "party_one_amount": decimal_string(row.party_one_amount), "party_two_amount": decimal_string(row.party_two_amount), "reconciled": reconciliations[row.id].status == "PASS" if row.id in reconciliations else row.reconciled, "reconciliation_path": reconciliations[row.id].reconciliation_path if row.id in reconciliations else None, "reconciliation_version": reconciliations[row.id].calculation_version if row.id in reconciliations else None, "pool_uuid_string": row.pool_uuid_string, "rfq_uuid_string": row.rfq_uuid_string, "parent_quote_uuid_string": row.parent_quote_uuid_string} for row in rows]
 
     def risk_markets(self) -> list[dict[str, Any]]:
         with Session(self.engine) as session:

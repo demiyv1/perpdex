@@ -1246,9 +1246,13 @@ def olp_pool_detail(address: str) -> JSONResponse:
 
 
 @api_get("/api/v1/olp/settlements", tags=["olp"])
-def olp_settlements(cursor: str | None = None, limit: int = Query(50, ge=1, le=100)) -> JSONResponse:
+def olp_settlements(
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    event_type: Literal["pool_created", "olp_to_pool_transfer"] | None = None,
+) -> JSONResponse:
     reader = _olp_reader()
-    rows = reader.settlements() if reader else []
+    rows = reader.settlements(event_type) if reader else []
     return api_response(paginate(rows, cursor, limit), sample_size=len(rows), cache_seconds=60)
 
 

@@ -88,6 +88,9 @@ def test_olp_monitor_is_read_only_and_explicitly_backfilling_in_fixture_mode() -
     )
     assert "/api/v1/olp/loss-refund" not in client.get("/openapi.json").json()["paths"]
     assert client.post("/api/v1/olp/overview").status_code == 405
+    assert client.get("/api/v1/olp/settlements", params={"event_type": "pool_created"}).status_code == 200
+    assert client.get("/api/v1/olp/settlements", params={"event_type": "olp_to_pool_transfer"}).status_code == 200
+    assert client.get("/api/v1/olp/settlements", params={"event_type": "unknown"}).status_code == 422
 
 
 def test_head_options_and_parameter_bounds() -> None:
