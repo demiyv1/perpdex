@@ -327,10 +327,10 @@ def test_log_block_timestamp_avoids_redundant_block_requests() -> None:
 
 
 def test_tvl_and_oi_formulas() -> None:
-    metrics = tvl_metrics(Decimal("150"), Decimal("50"), Decimal("201"))
-    assert metrics["verified_tvl"] == Decimal("200")
-    assert metrics["difference"] == Decimal("-1")
-    assert metrics["verification_match"] == Decimal("1") - Decimal("1") / Decimal("201")
+    metrics = tvl_metrics(Decimal("150"), Decimal("201"))
+    assert metrics["verified_tvl"] == Decimal("150")
+    assert metrics["difference"] == Decimal("-51")
+    assert metrics["verification_match"] == Decimal("1") - Decimal("51") / Decimal("201")
 
     exposure = risk_metrics(Decimal("120"), Decimal("80"))
     assert exposure["net_user_exposure"] == Decimal("40")

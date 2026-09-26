@@ -44,7 +44,7 @@ USDC_DECIMALS = 6
 USDC_SCALE = Decimal(10) ** USDC_DECIMALS
 PARSER_VERSION = "olp-chain-v1"
 CORE_LEDGER_PARSER_VERSION = "olp-core-ledger-v1"
-CALCULATION_VERSION = "olp-monitor-p0-v3"
+CALCULATION_VERSION = "olp-monitor-p0-v4"
 RECONCILIATION_VERSION = "olp-transfer-reconciliation-v2"
 
 POOL_CREATED_TOPIC = "0x0b33722ea9d97f05fb7128e0987e4060c182350308a3d0a19f8ec53512fe1493"
@@ -166,8 +166,13 @@ def reconcile_olp_transfers(
     }
 
 
-def tvl_metrics(settlement_pool_tvl: Decimal, core_olp_vault: Decimal, official_tvl: Decimal | None) -> dict[str, Decimal | None]:
-    verified = settlement_pool_tvl + core_olp_vault
+def tvl_metrics(
+    settlement_pool_tvl: Decimal, official_tvl: Decimal | None
+) -> dict[str, Decimal | None]:
+    # Variational's public TVL is compared directly with capital held in
+    # Settlement Pools. The Core OLP Vault is reported separately and must not
+    # be added to either side of this verification.
+    verified = settlement_pool_tvl
     if official_tvl is None or official_tvl == 0:
         return {"verified_tvl": verified, "difference": None, "difference_pct": None, "verification_match": None}
     difference = verified - official_tvl
@@ -535,7 +540,10 @@ def _serializable_log(log: dict[str, Any]) -> dict[str, Any]:
 def _metric_value(session: Session, key: str) -> OLPMetricSnapshot | None:
     return session.scalar(
         select(OLPMetricSnapshot)
-        .where(OLPMetricSnapshot.metric_key == key)
+        .where(
+            OLPMetricSnapshot.metric_key == key,
+            OLPMetricSnapshot.calculation_version == CALCULATION_VERSION,
+        )
         .order_by(
             OLPMetricSnapshot.timestamp.desc(),
             OLPMetricSnapshot.calculation_version.desc(),
@@ -1529,12 +1537,11 @@ class OLPIndexer:
             wallet_rows = list(session.scalars(select(WalletBalanceSnapshot).where(WalletBalanceSnapshot.block_number == run.block_number)))
             wallets = {row.role: row.usdc_balance for row in wallet_rows}
             core = wallets.get("core_olp")
-            loss = wallets.get("loss_refund")
-            if core is None or loss is None:
+            if core is None:
                 return {"job": "aggregate", "status": "BLOCKED", "reason": "WALLET_SNAPSHOT_INCOMPLETE"}
             official_rows = list(session.scalars(select(VariationalStatsSnapshot).where(VariationalStatsSnapshot.timestamp >= run.captured_at - timedelta(seconds=120), VariationalStatsSnapshot.timestamp <= run.captured_at + timedelta(seconds=120)).order_by(VariationalStatsSnapshot.timestamp.desc())))
             official = min(official_rows, key=lambda item: abs((item.timestamp - run.captured_at).total_seconds())) if official_rows else None
-            tvl = tvl_metrics(run.total_usdc, core, official.official_tvl if official else None)
+            tvl = tvl_metrics(run.total_usdc, official.official_tvl if official else None)
             now = run.captured_at
             cutoff = now - timedelta(hours=24)
             checkpoints = {
@@ -1573,7 +1580,6 @@ class OLPIndexer:
                 if returns_ready
                 else None
             )
-            loss_address = normalize_address(self.settings.loss_refund_pool_address)
             olp_events = (
                 list(
                     session.scalars(
@@ -1621,30 +1627,6 @@ class OLPIndexer:
                 if protocol_ready
                 else None
             )
-            loss_injections = (
-                sum(
-                    (
-                        row.party_one_amount or Decimal(0)
-                        for row in olp_events
-                        if row.party_one == loss_address
-                    ),
-                    Decimal(0),
-                )
-                if protocol_ready
-                else None
-            )
-            other_injections = (
-                sum(
-                    (
-                        row.party_one_amount or Decimal(0)
-                        for row in olp_events
-                        if row.party_one not in {core_address, loss_address}
-                    ),
-                    Decimal(0),
-                )
-                if protocol_ready
-                else None
-            )
             wallet_history = list(session.scalars(select(WalletBalanceSnapshot).where(WalletBalanceSnapshot.wallet_address == core_address, WalletBalanceSnapshot.timestamp <= now).order_by(WalletBalanceSnapshot.timestamp.desc())))
             def prior_balance(hours: int) -> Decimal | None:
                 target = now - timedelta(hours=hours)
@@ -1655,27 +1637,14 @@ class OLPIndexer:
             metric_values: dict[str, tuple[Decimal | None, str, dict[str, Any]]] = {
                 "settlement_pool_tvl": (run.total_usdc, "ONCHAIN_VERIFIED", {"snapshot_run_id": run.id}),
                 "core_olp_vault": (core, "ONCHAIN_VERIFIED", {"block_number": run.block_number}),
-                "onchain_verified_tvl": (cast(Decimal, tvl["verified_tvl"]), "DERIVED", {"formula": "settlement_pool_tvl + core_olp_vault"}),
+                "onchain_verified_tvl": (cast(Decimal, tvl["verified_tvl"]), "ONCHAIN_VERIFIED", {"formula": "settlement_pool_tvl", "excludes": ["core_olp_vault"]}),
                 "official_tvl": (official.official_tvl if official else None, "OFFICIAL_API", {"na_reason": None if official else "TIME_SKEW"}),
                 "tvl_difference": (tvl["difference"], "DERIVED", {"na_reason": None if official else "TIME_SKEW"}),
                 "tvl_difference_pct": (tvl["difference_pct"], "DERIVED", {"na_reason": None if official else "TIME_SKEW"}),
                 "verification_match": (tvl["verification_match"], "DERIVED", {"na_reason": None if official else "TIME_SKEW"}),
-                "loss_refund_verified": (loss, "ONCHAIN_VERIFIED", {}),
-                "loss_refund_official": (official.loss_refund_pool_size if official else None, "OFFICIAL_API", {"na_reason": None if official else "TIME_SKEW"}),
-                "loss_refunded_24h": (official.loss_refunded_24h if official else None, "OFFICIAL_API", {"na_reason": None if official else "TIME_SKEW"}),
                 "core_olp_injection_24h": (injections, "ONCHAIN_VERIFIED", {"na_reason": None if protocol_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_stream": "protocol_events"}),
-                "loss_refund_to_pools_24h": (loss_injections, "ONCHAIN_VERIFIED", {"na_reason": None if protocol_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_stream": "protocol_events"}),
-                "other_source_to_pools_24h": (other_injections, "ONCHAIN_VERIFIED", {"na_reason": None if protocol_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_stream": "protocol_events"}),
                 "pool_to_core_olp_24h": (returns, "ONCHAIN_VERIFIED", {"na_reason": None if returns_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_stream": "pool_returns"}),
                 "net_pool_deployment_24h": (injections - returns if injections is not None and returns is not None else None, "DERIVED", {"formula": "core_to_pools - pools_to_core", "na_reason": None if protocol_ready and returns_ready else "HISTORICAL_BACKFILL_INCOMPLETE", "required_streams": ["protocol_events", "pool_returns"]}),
-                "counterparty_gross_deposit_24h": (
-                    None,
-                    "DERIVED",
-                    {
-                        "na_reason": "NOT_COLLECTED_IN_CORE_LEDGER",
-                        "data_scope": "OLP_CORE_LEDGER",
-                    },
-                ),
                 "core_olp_vault_change_24h": (core - core_24h if core_24h is not None else None, "DERIVED", {"na_reason": None if core_24h is not None else "INSUFFICIENT_HISTORY"}),
                 "core_olp_vault_change_7d": (core - core_7d if core_7d is not None else None, "DERIVED", {"na_reason": None if core_7d is not None else "INSUFFICIENT_HISTORY"}),
             }
@@ -1689,8 +1658,6 @@ class OLPIndexer:
                     session.add(OLPMetricSnapshot(id=_id("metric", key, now), metric_key=key, timestamp=now, value=value, block_number=run.block_number, source_classification=source, completeness="PASS" if value is not None else "PARTIAL", calculation_version=CALCULATION_VERSION, evidence=evidence))
             if official and tvl["difference"] != 0:
                 self._anomaly(session, "TVL_MISMATCH", "platform", expected=str(official.official_tvl), actual=str(tvl["verified_tvl"]), details={"difference": str(tvl["difference"]), "severity_policy": "INFORMATIONAL_BASELINE"})
-            if official and loss != official.loss_refund_pool_size:
-                self._anomaly(session, "LOSS_REFUND_MISMATCH", "loss_refund", expected=str(official.loss_refund_pool_size), actual=str(loss), details={"severity_policy": "INFORMATIONAL_BASELINE"})
             session.commit()
             history_ready = protocol_ready and returns_ready
             return {"job": "aggregate", "status": "COMPLETE" if history_ready else "PARTIAL", "timestamp": now.isoformat(), "metrics_written": len(metric_values), "history_streams_ready": history_ready}
@@ -1794,7 +1761,7 @@ class OLPReader:
         }
 
     def overview(self) -> dict[str, Any]:
-        keys = ["onchain_verified_tvl", "official_tvl", "tvl_difference", "tvl_difference_pct", "verification_match", "settlement_pool_tvl", "core_olp_vault", "core_olp_injection_24h", "loss_refund_to_pools_24h", "other_source_to_pools_24h", "pool_to_core_olp_24h", "net_pool_deployment_24h", "counterparty_gross_deposit_24h", "core_olp_vault_change_24h", "core_olp_vault_change_7d", "loss_refund_verified", "loss_refund_official", "loss_refunded_24h", "total_oi", "gross_implied_olp_exposure"]
+        keys = ["onchain_verified_tvl", "official_tvl", "tvl_difference", "tvl_difference_pct", "verification_match", "settlement_pool_tvl", "core_olp_vault", "core_olp_injection_24h", "pool_to_core_olp_24h", "net_pool_deployment_24h", "core_olp_vault_change_24h", "core_olp_vault_change_7d", "total_oi", "gross_implied_olp_exposure"]
         with Session(self.engine) as session:
             metrics = {key: _metric_value(session, key) for key in keys}
             checkpoints = list(session.scalars(select(OLPIndexerCheckpoint)))
@@ -1826,13 +1793,18 @@ class OLPReader:
         publication_ready = bool(required_checkpoints) and all(
             row.status == "CAUGHT_UP" for row in required_checkpoints
         ) and latest_run is not None and latest_run.status == "COMPLETE" and not warning_groups
-        data.update({"timestamp": latest, "data_scope": "OLP_CORE_LEDGER" if self.data_scope == "core" else "FULL_SETTLEMENT", "total_pools": int(pool_count), "active_pools_24h": active_pools, "new_pools_24h": int(new_pools), "atomic_settlements_24h": None if self.data_scope == "core" else 0, "publication_status": "READY_FOR_TEST_PUBLICATION" if publication_ready else "BACKFILLING"})
+        snapshot_pool_count = (
+            latest_run.expected_count
+            if latest_run is not None and latest_run.status == "COMPLETE"
+            else None
+        )
+        data.update({"timestamp": latest, "data_scope": "OLP_CORE_LEDGER" if self.data_scope == "core" else "FULL_SETTLEMENT", "total_pools": int(snapshot_pool_count if snapshot_pool_count is not None else pool_count), "discovered_pool_count": int(pool_count), "pending_pool_balance_count": max(0, int(pool_count) - int(snapshot_pool_count or 0)), "snapshot_block_number": latest_run.block_number if latest_run is not None else None, "active_pools_24h": active_pools, "new_pools_24h": int(new_pools), "publication_status": "READY_FOR_TEST_PUBLICATION" if publication_ready else "BACKFILLING"})
         return data
 
     def metric_history(self, keys: Sequence[str], days: int) -> list[dict[str, Any]]:
         cutoff = datetime.now(UTC) - timedelta(days=days)
         with Session(self.engine) as session:
-            rows = list(session.scalars(select(OLPMetricSnapshot).where(OLPMetricSnapshot.metric_key.in_(keys), OLPMetricSnapshot.timestamp >= cutoff).order_by(OLPMetricSnapshot.timestamp)))
+            rows = list(session.scalars(select(OLPMetricSnapshot).where(OLPMetricSnapshot.metric_key.in_(keys), OLPMetricSnapshot.calculation_version == CALCULATION_VERSION, OLPMetricSnapshot.timestamp >= cutoff).order_by(OLPMetricSnapshot.timestamp)))
         return [{"timestamp": row.timestamp, "metric_key": row.metric_key, "value": decimal_string(row.value), "block_number": row.block_number, "source_classification": row.source_classification, "completeness": row.completeness} for row in rows]
 
     def pool_page(
@@ -1932,7 +1904,7 @@ class OLPReader:
                 + (event.party_one_amount or Decimal(0))
             )
             last_activity[event.pool_address] = max(last_activity.get(event.pool_address, event.block_timestamp), event.block_timestamp)
-        rows = [{"pool_address": row.pool_address, "pool_uuid_decimal": decimal_string(row.pool_uuid_decimal), "pool_uuid_string": row.pool_uuid_string, "creator_address": row.creator_address, "counterparties": sorted(set(counterparties.get(row.pool_address, []))), "created_at": row.chain_created_at, "created_block": row.created_block, "current_usdc": decimal_string(balances[row.pool_address].usdc_balance) if row.pool_address in balances else None, "inflow_24h": decimal_string(inflow.get(row.pool_address, Decimal(0))), "outflow_24h": decimal_string(outflow.get(row.pool_address, Decimal(0))), "net_flow_24h": decimal_string(inflow.get(row.pool_address, Decimal(0)) - outflow.get(row.pool_address, Decimal(0))), "atomic_settlements_24h": None if self.data_scope == "core" else 0, "last_activity": last_activity.get(row.pool_address), "active": row.active, "creation_rfq_uuid_string": row.creation_rfq_uuid_string, "creation_parent_quote_uuid_string": row.creation_parent_quote_uuid_string} for row in pools]
+        rows = [{"pool_address": row.pool_address, "pool_uuid_decimal": decimal_string(row.pool_uuid_decimal), "pool_uuid_string": row.pool_uuid_string, "creator_address": row.creator_address, "counterparties": sorted(set(counterparties.get(row.pool_address, []))), "created_at": row.chain_created_at, "created_block": row.created_block, "current_usdc": decimal_string(balances[row.pool_address].usdc_balance) if row.pool_address in balances else None, "inflow_24h": decimal_string(inflow.get(row.pool_address, Decimal(0))), "outflow_24h": decimal_string(outflow.get(row.pool_address, Decimal(0))), "net_flow_24h": decimal_string(inflow.get(row.pool_address, Decimal(0)) - outflow.get(row.pool_address, Decimal(0))), "last_activity": last_activity.get(row.pool_address), "active": row.active, "creation_rfq_uuid_string": row.creation_rfq_uuid_string, "creation_parent_quote_uuid_string": row.creation_parent_quote_uuid_string} for row in pools]
         if sort == "activity":
             rows.sort(
                 key=lambda row: str(row.get("last_activity") or ""), reverse=True
@@ -1978,7 +1950,7 @@ class OLPReader:
 
     def anomalies(self) -> list[dict[str, Any]]:
         with Session(self.engine) as session:
-            rows = list(session.scalars(select(OLPAnomaly).order_by(OLPAnomaly.resolved, OLPAnomaly.timestamp.desc()).limit(500)))
+            rows = list(session.scalars(select(OLPAnomaly).where(OLPAnomaly.type != "LOSS_REFUND_MISMATCH").order_by(OLPAnomaly.resolved, OLPAnomaly.timestamp.desc()).limit(500)))
         return [{"timestamp": row.timestamp, "severity": row.severity, "type": row.type, "entity": row.entity, "expected": row.expected, "actual": row.actual, "tx_hash": row.tx_hash, "details": row.details, "resolved": row.resolved} for row in rows]
 
     def health(self) -> dict[str, Any]:

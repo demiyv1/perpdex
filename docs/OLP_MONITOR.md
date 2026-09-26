@@ -61,6 +61,9 @@ Multicall 子批失败都会把整轮标为 `INCOMPLETE`，不会发布部分 TV
 全量 Pool balance 固定为每小时一次；快照先批量读取链上余额，再一次性预载
 `pool_current_balances`，只有余额变化时才追加历史并更新 current 行，避免每轮
 18.8 万次逐行查询和无变化写入。
+公开 TVL、Core OLP、官方 TVL 与 Pool 数量统一引用同一轮完整 Pool 快照的
+`captured_at`、区块号和 expected count。快照完成后新发现的 Pool 只计入
+`pending_pool_balance_count`，不会提前混入旧时点的 TVL 或快照 Pool 数。
 
 生产 systemd 频率：PoolCreated 每分钟；`protocol_events` 每 10 分钟；
 `pool_returns` 与它错开 5 分钟；reconcile 每五分钟；wallet/Pool 每小时；官方
@@ -68,16 +71,16 @@ stats 每分钟；完整 listing 历史和聚合每小时。单轮日志最多�
 
 ## 数据口径
 
-- Verified TVL = 所有已发现 Settlement Pool 原生 USDC + Core OLP Vault USDC。
-- Loss Refund、Treasury、hedging wallet 不进入 Verified TVL。
+- Verified TVL = 同一完整快照中所有已发现 Settlement Pool 的原生 USDC 余额之和。
+- Core OLP Vault 作为独立链上余额展示，不进入 Verified TVL；Treasury 与 hedging wallet 同样不进入该口径。
 - Net Pool Deployment = Core OLP → Pools - Pools → Core OLP；它不是盈亏。
 - Implied OLP Exposure = Short OI - Long OI；它不是可观察的外部对冲仓位。
 - Vault / Gross Implied Exposure 只用于研究语境，不是偿付率或资本充足率。
 - EVM hedging wallet 标签来自 DefiLlama，可信度 `medium`，显示为
   `Identified Hedging Wallet`，不得称作官方 Variational 钱包。
 - `DepositedAtomic`、`BatchDepositedAtomic`、普通 Deposit/Withdrawal、
-  `OtherPartyAdded` 与 counterparty receipt flows 不属于 Core Ledger 保存范围。
-  Atomic/Counterparty 指标必须显示 `N/A · NOT_COLLECTED_IN_CORE_LEDGER`，不得显示 0。
+  `OtherPartyAdded` 与 counterparty receipt flows 不属于 Core Ledger 保存范围，
+  因此不作为页面功能卡片展示。
 
 ## 发布门禁
 

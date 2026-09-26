@@ -81,6 +81,12 @@ def test_olp_monitor_is_read_only_and_explicitly_backfilling_in_fixture_mode() -
         "DERIVED",
         "EXPERIMENTAL",
     }
+    assert methodology.json()["data"]["formulas"]["verified_tvl"] == "settlement_pool_tvl"
+    assert (
+        methodology.json()["data"]["formulas"]["core_olp_vault"]
+        == "reported_separately_and_excluded_from_verified_tvl"
+    )
+    assert "/api/v1/olp/loss-refund" not in client.get("/openapi.json").json()["paths"]
     assert client.post("/api/v1/olp/overview").status_code == 405
 
 
@@ -200,7 +206,7 @@ def test_live_market_routes_support_aggregate_and_strict_swap_views(
     assert platform["olp_counterparty_open_interest_usd"] == "0.000"
     assert platform["total_volume_24h_usd"] == "1234567.8901"
     assert platform["protocol_tvl_usd"] == "500000.00"
-    assert platform["protocol_tvl_scope"] == "SETTLEMENT_POOLS_PLUS_OLP_VAULT"
+    assert platform["protocol_tvl_scope"] == "SETTLEMENT_POOLS_ONLY"
     assert platform["olp_capacity_usd"] is None
     assert platform["olp_capacity_na_reason"] == "OFFICIAL_PUBLIC_API_FIELD_UNAVAILABLE"
     assert platform["olp_vault_balance_usdc"] == "12223955.135637"

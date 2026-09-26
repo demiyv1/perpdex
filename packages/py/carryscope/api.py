@@ -361,7 +361,7 @@ def platform_stats() -> JSONResponse:
                 "olp_counterparty_open_interest_usd": None,
                 "total_volume_24h_usd": None,
                 "protocol_tvl_usd": None,
-                "protocol_tvl_scope": "SETTLEMENT_POOLS_PLUS_OLP_VAULT",
+                "protocol_tvl_scope": "SETTLEMENT_POOLS_ONLY",
                 "olp_capacity_usd": None,
                 "olp_capacity_status": "NOT_AVAILABLE",
                 "olp_capacity_na_reason": "OFFICIAL_PUBLIC_API_FIELD_UNAVAILABLE",
@@ -413,7 +413,8 @@ def platform_stats() -> JSONResponse:
             ),
             "notice": (
                 "用户 OI 为逐市场 Long + Short 汇总，不含 OLP 对手方一侧；"
-                "TVL 为官方合并口径；OLP 金库余额为指定 Arbitrum 地址的链上 USDC，"
+                "TVL 为官方 Settlement Pools 口径，不含 Core OLP Vault；"
+                "OLP 金库余额为指定 Arbitrum 地址的链上 USDC，"
                 "不包含正在对冲部分，且不等同于完整 OLP Capacity"
             ),
         }
@@ -429,7 +430,7 @@ def platform_stats() -> JSONResponse:
             ),
             "total_volume_24h_usd": str(snapshot.stats.total_volume_24h),
             "protocol_tvl_usd": str(snapshot.stats.tvl),
-            "protocol_tvl_scope": "SETTLEMENT_POOLS_PLUS_OLP_VAULT",
+            "protocol_tvl_scope": "SETTLEMENT_POOLS_ONLY",
             "olp_capacity_usd": None,
             "olp_capacity_status": "NOT_AVAILABLE",
             "olp_capacity_na_reason": "OFFICIAL_PUBLIC_API_FIELD_UNAVAILABLE",
@@ -1182,14 +1183,14 @@ def olp_overview() -> JSONResponse:
 @api_get("/api/v1/olp/tvl/history", tags=["olp"])
 def olp_tvl_history(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
     reader = _olp_reader()
-    data = reader.metric_history(["onchain_verified_tvl", "official_tvl", "settlement_pool_tvl"], days) if reader else []
+    data = reader.metric_history(["onchain_verified_tvl", "official_tvl", "core_olp_vault"], days) if reader else []
     return api_response(data, sample_size=len(data), cache_seconds=300)
 
 
 @api_get("/api/v1/olp/vault/history", tags=["olp"])
 def olp_vault_history(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
     reader = _olp_reader()
-    data = reader.metric_history(["core_olp_vault", "loss_refund_verified"], days) if reader else []
+    data = reader.metric_history(["core_olp_vault"], days) if reader else []
     return api_response(data, sample_size=len(data), cache_seconds=300)
 
 
@@ -1281,15 +1282,6 @@ def olp_risk_markets(cursor: str | None = None, limit: int = Query(50, ge=1, le=
     return api_response(paginate(rows, cursor, limit), sample_size=len(rows), cache_seconds=60)
 
 
-@api_get("/api/v1/olp/loss-refund", tags=["olp"])
-def olp_loss_refund() -> JSONResponse:
-    reader = _olp_reader()
-    overview = reader.overview() if reader else _olp_backfilling()
-    verified, official = overview.get("loss_refund_verified"), overview.get("loss_refund_official")
-    data = {"timestamp": overview.get("timestamp"), "verified_balance": verified, "official_balance": official, "difference": str(Decimal(str(verified)) - Decimal(str(official))) if verified is not None and official is not None else None, "refunded_24h": overview.get("loss_refunded_24h"), "publication_status": overview.get("publication_status", "BACKFILLING")}
-    return api_response(data, sample_size=1, meta=_olp_meta(data, sample_size=1))
-
-
 @api_get("/api/v1/olp/anomalies", tags=["olp"])
 def olp_anomalies(cursor: str | None = None, limit: int = Query(50, ge=1, le=100)) -> JSONResponse:
     reader = _olp_reader()
@@ -1299,7 +1291,7 @@ def olp_anomalies(cursor: str | None = None, limit: int = Query(50, ge=1, le=100
 
 @api_get("/api/v1/olp/methodology", tags=["olp"])
 def olp_methodology() -> JSONResponse:
-    return api_response({"version": OLP_CALCULATION_VERSION, "data_scope": "OLP_CORE_LEDGER" if settings.olp_data_scope == "core" else "FULL_SETTLEMENT", "retained_chain_data": ["PoolCreated registry", "OLPToPoolTransfer", "Pool to Core OLP USDC returns", "OLP-related reconciliation evidence", "current wallet and pool balances", "aggregate metric history", "verified compressed cold archives"], "excluded_chain_data": ["DepositedAtomic", "BatchDepositedAtomic", "ordinary Deposited and Withdrawn", "OtherPartyAdded event history", "counterparty receipt-flow history", "per-pool balance change history after aggregate-only retention activation"], "source_classes": {"ONCHAIN_VERIFIED": "Direct Arbitrum balances, confirmed OLP events and native USDC transfers.", "OFFICIAL_API": "Variational public metadata statistics.", "DERIVED": "Deterministic CarryScope calculation from verified chain or official API inputs.", "EXPERIMENTAL": "Research context that cannot yet be independently and completely verified."}, "formulas": {"verified_tvl": "settlement_pool_tvl + core_olp_vault", "net_pool_deployment": "core_olp_to_pools - pools_to_core_olp", "net_user_exposure": "long_oi - short_oi", "implied_olp_exposure": "short_oi - long_oi", "gross_implied_olp_exposure": "sum(abs(long_oi - short_oi))"}, "prohibited_inferences": ["Pool balance is not OLP equity.", "Implied OLP exposure is not an observed external hedge position.", "Hedging wallet balance is not hedge notional.", "Vault divided by exposure is not a solvency ratio."]}, sample_size=0, cache_seconds=3600)
+    return api_response({"version": OLP_CALCULATION_VERSION, "data_scope": "OLP_CORE_LEDGER" if settings.olp_data_scope == "core" else "FULL_SETTLEMENT", "retained_chain_data": ["PoolCreated registry", "OLPToPoolTransfer", "Pool to Core OLP USDC returns", "OLP-related reconciliation evidence", "current wallet and pool balances", "aggregate metric history", "verified compressed cold archives"], "excluded_chain_data": ["DepositedAtomic", "BatchDepositedAtomic", "ordinary Deposited and Withdrawn", "OtherPartyAdded event history", "counterparty receipt-flow history", "per-pool balance change history after aggregate-only retention activation"], "source_classes": {"ONCHAIN_VERIFIED": "Direct Arbitrum balances, confirmed OLP events and native USDC transfers.", "OFFICIAL_API": "Variational public metadata statistics.", "DERIVED": "Deterministic CarryScope calculation from verified chain or official API inputs.", "EXPERIMENTAL": "Research context that cannot yet be independently and completely verified."}, "formulas": {"verified_tvl": "settlement_pool_tvl", "core_olp_vault": "reported_separately_and_excluded_from_verified_tvl", "net_pool_deployment": "core_olp_to_pools - pools_to_core_olp", "net_user_exposure": "long_oi - short_oi", "implied_olp_exposure": "short_oi - long_oi", "gross_implied_olp_exposure": "sum(abs(long_oi - short_oi))"}, "prohibited_inferences": ["Pool balance is not OLP equity.", "Implied OLP exposure is not an observed external hedge position.", "Hedging wallet balance is not hedge notional.", "Vault divided by exposure is not a solvency ratio."]}, sample_size=0, cache_seconds=3600)
 
 
 @api_get("/api/v1/data-health", tags=["operations"])
