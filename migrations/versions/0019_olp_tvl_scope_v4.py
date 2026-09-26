@@ -23,7 +23,7 @@ def upgrade() -> None:
             source_classification, completeness, calculation_version, evidence
         )
         SELECT
-            'v4-' || md5(id || ':olp-monitor-p0-v4'), now(), metric_key,
+            'v4-' || md5(id || '|olp-monitor-p0-v4'), now(), metric_key,
             timestamp, value, block_number, source_classification, completeness,
             'olp-monitor-p0-v4',
             evidence::jsonb || jsonb_build_object(
