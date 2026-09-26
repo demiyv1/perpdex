@@ -1176,6 +1176,7 @@ def _olp_cursor(offset: int) -> str:
 def olp_overview() -> JSONResponse:
     reader = _olp_reader()
     data = reader.overview() if reader else _olp_backfilling()
+    data["expected_pool_creator_address"] = settings.olp_vault_address.lower()
     sample_size = int(data.get("total_pools", 0))
     return api_response(data, sample_size=sample_size, meta=_olp_meta(data, sample_size=sample_size))
 

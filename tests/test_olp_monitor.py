@@ -25,6 +25,7 @@ from carryscope.olp_monitor import (
     decode_transfer,
     decode_try_aggregate_result,
     encode_try_aggregate_balance_calls,
+    is_expected_pool_creator,
     protocol_event_source_address,
     raw_usdc,
     reconcile_olp_transfers,
@@ -77,6 +78,15 @@ def test_protocol_events_use_oracle_address_filter_only_in_core_scope() -> None:
             Settings(olp_data_scope="full", variational_oracle_address=oracle)
         )
         is None
+    )
+
+
+def test_pool_creator_must_match_configured_core_olp() -> None:
+    core = "0x74bBBb0E7F0bAd6938509Dd4B556a39A4Db1F2Cd"
+    assert is_expected_pool_creator(core, core.lower())
+    assert not is_expected_pool_creator(
+        "0x1111111111111111111111111111111111111111",
+        core,
     )
 
 

@@ -73,6 +73,10 @@ def normalize_address(value: str) -> str:
     return normalized
 
 
+def is_expected_pool_creator(creator_address: str, expected_creator_address: str) -> bool:
+    return normalize_address(creator_address) == normalize_address(expected_creator_address)
+
+
 def protocol_event_source_address(settings: Settings) -> str | None:
     """Return the safe RPC address filter for the configured ledger scope."""
     if settings.olp_data_scope != "core":
@@ -1084,6 +1088,23 @@ class OLPIndexer:
             timestamp = _block_time(block)
             tx_hash = str(log["transactionHash"]).lower()
             block_hash = str(log["blockHash"]).lower()
+            expected_creator = normalize_address(self.settings.olp_vault_address)
+            if not is_expected_pool_creator(decoded["creator_address"], expected_creator):
+                self._anomaly(
+                    session,
+                    "UNEXPECTED_POOL_CREATOR",
+                    address,
+                    expected=expected_creator,
+                    actual=decoded["creator_address"],
+                    tx_hash=tx_hash,
+                    severity="WARNING",
+                    details={
+                        "pool_address": address,
+                        "creator_address": decoded["creator_address"],
+                        "classification": "NON_CORE_OLP_POOL_CREATOR",
+                    },
+                    dedupe_by_tx=False,
+                )
             session.add(
                 SettlementPool(
                     id=_id("pool", address),
