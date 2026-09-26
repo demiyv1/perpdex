@@ -63,6 +63,8 @@ footer { padding: 22px 34px 30px; color: #61798b; border-top: 1px solid var(--li
 .metric-card::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: var(--accent, var(--cyan)); transform: scaleX(.32); transform-origin: left; }
 .metric-card.tone-good { --accent: var(--green); }.metric-card.tone-warning { --accent: var(--amber); }.metric-card.tone-critical { --accent: var(--red); }.metric-card.tone-muted { --accent: #60788b; }
 .metric-label { display: flex; justify-content: space-between; color: #8da4b5; font-size: 11px; }
+.metric-source { display: inline-flex; align-items: center; gap: 6px; color: #9fb1bd; white-space: nowrap; }
+.metric-source .signal { flex: 0 0 auto; }
 .metric-card > strong { display: block; margin: 15px 0 18px; font: 500 clamp(22px, 2.2vw, 34px)/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: -.05em; }
 .metric-card small { color: #6e8799; font-size: 10px; }
 .card-meta { margin-top: 12px; padding-top: 10px; color: #536f83; border-top: 1px solid var(--line-soft); font: 8px/1.4 ui-monospace, monospace; letter-spacing: .035em; white-space: nowrap; }

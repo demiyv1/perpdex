@@ -67,7 +67,7 @@ export function SwapScheduleHealth() {
     };
   }, []);
 
-  return <Panel title="Swap Trading Schedule" sub={bi("标准时段映射覆盖；状态不是 API 直接返回", "Standard-hours mapping coverage; status is computed, not returned directly by the API")}>
+  return <Panel title={bi("Swap 交易时段", "Swap Trading Schedule")} sub={bi("标准时段映射覆盖；状态不是 API 直接返回", "Standard-hours mapping coverage; status is computed, not returned directly by the API")}>
     <div className="schedule-health">
       <div><small>MAPPED / CLASSIFIED</small><strong>{health ? `${health.mapped_swaps} / ${health.classified_swaps}` : "—"}</strong></div>
       <div><small>COVERAGE</small><strong>{health?.coverage_ratio === null || !health ? "N/A" : `${(Number(health.coverage_ratio) * 100).toFixed(1)}%`}</strong></div>

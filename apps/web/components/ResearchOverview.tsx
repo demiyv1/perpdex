@@ -88,6 +88,15 @@ type PlatformHistoryPayload = {
   data: { series: PlatformMetricPoint[]; window_days: number; update_schedule: string };
   meta: ApiMeta;
 };
+type OlpOverviewPayload = {
+  data: {
+    onchain_verified_tvl: string | null;
+    tvl_difference_pct: string | null;
+    total_pools: number;
+    publication_status: string;
+  };
+  meta: ApiMeta;
+};
 
 type Snapshot = {
   markets: Market[];
@@ -105,6 +114,8 @@ type Snapshot = {
   protocolVaultMeta: ApiMeta;
   platformHistory: PlatformHistoryPayload["data"];
   platformHistoryMeta: ApiMeta;
+  olpOverview: OlpOverviewPayload["data"];
+  olpOverviewMeta: ApiMeta;
 };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").replace(/\/$/, "");
@@ -149,7 +160,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
     if (background) setRefreshing(true);
     else setLoading(true);
     try {
-      const [marketsResponse, experimentsResponse, listingsResponse, platformResponse, healthResponse, protocolVaultResponse, platformHistoryResponse] = await Promise.all([
+      const [marketsResponse, experimentsResponse, listingsResponse, platformResponse, healthResponse, protocolVaultResponse, platformHistoryResponse, olpOverviewResponse] = await Promise.all([
         cachedApiFetch(`${API_BASE}/api/v1/markets?platform=Variational&instrument_type=SWAP&limit=100`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold?limit=50`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/listings?platform=Variational&limit=1`, {}, { preferCache: !background }),
@@ -157,9 +168,10 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
         cachedApiFetch(`${API_BASE}/api/v1/data-health`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/protocol-vault?days=30`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/platform-stats/history?days=30`, {}, { preferCache: !background }),
+        cachedApiFetch(`${API_BASE}/api/v1/olp/overview`, {}, { preferCache: !background }),
       ]);
-      if (!marketsResponse.ok || !experimentsResponse.ok || !listingsResponse.ok || !platformResponse.ok || !healthResponse.ok || !protocolVaultResponse.ok || !platformHistoryResponse.ok) throw new Error("LIVE_OVERVIEW_UNAVAILABLE");
-      const [markets, experiments, listings, platform, health, protocolVault, platformHistory] = await Promise.all([
+      if (!marketsResponse.ok || !experimentsResponse.ok || !listingsResponse.ok || !platformResponse.ok || !healthResponse.ok || !protocolVaultResponse.ok || !platformHistoryResponse.ok || !olpOverviewResponse.ok) throw new Error("LIVE_OVERVIEW_UNAVAILABLE");
+      const [markets, experiments, listings, platform, health, protocolVault, platformHistory, olpOverview] = await Promise.all([
         marketsResponse.json() as Promise<MarketPayload>,
         experimentsResponse.json() as Promise<ExperimentPayload>,
         listingsResponse.json() as Promise<ListingPayload>,
@@ -167,6 +179,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
         healthResponse.json() as Promise<DataHealthPayload>,
         protocolVaultResponse.json() as Promise<ProtocolVaultPayload>,
         platformHistoryResponse.json() as Promise<PlatformHistoryPayload>,
+        olpOverviewResponse.json() as Promise<OlpOverviewPayload>,
       ]);
       setSnapshot({
         markets: markets.data.items,
@@ -184,6 +197,8 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
         protocolVaultMeta: protocolVault.meta,
         platformHistory: platformHistory.data,
         platformHistoryMeta: platformHistory.meta,
+        olpOverview: olpOverview.data,
+        olpOverviewMeta: olpOverview.meta,
       });
       hasSnapshot.current = true;
       setError(null);
@@ -224,7 +239,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
       href: "/markets?view=assets",
       code: "MK",
       title: pick("市场观测", "Market Observatory"),
-      value: snapshot ? `${snapshot.trackedMarkets} markets` : "N/A",
+      value: snapshot ? pick(`${snapshot.trackedMarkets} 个市场`, `${snapshot.trackedMarkets} markets`) : "N/A",
       detail: pick(`${markets.length} 个 Swap · ${openMarkets} 个标准开市`, `${markets.length} swaps · ${openMarkets} in standard open status`),
       status: snapshot?.marketMeta.validation_status ?? "LOADING",
       tone: "good" as const,
@@ -233,7 +248,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
       href: "/experiments/long-hold",
       code: "LH",
       title: pick("长期成本对照", "Long-hold Cost Study"),
-      value: snapshot ? `${activeExperiments.length} active` : "N/A",
+      value: snapshot ? pick(`${activeExperiments.length} 个运行中`, `${activeExperiments.length} active`) : "N/A",
       detail: pick(`${activeLegs} 条模拟腿 · 30D 结论 ${eligibleConclusions}/${experiments.length}`, `${activeLegs} simulated legs · 30D conclusions ${eligibleConclusions}/${experiments.length}`),
       status: snapshot?.experimentMeta.validation_status ?? "LOADING",
       tone: "good" as const,
@@ -242,10 +257,19 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
       href: "/listings",
       code: "LS",
       title: pick("上市追踪", "Listing Tracker"),
-      value: snapshot ? `${snapshot.newListings} new` : "N/A",
+      value: snapshot ? pick(`${snapshot.newListings} 个新增`, `${snapshot.newListings} new`) : "N/A",
       detail: pick(`${snapshot?.trackedMarkets ?? 0} 个市场纳入自动发现`, `${snapshot?.trackedMarkets ?? 0} markets under automatic discovery`),
       status: snapshot?.listingMeta.validation_status ?? "LOADING",
       tone: "info" as const,
+    },
+    {
+      href: "/dex/variational/olp",
+      code: "OC",
+      title: pick("链上核验", "On-chain Verification"),
+      value: compactUsd(snapshot?.olpOverview.onchain_verified_tvl),
+      detail: snapshot ? pick(`${snapshot.olpOverview.total_pools} 个 Settlement Pools · TVL 差异 ${snapshot.olpOverview.tvl_difference_pct ?? "N/A"}%`, `${snapshot.olpOverview.total_pools} Settlement Pools · TVL difference ${snapshot.olpOverview.tvl_difference_pct ?? "N/A"}%`) : pick("等待链上数据", "Awaiting on-chain data"),
+      status: snapshot?.olpOverview.publication_status ?? "LOADING",
+      tone: snapshot?.olpOverview.publication_status === "READY_FOR_TEST_PUBLICATION" ? "good" as const : "warning" as const,
     },
     {
       href: "/dex/variational/data-health",
@@ -260,7 +284,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
       href: "/methodology",
       code: "MD",
       title: pick("研究方法", "Methodology"),
-      value: "Evidence first",
+      value: pick("证据优先", "Evidence first"),
       detail: pick("费率 · OI · 成本符号 · 证据血缘", "Rates · OI · cost signs · evidence lineage"),
       status: "CURRENT",
       tone: "info" as const,
@@ -271,11 +295,11 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
     {error && <div className="market-alert critical overview-alert"><strong>{error}</strong><span>{pick("保留最后一次成功总览；错误不会显示为零。", "The last successful overview is retained; errors are never rendered as zero.")}</span></div>}
     {loading && !snapshot ? <div className="market-loading overview-loading">{pick("正在汇总实时研究数据…", "Loading live research data…")}</div> : <>
       <div className="metric-grid platform-metrics">
-        <MetricCard label={pick("用户 OI", "User OI")} value={compactUsd(snapshot?.platformStats.user_open_interest_usd)} detail={pick("逐市场 Long + Short · 不含 OLP 对手方 / 对冲一侧", "Sum of market Long + Short · excludes the OLP counterparty side")} tone="info" sample={`n=${snapshot?.platformMeta.sample_size ?? 0}`} validation={snapshot?.platformMeta.validation_status} meta={platformLiveMeta} />
-        <MetricCard label={pick("24H 成交额", "24H Volume")} value={compactUsd(snapshot?.platformStats.total_volume_24h_usd)} detail={pick("Variational 平台过去 24 小时", "Variational platform, trailing 24 hours")} tone="good" sample={`n=${snapshot?.platformMeta.sample_size ?? 0}`} validation={snapshot?.platformMeta.validation_status} meta={platformLiveMeta} />
-        <MetricCard label={pick("协议 TVL", "Protocol TVL")} value={compactUsd(snapshot?.platformStats.protocol_tvl_usd)} detail={pick("官方 Settlement Pools 口径 · 不含 Core OLP Vault", "Official Settlement Pools scope · excludes Core OLP Vault")} tone="info" sample="official TVL" validation={snapshot?.platformMeta.validation_status} meta={platformLiveMeta} />
-        <MetricCard label={pick("Arbitrum OLP金库余额", "Arbitrum OLP Vault Balance")} value={compactUsdc(snapshot?.platformStats.olp_vault_balance_usdc)} detail={pick("不包含正在对冲部分 · 指定地址原生 USDC balanceOf", "Excludes capital currently hedging · native USDC balanceOf for the specified wallet")} tone={snapshot?.platformStats.olp_vault_data_status === "FRESH" ? "good" : "warning"} sample="0x74bb…f2cd" validation={snapshot?.platformStats.olp_vault_data_status ?? "UNAVAILABLE"} meta={snapshot?.platformStats.olp_vault_block_number ? `ARBITRUM · block ${snapshot.platformStats.olp_vault_block_number} · ${utc(snapshot.platformStats.olp_vault_retrieved_at)}` : snapshot?.platformStats.olp_vault_na_reason ?? "ARBITRUM_RPC_UNAVAILABLE"} />
-        <MetricCard label={pick("协议金库余额", "Protocol Vault Balance")} value={compactUsdc(snapshot?.protocolVault.latest?.balance_usdc)} detail={pick("指定地址 Arbitrum 原生 USDC 余额 · 每日 00:00 UTC 固化", "Native USDC balance of the specified Arbitrum wallet · captured daily at 00:00 UTC")} tone={snapshot?.protocolVault.latest ? "good" : "warning"} sample="0x5e91…d645" validation={snapshot?.protocolVaultMeta.validation_status ?? "NOT_TESTED"} meta={snapshot?.protocolVault.latest ? `ARBITRUM · block ${snapshot.protocolVault.latest.source_block_number} · ${utc(snapshot.protocolVault.latest.retrieved_at)}` : snapshot?.protocolVaultMeta.na_reason ?? "NO_DAILY_SNAPSHOT"} />
+        <MetricCard source={pick("官方 API", "Official API")} label={pick("用户 OI", "User OI")} value={compactUsd(snapshot?.platformStats.user_open_interest_usd)} detail={pick("逐市场 Long + Short · 不含 OLP 对手方 / 对冲一侧", "Sum of market Long + Short · excludes the OLP counterparty side")} tone="info" sample={`n=${snapshot?.platformMeta.sample_size ?? 0}`} validation={snapshot?.platformMeta.validation_status} meta={platformLiveMeta} />
+        <MetricCard source={pick("官方 API", "Official API")} label={pick("24H 成交额", "24H Volume")} value={compactUsd(snapshot?.platformStats.total_volume_24h_usd)} detail={pick("Variational 平台过去 24 小时", "Variational platform, trailing 24 hours")} tone="good" sample={`n=${snapshot?.platformMeta.sample_size ?? 0}`} validation={snapshot?.platformMeta.validation_status} meta={platformLiveMeta} />
+        <MetricCard source={pick("官方 API", "Official API")} label={pick("协议 TVL", "Protocol TVL")} value={compactUsd(snapshot?.platformStats.protocol_tvl_usd)} detail={pick("官方 Settlement Pools 口径 · 不含 Core OLP Vault", "Official Settlement Pools scope · excludes Core OLP Vault")} tone="info" sample="official TVL" validation={snapshot?.platformMeta.validation_status} meta={platformLiveMeta} />
+        <MetricCard source={pick("链上核验", "On-chain")} label={pick("Arbitrum OLP金库余额", "Arbitrum OLP Vault Balance")} value={compactUsdc(snapshot?.platformStats.olp_vault_balance_usdc)} detail={pick("不包含正在对冲部分 · 指定地址原生 USDC balanceOf", "Excludes capital currently hedging · native USDC balanceOf for the specified wallet")} tone={snapshot?.platformStats.olp_vault_data_status === "FRESH" ? "good" : "warning"} sample="0x74bb…f2cd" validation={snapshot?.platformStats.olp_vault_data_status ?? "UNAVAILABLE"} meta={snapshot?.platformStats.olp_vault_block_number ? `ARBITRUM · block ${snapshot.platformStats.olp_vault_block_number} · ${utc(snapshot.platformStats.olp_vault_retrieved_at)}` : snapshot?.platformStats.olp_vault_na_reason ?? "ARBITRUM_RPC_UNAVAILABLE"} />
+        <MetricCard source={pick("链上核验", "On-chain")} label={pick("协议金库余额", "Protocol Vault Balance")} value={compactUsdc(snapshot?.protocolVault.latest?.balance_usdc)} detail={pick("指定地址 Arbitrum 原生 USDC 余额 · 每日 00:00 UTC 固化", "Native USDC balance of the specified Arbitrum wallet · captured daily at 00:00 UTC")} tone={snapshot?.protocolVault.latest ? "good" : "warning"} sample="0x5e91…d645" validation={snapshot?.protocolVaultMeta.validation_status ?? "NOT_TESTED"} meta={snapshot?.protocolVault.latest ? `ARBITRUM · block ${snapshot.protocolVault.latest.source_block_number} · ${utc(snapshot.protocolVault.latest.retrieved_at)}` : snapshot?.protocolVaultMeta.na_reason ?? "NO_DAILY_SNAPSHOT"} />
       </div>
 
       <div className="platform-metric-note"><span>DATA SCOPE</span><p>{pick("用户 OI = 全部市场的用户 Long OI + Short OI，不计入 OLP 对手方镜像名义 OI。OLP 金库卡仅表示指定 Arbitrum 地址持有的原生 USDC 链上余额，不包含已经用于对冲的链外或其他地址资产，也不等同于完整 OLP Capacity。", "User OI is the sum of user Long OI and Short OI across all markets and excludes mirrored OLP counterparty notional. The OLP vault card is only the native USDC held by the specified Arbitrum wallet; it excludes capital already deployed to hedges or held elsewhere and is not total OLP capacity.")}</p></div>

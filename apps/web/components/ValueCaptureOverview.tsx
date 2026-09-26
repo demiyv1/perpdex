@@ -16,7 +16,7 @@ const sources: Record<DexId, string> = {
   hyperliquid: "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees",
   aster: "https://docs.asterdex.com/usdaster-token/tokenomics",
   lighter: "https://docs.lighter.xyz/about-lighter/lit-utility",
-  variational: "https://docs.variational.io/omni/the-omni-liquidity-provider-olp",
+  variational: "https://x.com/i/article/2102929439063765192",
 };
 
 function emptyPlatform(id: DexId): CapturePlatform {
@@ -25,7 +25,7 @@ function emptyPlatform(id: DexId): CapturePlatform {
     id,
     token: dex.symbol,
     unit: id === "aster" ? "USDT" : "USDC",
-    kind: id === "variational" ? "EXPERIMENTAL_TREASURY_30_PERCENT_REFERENCE" : id === "lighter" ? "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS" : "OFFICIAL_BUYBACK",
+    kind: id === "variational" ? "EXPERIMENTAL_LEGACY_TREASURY_INCREASE_30_PERCENT" : id === "lighter" ? "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS" : "OFFICIAL_BUYBACK",
     source: sources[id],
     series: [],
     available_days: 0,
@@ -38,9 +38,9 @@ function emptyPlatform(id: DexId): CapturePlatform {
 }
 
 function reasonText(platform: CapturePlatform, pick: (zh: string, en: string) => string) {
-  if (platform.kind === "EXPERIMENTAL_TREASURY_30_PERCENT_REFERENCE") return pick(
-    "Variational 未发币，当前数据采用官方早前 30% 回购作为参考口径。该值为实验性估算，不代表真实回购成交。",
-    "Variational is pre-TGE. The current data uses the earlier official 30% buyback reference. This is an experimental estimate, not an executed buyback.",
+  if (platform.kind === "EXPERIMENTAL_LEGACY_TREASURY_INCREASE_30_PERCENT") return pick(
+    "Variational 已宣布 TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细规则尚待公布。当前 30% 数值仅为正向金库日增量的历史实验模型，不代表官方现行口径、真实收入或已执行回购。",
+    "Variational intends to use 100% of treasury-directed revenue for VAR buy-and-burn after TGE; detailed rules remain pending. The current 30% value is only a legacy model based on positive daily treasury change, not current official policy, observed revenue or executed buybacks.",
   );
   if (platform.kind === "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS") return pick(
     "官方确认每日 TWAP 回购，但公开账户历史目前不可读取；累计回购保持 N/A。",
@@ -71,9 +71,9 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
         const accent = dex?.color ?? "#9da9bd";
         return <article key={platform.id} style={{ "--capture-accent": accent } as CSSProperties}>
           <span className={styles.platformName}><i>{dex?.mark ?? platform.token.slice(0, 1)}</i>{names[platform.id]} <small>{platform.token}</small></span>
-          <span className={styles.cardLabel}>{platform.id === "variational" ? pick("参考回购额度（30%）", "Reference buyback value (30%)") : pick("已核验累计回购", "Verified cumulative buyback")}</span>
+          <span className={styles.cardLabel}>{platform.id === "variational" ? pick("历史假设累计参考值（30%）", "Cumulative legacy model value (30%)") : pick("已核验累计回购", "Verified cumulative buyback")}</span>
           <strong>{formatDecimal(platform.cumulative_buyback)} <small>{platform.unit}</small></strong>
-          <p>{platform.cumulative_since ? platform.id === "variational" ? `${platform.cumulative_since} UTC · ${pick("金库余额 × 30%", "treasury balance × 30%")}` : `${platform.cumulative_since} → UTC` : pick("暂无可核验累计值", "No verified cumulative value")}</p>
+          <p>{platform.cumulative_since ? platform.id === "variational" ? `${platform.cumulative_since} → UTC · ${pick("每日历史假设值之和", "sum of daily legacy model values")}` : `${platform.cumulative_since} → UTC` : pick("暂无可核验累计值", "No verified cumulative value")}</p>
           <div><span>{platform.cumulative_verified_days} {platform.id === "variational" ? pick("个参考日", "reference days") : pick("个完整回购日", "complete buyback days")}</span><span>{platform.volume_available_days}/90 {pick("个成交额日", "volume days")}</span></div>
         </article>;
       })}
@@ -85,9 +85,9 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
         const latestVolume = [...platform.series].reverse().find(point => point.volume != null);
         const latestBuyback = [...platform.series].reverse().find(point => point.capture != null);
         return <article className={styles.chartCard} key={platform.id} style={{ "--capture-accent": dex?.color ?? accent } as CSSProperties}>
-          <header><div><span className={styles.eyebrow}>{platform.kind.replaceAll("_", " ")}</span><h2>{names[platform.id]}</h2></div><a href={platform.source} target="_blank" rel="noreferrer">{platform.id === "variational" ? pick("官方金库口径", "Official treasury basis") : pick("官方口径", "Official method")} ↗</a></header>
-          <div className={styles.chartMetrics}><div><label>{pick("最新 24H 成交额", "Latest 24H volume")}</label><strong>{formatDecimal(latestVolume?.volume)} <small>USD</small></strong><span>{latestVolume?.day ?? "—"} UTC</span></div><div><label>{platform.id === "variational" ? pick("最新日参考价值", "Latest daily reference value") : pick("最新日回购", "Latest daily buyback")}</label><strong>{latestBuyback?.estimated ? "≈ " : ""}{formatDecimal(latestBuyback?.capture)} <small>{platform.unit}</small></strong><span>{latestBuyback?.day ?? "—"} UTC</span></div></div>
-          <CaptureVolumeTrend points={platform.series} unit={platform.unit} label={names[platform.id]} accent={accent} captureLabel={platform.id === "variational" ? pick("每日参考价值", "Daily reference value") : undefined} />
+          <header><div><span className={styles.eyebrow}>{platform.id === "variational" ? pick("历史实验模型", "Legacy experimental model") : platform.kind.replaceAll("_", " ")}</span><h2>{names[platform.id]}</h2></div><a href={platform.source} target="_blank" rel="noreferrer">{platform.id === "variational" ? pick("官方最新说明", "Latest official statement") : pick("官方口径", "Official method")} ↗</a></header>
+          <div className={styles.chartMetrics}><div><label>{pick("最新 24H 成交额", "Latest 24H volume")}</label><strong>{formatDecimal(latestVolume?.volume)} <small>USD</small></strong><span>{latestVolume?.day ?? "—"} UTC</span></div><div><label>{platform.id === "variational" ? pick("最新历史假设值", "Latest legacy model value") : pick("最新日回购", "Latest daily buyback")}</label><strong>{latestBuyback?.estimated ? "≈ " : ""}{formatDecimal(latestBuyback?.capture)} <small>{platform.unit}</small></strong><span>{latestBuyback?.day ?? "—"} UTC</span></div></div>
+          <CaptureVolumeTrend points={platform.series} unit={platform.unit} label={names[platform.id]} accent={accent} captureLabel={platform.id === "variational" ? pick("历史假设值（正向金库日增量 × 30%）", "Legacy model value (positive daily treasury change × 30%)") : undefined} />
           <p className={styles.note}>{reasonText(platform, pick)}</p>
         </article>;
       })}
@@ -100,9 +100,9 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
     </article>}
     {(!platformId || platformId === "variational") && <article className={`${styles.chartCard} ${styles.comparisonCard}`}>
       <header><div><span className={styles.eyebrow}>VARIATIONAL BUSINESS MIX</span><h2>{pick("Perp / Swap 成交额价值", "Perp / Swap volume value")}</h2></div><span className={`${styles.sourceBadge} ${styles.experimentalBadge}`}>{pick("实验性参考", "Experimental")}</span></header>
-      <p className={styles.chartIntro}>{pick("展示 Perp 与 Swap 当日成交额，并以协议金库当天新增 USDC 的 30% 计算假设回购额；不把回购额分摊给任一业务线。", "Shows daily Perp and Swap volume, with assumed buyback calculated as 30% of the protocol treasury's daily USDC increase. The buyback value is not allocated to either business line.")}</p>
+      <p className={styles.chartIntro}>{pick("展示 Perp 与 Swap 当日成交额，并保留正向协议金库日增量 × 30% 的历史实验模型；该参考值不分摊给任一业务线。", "Shows daily Perp and Swap volume alongside the legacy model of positive daily treasury change × 30%; the reference value is not allocated to either business line.")}</p>
       <VariationalBusinessTrend data={variationalBusiness} />
-      <p className={`${styles.note} ${styles.referenceNote}`}>{pick("Variational 未发币，当前数据采用官方早前 30% 回购作为参考口径。", "Variational is pre-TGE. The current data uses the earlier official 30% buyback reference.")}</p>
+      <p className={`${styles.note} ${styles.referenceNote}`}>{pick("官方最新说法：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR。当前 30% 曲线仅为历史实验模型，不代表该官方计划、真实收入或已执行回购。", "Latest official statement: after TGE, Variational intends to use 100% of treasury-directed revenue for VAR buy-and-burn. The current 30% line is only a legacy experimental model, not that official plan, observed revenue or executed buybacks.")}</p>
     </article>}
     <p className={styles.footnote}>{pick("成交额为每日 00:10 UTC 附近采样的官方滚动 24H 数值，不等同精确的自然日成交额。稳定币按原币单位展示，不默认假设与美元恒定等值。", "Volume is the official trailing-24h value sampled near 00:10 UTC, not an exact calendar-day total. Stablecoins retain their native units; USD parity is not assumed.")}</p>
   </section>;

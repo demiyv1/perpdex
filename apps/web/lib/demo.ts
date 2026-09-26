@@ -77,6 +77,15 @@ export const methodology = [
     ],
   },
   {
+    title: "Variational 价值捕获口径",
+    body: "Variational 最新公开说法是：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细执行规则将在 TGE 前公布。CarryScope 当前展示的 30% 序列是旧版研究留下的实验模型，只按正向协议金库日增量计算；金库增量可能来自充值、调拨或其他资金流，因此它既不是官方现行口径，也不等于协议收入或已执行回购。累计值仅为已观测每日实验值之和，绝不使用“最新金库余额 × 30%”。",
+    formula: "legacy_reference = max(daily_treasury_balance_change, 0) × 30%",
+    tags: ["EXPERIMENTAL", "LEGACY MODEL", "NOT REVENUE", "NOT EXECUTED BUYBACK"],
+    sources: [
+      { label: "Variational · Building a generational decentralized trading platform", href: "https://x.com/i/article/2102929439063765192" },
+    ],
+  },
+  {
     title: "现金流与成本符号",
     body: "signed_cashflow_usd > 0 表示模拟账户收取，< 0 表示支付。为方便跨平台比较，cost_usd 使用相反符号：正值是成本，负值是收入或成本抵减。页面卡片、累计曲线、API 和 CSV 均遵循同一规则。",
     formula: "cost_usd = −signed_cashflow_usd",

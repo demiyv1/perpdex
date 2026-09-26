@@ -2,6 +2,7 @@
 
 import * as echarts from "echarts";
 import { useEffect, useRef } from "react";
+import { useLanguage } from "./Language";
 
 export type ProtocolVaultPoint = {
   snapshot_date_utc: string;
@@ -12,6 +13,7 @@ export type ProtocolVaultPoint = {
 };
 
 export function ProtocolVaultChart({ points }: { points: ProtocolVaultPoint[] }) {
+  const { pick } = useLanguage();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export function ProtocolVaultChart({ points }: { points: ProtocolVaultPoint[] })
           if (!point) return "";
           const balance = Number(point.balance_usdc).toLocaleString("en-US", { maximumFractionDigits: 2 });
           const change = point.change_usdc === null ? "N/A" : `${Number(point.change_usdc) >= 0 ? "+" : ""}${Number(point.change_usdc).toLocaleString("en-US", { maximumFractionDigits: 2 })} USDC`;
-          return `${point.snapshot_date_utc.slice(0, 10)}<br/>余额 ${balance} USDC<br/>较前次 ${change}<br/>抓取 ${point.retrieved_at.replace("T", " ").replace("+00:00", " UTC")}<br/>Block ${point.source_block_number}`;
+          return `${point.snapshot_date_utc.slice(0, 10)}<br/>${pick("余额", "Balance")} ${balance} USDC<br/>${pick("较前次", "Change")} ${change}<br/>${pick("抓取", "Retrieved")} ${point.retrieved_at.replace("T", " ").replace("+00:00", " UTC")}<br/>${pick("区块", "Block")} ${point.source_block_number}`;
         },
       },
       xAxis: {
@@ -47,7 +49,7 @@ export function ProtocolVaultChart({ points }: { points: ProtocolVaultPoint[] })
         splitLine: { lineStyle: { color: "#303540" } },
       },
       series: [{
-        name: "USDC Balance",
+        name: pick("USDC 余额", "USDC Balance"),
         type: "bar",
         data: points.map((point) => Number(point.balance_usdc)),
         barMaxWidth: 36,
@@ -57,7 +59,7 @@ export function ProtocolVaultChart({ points }: { points: ProtocolVaultPoint[] })
     const resize = () => chart.resize();
     window.addEventListener("resize", resize);
     return () => { window.removeEventListener("resize", resize); chart.dispose(); };
-  }, [points]);
+  }, [pick, points]);
 
-  return <div className="protocol-vault-chart" ref={ref} aria-label="协议金库 Arbitrum 原生 USDC 每日余额柱状图" />;
+  return <div className="protocol-vault-chart" ref={ref} aria-label={pick("协议金库 Arbitrum 原生 USDC 每日余额柱状图", "Daily Arbitrum native-USDC balance chart for the protocol treasury")} />;
 }

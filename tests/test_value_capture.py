@@ -125,13 +125,13 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
     assert result["platforms"][0]["cumulative_buyback"] == "125.5"
     assert result["platforms"][1]["cumulative_buyback"] == "75.25"
     assert result["platforms"][2]["cumulative_buyback"] is None
-    assert Decimal(result["platforms"][3]["cumulative_buyback"]) == Decimal("750")
+    assert Decimal(result["platforms"][3]["cumulative_buyback"]) == Decimal("480")
     assert all(p["volume_available_days"] >= 1 for p in result["platforms"])
     var = {p["day"]: p for p in result["platforms"][3]["series"]}
     assert var["2026-09-20"]["volume"] == "1000000000.000000000000000000"
     assert Decimal(var["2026-09-20"]["capture"]) == Decimal("180")
     assert Decimal(var["2026-09-20"]["per_billion"]) == Decimal("180")
-    assert var["2026-09-20"]["reason"] == "VARIATIONAL_PRE_TGE_30_PERCENT_REFERENCE"
+    assert var["2026-09-20"]["reason"] == "VARIATIONAL_LEGACY_30_PERCENT_MODEL"
     assert var["2026-09-20"]["estimated"] is True
     assert float(var["2026-09-20"]["balance"]) == 2500
     assert Decimal(var["2026-09-19"]["capture"]) == Decimal("0")

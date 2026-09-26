@@ -40,8 +40,8 @@ PLATFORMS = [
         "variational",
         "VAR",
         "USDC",
-        "EXPERIMENTAL_TREASURY_30_PERCENT_REFERENCE",
-        "https://docs.variational.io/omni/the-omni-liquidity-provider-olp",
+        "EXPERIMENTAL_LEGACY_TREASURY_INCREASE_30_PERCENT",
+        "https://x.com/i/article/2102929439063765192",
     ),
 ]
 
@@ -49,7 +49,9 @@ WINDOW_DAYS = 90
 VARIATIONAL_REFERENCE_RATE = Decimal("0.30")
 VARIATIONAL_REFERENCE_BASIS = "POSITIVE_DAILY_TREASURY_INCREASE_X_30_PERCENT"
 VARIATIONAL_REFERENCE_NOTE = (
-    "Variational 未发币，当前数据采用官方早前 30% 回购作为参考口径"
+    "Variational 已宣布 TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR；"
+    "当前 30% 序列仅为正向金库日增量的历史实验模型，不是官方现行口径，"
+    "也不代表真实收入或已执行回购"
 )
 
 
@@ -181,7 +183,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             if platform == "lighter":
                 reason = "BUYBACK_EXECUTIONS_UNAVAILABLE"
             elif platform == "variational":
-                reason = "VARIATIONAL_PRE_TGE_30_PERCENT_REFERENCE"
+                reason = "VARIATIONAL_LEGACY_30_PERCENT_MODEL"
             elif run is None:
                 reason = "BUYBACK_NOT_CAPTURED"
             elif volume is None:
@@ -235,21 +237,23 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                             and swap_volume is not None
                             else "UNKNOWN"
                         ),
-                        "reason": "VARIATIONAL_PRE_TGE_30_PERCENT_REFERENCE",
+                        "reason": "VARIATIONAL_LEGACY_30_PERCENT_MODEL",
                     }
                 )
         cumulative_buyback = str(verified_total) if verified_days > 0 else None
         cumulative_days = verified_days
         cumulative_since = first_capture_day
         cumulative_basis = "COMPLETE_CAPTURED_UTC_DAYS_ONLY"
-        if platform == "variational" and vault_history:
-            latest_vault = vault_history[-1]
-            cumulative_buyback = str(
-                Decimal(latest_vault["balance_usdc"]) * VARIATIONAL_REFERENCE_RATE
+        if platform == "variational":
+            observed = [row for row in series if row["capture"] is not None]
+            cumulative_buyback = (
+                str(sum((Decimal(row["capture"]) for row in observed), Decimal(0)))
+                if observed
+                else None
             )
-            cumulative_days = sum(row["capture"] is not None for row in series)
-            cumulative_since = latest_vault["snapshot_date_utc"][:10]
-            cumulative_basis = "LATEST_TREASURY_BALANCE_X_30_PERCENT_REFERENCE"
+            cumulative_days = len(observed)
+            cumulative_since = observed[0]["day"] if observed else None
+            cumulative_basis = "SUM_OF_DAILY_LEGACY_30_PERCENT_MODEL_VALUES"
         platforms.append(
             {
                 "id": platform,
@@ -278,5 +282,5 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             "business_value_basis": "VOLUME_ONLY_NO_BUYBACK_ALLOCATION",
             "series": variational_business_series,
         },
-        "methodology_version": "value-capture-daily-v5",
+        "methodology_version": "value-capture-daily-v6",
     }

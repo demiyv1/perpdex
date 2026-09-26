@@ -17,11 +17,13 @@ function MetricLine({
   field,
   color,
   label,
+  marketLabel,
 }: {
   points: PlatformMetricPoint[];
   field: "user_open_interest_usd" | "total_volume_24h_usd";
   color: string;
   label: string;
+  marketLabel: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -44,7 +46,7 @@ function MetricLine({
             currency: "USD",
             maximumFractionDigits: 0,
           });
-          return `${point.snapshot_date_utc.slice(0, 10)}<br/>${label} ${value}<br/>Markets ${point.market_count}<br/>${point.retrieved_at.replace("T", " ").replace("+00:00", " UTC")}`;
+          return `${point.snapshot_date_utc.slice(0, 10)}<br/>${label} ${value}<br/>${marketLabel} ${point.market_count}<br/>${point.retrieved_at.replace("T", " ").replace("+00:00", " UTC")}`;
         },
       },
       xAxis: {
@@ -76,14 +78,14 @@ function MetricLine({
     const resize = () => chart.resize();
     window.addEventListener("resize", resize);
     return () => { window.removeEventListener("resize", resize); chart.dispose(); };
-  }, [color, field, label, points]);
+  }, [color, field, label, marketLabel, points]);
   return <div className="platform-history-chart" ref={ref} aria-label={label} />;
 }
 
 export function PlatformMetricCharts({ points }: { points: PlatformMetricPoint[] }) {
   const { pick } = useLanguage();
   return <div className="platform-history-grid">
-    <article><header><span>USER OI</span><strong>{pick("用户 OI 日曲线", "Daily User OI")}</strong></header><MetricLine points={points} field="user_open_interest_usd" color="#9472c5" label={pick("用户 OI", "User OI")} /></article>
-    <article><header><span>24H VOLUME</span><strong>{pick("每日 24H 成交额", "Daily 24H Volume")}</strong></header><MetricLine points={points} field="total_volume_24h_usd" color="#68a58c" label={pick("24H 成交额", "24H Volume")} /></article>
+    <article><header><span>USER OI</span><strong>{pick("用户 OI 日曲线", "Daily User OI")}</strong></header><MetricLine points={points} field="user_open_interest_usd" color="#9472c5" label={pick("用户 OI", "User OI")} marketLabel={pick("市场数", "Markets")} /></article>
+    <article><header><span>24H VOLUME</span><strong>{pick("每日 24H 成交额", "Daily 24H Volume")}</strong></header><MetricLine points={points} field="total_volume_24h_usd" color="#68a58c" label={pick("24H 成交额", "24H Volume")} marketLabel={pick("市场数", "Markets")} /></article>
   </div>;
 }
