@@ -49,7 +49,10 @@ def test_lighter_and_variational_volume_reject_missing_or_negative_values():
     with _client(lambda _: httpx.Response(200, json={
         "code": 200, "total": 2, "daily_usd_volume": "123.45"
     })) as client:
-        assert fetch_lighter_volume(client, Settings()).volume_24h_usd == Decimal("123.45")
+        lighter = fetch_lighter_volume(client, Settings())
+    assert lighter.volume_24h_usd == Decimal("123.45")
+    assert lighter.evidence["reported_markets"] == 2
+    assert isinstance(lighter.evidence["reported_markets"], int)
     result = variational_volume_from_payload({
         "total_volume_24h": "987.65",
         "listings": [

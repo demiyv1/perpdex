@@ -127,7 +127,9 @@ def fetch_lighter_volume(client: httpx.Client, settings: Settings) -> VolumeObse
         source=LIGHTER_SOURCE,
         evidence={
             "endpoint": endpoint,
-            "reported_markets": payload.get("total"),
+            # json.loads(parse_int=Decimal) preserves numeric precision, but
+            # evidence must remain JSON-serializable for PostgreSQL JSONB.
+            "reported_markets": int(_decimal(payload.get("total"), field="total")),
             "window": "TRAILING_24H_SAMPLED_AFTER_UTC_BOUNDARY",
             "methodology_version": METHOD,
         },
