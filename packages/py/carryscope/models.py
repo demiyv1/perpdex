@@ -43,9 +43,7 @@ class BuybackExecution(AuditMixin, Base):
     normalized: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     raw_fill: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     __table_args__ = (
-        UniqueConstraint(
-            "platform", "execution_key", name="uq_buyback_execution_identity"
-        ),
+        UniqueConstraint("platform", "execution_key", name="uq_buyback_execution_identity"),
     )
 
 
@@ -60,7 +58,9 @@ class BuybackCaptureRun(AuditMixin, Base):
     reason: Mapped[str | None] = mapped_column(String(255))
     __table_args__ = (
         Index("ix_buyback_run_day", "platform", "day_utc", "created_at"),
-        CheckConstraint("status IN ('COMPLETE','PARTIAL','UNKNOWN','FAILED')", name="ck_buyback_run_status"),
+        CheckConstraint(
+            "status IN ('COMPLETE','PARTIAL','UNKNOWN','FAILED')", name="ck_buyback_run_status"
+        ),
     )
 
 
@@ -771,6 +771,7 @@ class SettlementPoolParty(AuditMixin, Base):
     __table_args__ = (
         UniqueConstraint("pool_address", "party_address", name="uq_settlement_pool_party"),
         Index("ix_settlement_pool_party_pool", "pool_address"),
+        Index("ix_settlement_pool_party_first_seen_block", "first_seen_block"),
     )
     pool_address: Mapped[str] = mapped_column(String(42), nullable=False)
     party_address: Mapped[str] = mapped_column(String(42), nullable=False)
@@ -861,6 +862,7 @@ class ClearingEvent(AuditMixin, Base):
         UniqueConstraint("chain_id", "tx_hash", "log_index", name="uq_clearing_event_log"),
         Index("ix_clearing_event_time", "event_type", "block_timestamp"),
         Index("ix_clearing_event_pool_time", "pool_address", "block_timestamp"),
+        Index("ix_clearing_event_block_number", "block_number"),
     )
     chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     block_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -895,6 +897,7 @@ class ERC20Flow(AuditMixin, Base):
         UniqueConstraint("chain_id", "tx_hash", "log_index", name="uq_erc20_flow_log"),
         Index("ix_erc20_flow_time", "block_timestamp"),
         Index("ix_erc20_flow_addresses", "from_address", "to_address"),
+        Index("ix_erc20_flow_block_number", "block_number"),
     )
     chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     block_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -929,9 +932,7 @@ class OLPReconciliationResult(AuditMixin, Base):
             name="ck_olp_reconciliation_path",
         ),
     )
-    clearing_event_id: Mapped[str] = mapped_column(
-        ForeignKey("clearing_events.id"), nullable=False
-    )
+    clearing_event_id: Mapped[str] = mapped_column(ForeignKey("clearing_events.id"), nullable=False)
     chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     tx_hash: Mapped[str] = mapped_column(String(66), nullable=False)
     log_index: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -940,12 +941,8 @@ class OLPReconciliationResult(AuditMixin, Base):
     expected_amount_raw: Mapped[Decimal] = mapped_column(Numeric(78, 0), nullable=False)
     matched_amount_raw: Mapped[Decimal] = mapped_column(Numeric(78, 0), nullable=False)
     direct_amount_raw: Mapped[Decimal] = mapped_column(Numeric(78, 0), nullable=False)
-    source_to_oracle_amount_raw: Mapped[Decimal] = mapped_column(
-        Numeric(78, 0), nullable=False
-    )
-    oracle_to_pool_amount_raw: Mapped[Decimal] = mapped_column(
-        Numeric(78, 0), nullable=False
-    )
+    source_to_oracle_amount_raw: Mapped[Decimal] = mapped_column(Numeric(78, 0), nullable=False)
+    oracle_to_pool_amount_raw: Mapped[Decimal] = mapped_column(Numeric(78, 0), nullable=False)
     difference_raw: Mapped[Decimal] = mapped_column(Numeric(78, 0), nullable=False)
     receipt_status: Mapped[str | None] = mapped_column(String(16))
     receipt_to: Mapped[str | None] = mapped_column(String(42))
@@ -1079,9 +1076,7 @@ class OLPArchiveManifest(AuditMixin, Base):
 
     __tablename__ = "olp_archive_manifests"
     __table_args__ = (
-        UniqueConstraint(
-            "dataset", "cutoff_at", "sha256", name="uq_olp_archive_manifest"
-        ),
+        UniqueConstraint("dataset", "cutoff_at", "sha256", name="uq_olp_archive_manifest"),
         Index("ix_olp_archive_manifest_dataset_time", "dataset", "created_at"),
         CheckConstraint(
             "status IN ('VERIFIED_LOCAL','VERIFIED_OFFSITE','RESTORE_VERIFIED')",
