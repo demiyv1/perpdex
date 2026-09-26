@@ -78,7 +78,7 @@ class BuybackCaptureRun(AuditMixin, Base):
 
 
 class BuybackExecutionRawEvidence(Base):
-    """Time-limited provider payload; normalized execution rows remain permanent."""
+    """Time-limited provider payload for the bounded value-capture window."""
 
     __tablename__ = "buyback_execution_raw_evidence"
     execution_id: Mapped[str] = mapped_column(

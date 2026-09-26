@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--sha256", required=True)
     subparsers.add_parser(
         "prune-buyback-raw",
-        help="delete only expired raw provider payloads; keep normalized ledger records",
+        help="prune expired raw evidence and value-capture rows outside the rolling window",
     )
     collector = subparsers.add_parser("collect", help="run one idempotent collector job")
     collector.add_argument("job", choices=sorted(ALLOWED_JOBS))

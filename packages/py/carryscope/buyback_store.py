@@ -19,6 +19,9 @@ from .models import (
     BuybackExecution,
     BuybackExecutionRawEvidence,
     BuybackRunRawEvidence,
+    PlatformMetricDailySnapshot,
+    ProtocolVaultDailySnapshot,
+    ProtocolVolumeDailySnapshot,
 )
 
 
@@ -321,8 +324,10 @@ def prune_buyback_raw_evidence(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Delete expired provider payloads only; permanent normalized rows are untouched."""
+    """Keep the secondary value-capture workspace inside a bounded local window."""
     now = (now or datetime.now(UTC)).astimezone(UTC)
+    cutoff_day = now.date() - timedelta(days=settings.value_capture_retention_days)
+    cutoff_at = datetime.combine(cutoff_day, datetime.min.time(), UTC)
     engine = create_engine(settings.database_ingest_url, pool_pre_ping=True)
     try:
         with Session(engine) as session, session.begin():
@@ -330,19 +335,44 @@ def prune_buyback_raw_evidence(
                 text("SELECT pg_try_advisory_xact_lock(478392602)")
             ):
                 return {"status": "LOCKED"}
+            if engine.dialect.name == "postgresql":
+                session.execute(text("SET LOCAL carryscope.value_capture_retention = 'on'"))
             executions = session.execute(delete(BuybackExecutionRawEvidence).where(
-                BuybackExecutionRawEvidence.retain_until <= now
+                (BuybackExecutionRawEvidence.retain_until <= now)
+                | (BuybackExecutionRawEvidence.occurred_at < cutoff_at)
             )).rowcount
             runs = session.execute(delete(BuybackRunRawEvidence).where(
-                BuybackRunRawEvidence.retain_until <= now
+                (BuybackRunRawEvidence.retain_until <= now)
+                | (BuybackRunRawEvidence.day_utc < cutoff_day.isoformat())
+            )).rowcount
+            capture_runs = session.execute(delete(BuybackCaptureRun).where(
+                BuybackCaptureRun.day_utc < cutoff_day.isoformat()
+            )).rowcount
+            normalized_executions = session.execute(delete(BuybackExecution).where(
+                BuybackExecution.occurred_at < cutoff_at
+            )).rowcount
+            volume_snapshots = session.execute(delete(ProtocolVolumeDailySnapshot).where(
+                ProtocolVolumeDailySnapshot.day_utc < cutoff_day.isoformat()
+            )).rowcount
+            vault_snapshots = session.execute(delete(ProtocolVaultDailySnapshot).where(
+                ProtocolVaultDailySnapshot.snapshot_date_utc < cutoff_at
+            )).rowcount
+            platform_snapshots = session.execute(delete(PlatformMetricDailySnapshot).where(
+                PlatformMetricDailySnapshot.snapshot_date_utc < cutoff_at
             )).rowcount
         return {
             "status": "COMPLETE",
-            "retention_days": settings.buyback_raw_retention_days,
-            "cutoff": _stamp(now - timedelta(days=settings.buyback_raw_retention_days)),
+            "raw_retention_days": settings.buyback_raw_retention_days,
+            "value_capture_retention_days": settings.value_capture_retention_days,
+            "cutoff": _stamp(cutoff_at),
             "execution_raw_deleted": executions,
             "run_raw_deleted": runs,
-            "permanent_records_deleted": 0,
+            "capture_runs_deleted": capture_runs,
+            "normalized_executions_deleted": normalized_executions,
+            "protocol_volume_snapshots_deleted": volume_snapshots,
+            "protocol_vault_snapshots_deleted": vault_snapshots,
+            "platform_metric_snapshots_deleted": platform_snapshots,
+            "rolling_ledger_records_deleted": capture_runs + normalized_executions,
             "offsite_archive_required": False,
         }
     finally:

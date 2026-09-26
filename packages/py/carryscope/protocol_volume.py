@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
 import httpx
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from .config import Settings
@@ -209,10 +209,31 @@ def collect_protocol_volumes(settings: Settings, day: date) -> dict[str, Any]:
         raise ValueError("closed UTC day required")
     engine = create_engine(settings.database_ingest_url, pool_pre_ping=True)
     outcomes: dict[str, Any] = {}
+    lock_connection = engine.connect()
     try:
-        with httpx.Client(timeout=httpx.Timeout(30, connect=5)) as client:
+        if engine.dialect.name == "postgresql" and not lock_connection.scalar(
+            text("SELECT pg_try_advisory_lock(478392603)")
+        ):
+            return {"day": day.isoformat(), "platforms": {}, "status": "LOCKED"}
+        with httpx.Client(timeout=httpx.Timeout(30, connect=5), trust_env=False) as client:
             for platform, fetch in PROVIDERS:
                 captured_at = datetime.now(UTC)
+                with Session(engine) as session:
+                    existing = session.scalar(
+                        select(ProtocolVolumeDailySnapshot).where(
+                            ProtocolVolumeDailySnapshot.platform == platform,
+                            ProtocolVolumeDailySnapshot.day_utc == day.isoformat(),
+                            ProtocolVolumeDailySnapshot.status == "COMPLETE",
+                        )
+                    )
+                if existing is not None:
+                    outcomes[platform] = {
+                        "status": "COMPLETE",
+                        "volume_24h_usd": str(existing.volume_24h_usd),
+                        "snapshot_id": existing.id,
+                        "reused": True,
+                    }
+                    continue
                 try:
                     observation = fetch(client, settings)
                     snapshot_id = uuid.uuid4().hex
@@ -234,6 +255,24 @@ def collect_protocol_volumes(settings: Settings, day: date) -> dict[str, Any]:
                         "snapshot_id": snapshot_id,
                     }
                 except Exception as error:
+                    reason = type(error).__name__
+                    with Session(engine) as session:
+                        prior_failure = session.scalar(
+                            select(ProtocolVolumeDailySnapshot).where(
+                                ProtocolVolumeDailySnapshot.platform == platform,
+                                ProtocolVolumeDailySnapshot.day_utc == day.isoformat(),
+                                ProtocolVolumeDailySnapshot.status == "FAILED",
+                                ProtocolVolumeDailySnapshot.reason == reason,
+                            ).order_by(ProtocolVolumeDailySnapshot.created_at.desc())
+                        )
+                    if prior_failure is not None:
+                        outcomes[platform] = {
+                            "status": "FAILED",
+                            "reason": reason,
+                            "snapshot_id": prior_failure.id,
+                            "reused": True,
+                        }
+                        continue
                     snapshot_id = uuid.uuid4().hex
                     row = ProtocolVolumeDailySnapshot(
                         id=snapshot_id,
@@ -244,15 +283,18 @@ def collect_protocol_volumes(settings: Settings, day: date) -> dict[str, Any]:
                         captured_at=captured_at,
                         source=dict(PROVIDERS)[platform].__name__,
                         source_evidence={"methodology_version": METHOD},
-                        reason=type(error).__name__,
+                        reason=reason,
                     )
                     with Session(engine) as session, session.begin():
                         session.add(row)
                     outcomes[platform] = {
                         "status": "FAILED",
-                        "reason": type(error).__name__,
+                        "reason": reason,
                         "snapshot_id": snapshot_id,
                     }
     finally:
+        if engine.dialect.name == "postgresql":
+            lock_connection.execute(text("SELECT pg_advisory_unlock(478392603)"))
+        lock_connection.close()
         engine.dispose()
     return {"day": day.isoformat(), "platforms": outcomes}

@@ -1,15 +1,15 @@
 # 价值捕获雏形：运行与交接
 
-本地预览：`http://127.0.0.1:3100/buybacks`。代码仍在开发分支，未部署生产、未创建 PR。生产完整备份尚未验证，继续保留先备份再开 PR 的要求。
+公开入口为 `/buybacks`，四个平台各有 `/dex/{protocol}` 最小详情页。发布始终先执行 PostgreSQL 备份、前向迁移、构建与健康检查。
 
-## 当前真实能力（2026-09-22）
+## 当前真实能力（2026-09-27）
 
 | 平台 | 数据接入 | 页面 |
 |---|---|---|
-| HYPE | 官方 Assistance Fund HYPE/USDC 成交；已保存 3 日，其中 1 日部分覆盖 | 日支出、30 日窗口曲线、逐笔分页和内容哈希 |
-| Aster | 官方买回钱包的公开 spot fills；已补齐 2026-08-22 至 09-20 共 30 日 | 完整 30 日支出曲线、日期选择、每日原始响应证据 |
-| Lighter | 官方机制地址已核对；零地址下有多个账户；index=0 成交查询返回要求授权 | 显示明确缺口，不用金库余额冒充实际回购 |
-| VAR | 从现有生产公开 API 镜像了 5 条金库、8 条成交量快照到本地 | 金库余额和相邻快照差值仅作观察；复合价值捕获由仓库维护者接入，每 1B 暂留空 |
+| Hyperliquid | 官方 Assistance Fund HYPE/USDC 成交与官方 perp+spot 24H 成交额 | 90 日回购/成交额曲线；逐笔证据仅在滚动窗口内提供 |
+| Aster | 官方买回钱包公开 spot fills 与官方 perp+spot 24H 成交额 | 90 日回购/成交额曲线；缺少稳定逐笔链上哈希时不伪造 |
+| Lighter | 官方 `exchangeStats` 24H 成交额；官方每日 TWAP 机制 | 90 日成交额曲线；公开回购成交不可稳定读取时金额为 N/A，不补零 |
+| Variational | PostgreSQL 中的统一分钟市场快照、金库日快照 | 90 日 Perp/Swap 成交额与每日正向金库余额增量实验参考 |
 
 VAR 本地快照 source 标为 `VARSCOPE_PUBLIC_API_MIRROR`，不是本轮独立 RPC 验证。生产环境运行时直接读取该环境原有每日快照表，不向 varscope.xyz 发请求。镜像原始响应在被 Git 忽略的 `local-data/var-vault.txt`、`var-volume.txt`。
 
@@ -17,7 +17,7 @@ HYPE/Aster 的同窗口平台成交额口径尚未核验，因此每 1B 指标�
 
 ## 指标与曲线
 
-`GET /api/v1/value-capture` 返回四个平台各 30 个已结束 UTC 日期。未采集值是 null，曲线断开；部分覆盖用金色点标注。只查询小型日汇总，Aster 的完整原始证据不随每次页面刷新读取。页面没有自动轮询交易平台。
+`GET /api/v1/value-capture` 返回四个平台各 90 个已结束 UTC 日期。未采集值是 null，曲线断开；部分覆盖明确标注。只查询小型日汇总，页面访问不会请求任何交易平台。
 
 每 1B = 捕获金额 / 对应成交量 × 1,000,000,000，输出为 USDC 或 USDT / 1B USD traded。未假定稳定币始终等于一美元，不跨币种直接排名。金额计算用 Decimal，只有图形坐标和展示转换为浮点。
 
@@ -38,9 +38,9 @@ BUYBACKS_ENABLED=true DATA_MODE=live DATABASE_INGEST_URL=实际写入数据库 \
   .venv/bin/carryscope value-capture-daily
 ```
 
-按顺序采 HYPE、Aster；某平台失败仍尝试另一平台，汇总失败退出非零。VAR 沿用已存在的 daily-snapshot；Lighter 尚未伪装成已启用采集。`carryscope-buybacks.timer` 对应 00:10 UTC，目前只提供配置，未在生产启用。
+按顺序采 Hyperliquid、Aster 回购和四个平台的日成交额；某平台失败仍尝试其他平台，失败不会被写成零。Variational 只读取统一的 PostgreSQL 市场快照；Lighter 只保存可核验成交额，不生成虚构回购。`carryscope-buybacks.timer` 在 00:10 UTC 运行。
 
-压缩归档与 Drive 兼容性见 [DAILY_STORAGE.md](DAILY_STORAGE.md)。自动上传授权及远端下载校验尚未完成，不清理任何证据。
+滚动留存见 [DAILY_STORAGE.md](DAILY_STORAGE.md)：页面 90 日、标准数据 92 日、原始响应 90 日，不做异地归档。
 
 ## 状态监控交接
 

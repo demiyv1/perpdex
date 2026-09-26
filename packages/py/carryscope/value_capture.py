@@ -118,7 +118,10 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 BuybackCaptureRun.created_at,
                 BuybackCaptureRun.reason,
             )
-            .where(BuybackCaptureRun.day_utc < today.isoformat())
+            .where(
+                BuybackCaptureRun.day_utc >= first.isoformat(),
+                BuybackCaptureRun.day_utc < today.isoformat(),
+            )
             .order_by(BuybackCaptureRun.created_at.desc(), BuybackCaptureRun.id.desc())
         ).all()
         volume_rows = session.execute(
@@ -267,7 +270,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
         cumulative_buyback = str(verified_total) if verified_days > 0 else None
         cumulative_days = verified_days
         cumulative_since = first_capture_day
-        cumulative_basis = "COMPLETE_CAPTURED_UTC_DAYS_ONLY"
+        cumulative_basis = "ROLLING_90D_COMPLETE_CAPTURED_UTC_DAYS_ONLY"
         if platform == "variational":
             observed: list[tuple[str, str]] = []
             for row in series:
@@ -281,7 +284,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             )
             cumulative_days = len(observed)
             cumulative_since = observed[0][0] if observed else None
-            cumulative_basis = "SUM_OF_DAILY_POSITIVE_TREASURY_INCREASE_100_PERCENT_VALUES"
+            cumulative_basis = "ROLLING_90D_SUM_OF_DAILY_POSITIVE_TREASURY_INCREASE_VALUES"
         platforms.append(
             {
                 "id": platform,
@@ -309,12 +312,24 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 "annualized_reference_unit": (
                     "USDC_PER_YEAR" if platform == "variational" else None
                 ),
+                "data_status": (
+                    "UNAVAILABLE_PUBLIC_EXECUTIONS"
+                    if platform == "lighter"
+                    else "OBSERVED" if any(row["capture"] is not None for row in series)
+                    else "AWAITING_FIRST_COMPLETE_DAY"
+                ),
             }
         )
     return {
         "days": WINDOW_DAYS,
         "schedule": "00:10 UTC",
         "volume_window": "TRAILING_24H_SAMPLED_AFTER_UTC_BOUNDARY",
+        "storage_policy": {
+            "display_days": WINDOW_DAYS,
+            "database_retention_days": repository.settings.value_capture_retention_days,
+            "raw_evidence_retention_days": repository.settings.buyback_raw_retention_days,
+            "policy": "ROLLING_LOCAL_RETENTION_NO_OFFSITE_ARCHIVE",
+        },
         "platforms": platforms,
         "variational_business": {
             "reference_rate": str(VARIATIONAL_REFERENCE_RATE),
@@ -323,5 +338,5 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             "business_value_basis": "VOLUME_ONLY_NO_BUYBACK_ALLOCATION",
             "series": variational_business_series,
         },
-        "methodology_version": "value-capture-daily-v8",
+        "methodology_version": "value-capture-daily-v9",
     }

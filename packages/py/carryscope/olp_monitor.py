@@ -411,7 +411,10 @@ class ArbitrumRPC:
             raise ValueError("production RPC cannot target a private address")
         self.settings = settings
         self.client = httpx.Client(
-            timeout=httpx.Timeout(30, connect=8), transport=transport, follow_redirects=False
+            timeout=httpx.Timeout(30, connect=8),
+            transport=transport,
+            follow_redirects=False,
+            trust_env=False,
         )
         self._request_id = 0
 

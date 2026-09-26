@@ -24,7 +24,15 @@ from carryscope.buyback_store import (
     prune_buyback_raw_evidence,
 )
 from carryscope.config import Settings
-from carryscope.models import Base, BuybackExecution, BuybackExecutionRawEvidence
+from carryscope.models import (
+    Base,
+    BuybackCaptureRun,
+    BuybackExecution,
+    BuybackExecutionRawEvidence,
+    PlatformMetricDailySnapshot,
+    ProtocolVaultDailySnapshot,
+    ProtocolVolumeDailySnapshot,
+)
 from carryscope.repository import DatabaseRepository
 
 DAY = date(2026, 9, 20)
@@ -180,7 +188,7 @@ def test_persistence_retries_conflicts_and_failed_capture_preserve_evidence(tmp_
     engine.dispose()
 
 
-def test_raw_retention_prunes_payload_but_keeps_normalized_ledger(tmp_path):
+def test_raw_retention_prunes_payload_inside_rolling_ledger_window(tmp_path):
     url = f"sqlite+pysqlite:///{tmp_path / 'retention.db'}"
     engine = create_engine(url)
     Base.metadata.create_all(engine)
@@ -203,7 +211,7 @@ def test_raw_retention_prunes_payload_but_keeps_normalized_ledger(tmp_path):
     )
     result = prune_buyback_raw_evidence(settings, now=NOW)
     assert result["execution_raw_deleted"] == 1
-    assert result["permanent_records_deleted"] == 0
+    assert result["rolling_ledger_records_deleted"] == 0
     with Session(engine) as session:
         assert session.get(BuybackExecution, event_id) is not None
         assert session.get(BuybackExecutionRawEvidence, event_id) is None
@@ -215,6 +223,66 @@ def test_raw_retention_prunes_payload_but_keeps_normalized_ledger(tmp_path):
     assert evidence["provider_trade_id"] == "1"
     with pytest.raises(ValueError, match="outside local retention"):
         export_archive(engine, run_id, tmp_path)
+    engine.dispose()
+
+
+def test_value_capture_retention_deletes_only_rows_outside_rolling_window(tmp_path):
+    url = f"sqlite+pysqlite:///{tmp_path / 'rolling-retention.db'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    old_at = datetime(2026, 9, 20, tzinfo=UTC)
+    recent_at = datetime(2026, 12, 29, tzinfo=UTC)
+    with Session(engine) as session, session.begin():
+        for prefix, occurred_at in (("old", old_at), ("recent", recent_at)):
+            day = occurred_at.date().isoformat()
+            session.add(BuybackExecution(
+                id=f"{prefix}-execution", platform="hyperliquid",
+                execution_key=f"{prefix}/1", occurred_at=occurred_at,
+                normalized={}, raw_fill=None,
+            ))
+            session.add(BuybackCaptureRun(
+                id=f"{prefix}-run", platform="hyperliquid", day_utc=day,
+                status="COMPLETE", summary={}, source_evidence={}, event_ids=[],
+            ))
+            session.add(ProtocolVolumeDailySnapshot(
+                id=f"{prefix}-volume", platform="hyperliquid", day_utc=day,
+                status="COMPLETE", volume_24h_usd=Decimal("1"),
+                captured_at=occurred_at, source="test", source_evidence={},
+            ))
+            session.add(ProtocolVaultDailySnapshot(
+                id=f"{prefix}-vault", snapshot_date_utc=occurred_at,
+                retrieved_at=occurred_at, balance_usdc=Decimal("1"),
+                source_block_number=1, wallet_address="0x0000000000000000000000000000000000000001",
+                token_contract="0x0000000000000000000000000000000000000002",
+                chain="arbitrum", source="test", data_quality="PASS",
+                calculation_version="test",
+            ))
+            session.add(PlatformMetricDailySnapshot(
+                id=f"{prefix}-platform", snapshot_date_utc=occurred_at,
+                retrieved_at=occurred_at, user_open_interest_usd=Decimal("1"),
+                total_volume_24h_usd=Decimal("1"), market_count=1,
+                source_content_hash=prefix, source="test", data_quality="PASS",
+                calculation_version="test",
+            ))
+    result = prune_buyback_raw_evidence(
+        Settings(
+            data_mode="live", buybacks_enabled=True,
+            database_ingest_url=url, value_capture_retention_days=92,
+        ),
+        now=datetime(2026, 12, 31, tzinfo=UTC),
+    )
+    assert result["rolling_ledger_records_deleted"] == 2
+    assert result["protocol_volume_snapshots_deleted"] == 1
+    assert result["protocol_vault_snapshots_deleted"] == 1
+    assert result["platform_metric_snapshots_deleted"] == 1
+    with Session(engine) as session:
+        assert session.get(BuybackExecution, "old-execution") is None
+        assert session.get(BuybackCaptureRun, "old-run") is None
+        assert session.get(BuybackExecution, "recent-execution") is not None
+        assert session.get(BuybackCaptureRun, "recent-run") is not None
+        assert session.get(ProtocolVolumeDailySnapshot, "recent-volume") is not None
+        assert session.get(ProtocolVaultDailySnapshot, "recent-vault") is not None
+        assert session.get(PlatformMetricDailySnapshot, "recent-platform") is not None
     engine.dispose()
 
 

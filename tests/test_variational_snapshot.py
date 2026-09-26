@@ -108,7 +108,7 @@ def test_collectors_and_hourly_listing_history_read_postgres_without_upstream(
     result = run_job(settings, "observation", scheduled_at=observed_at)
     assert result["rows"] == 4
 
-    with httpx.Client() as client:
+    with httpx.Client(trust_env=False) as client:
         volume = fetch_variational_volume(client, settings)
     assert volume.volume_24h_usd == Decimal("1234567.8901")
     assert volume.evidence["source"] == "POSTGRES_CANONICAL_SNAPSHOT"

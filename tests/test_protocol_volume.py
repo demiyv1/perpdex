@@ -77,19 +77,21 @@ def test_daily_collection_does_not_read_expired_snapshot(monkeypatch, tmp_path):
     Base.metadata.create_all(engine)
     engine.dispose()
 
+    calls = 0
+
+    def observation(_client, _settings):
+        nonlocal calls
+        calls += 1
+        return VolumeObservation(
+            platform="variational",
+            volume_24h_usd=Decimal("123.45"),
+            source="test",
+            evidence={"business_subtotals": {}},
+        )
+
     monkeypatch.setattr(
         "carryscope.protocol_volume.PROVIDERS",
-        (
-            (
-                "variational",
-                lambda _client, _settings: VolumeObservation(
-                    platform="variational",
-                    volume_24h_usd=Decimal("123.45"),
-                    source="test",
-                    evidence={"business_subtotals": {}},
-                ),
-            ),
-        ),
+        (("variational", observation),),
     )
     settings = Settings(
         data_mode="live",
@@ -100,3 +102,7 @@ def test_daily_collection_does_not_read_expired_snapshot(monkeypatch, tmp_path):
 
     assert result["platforms"]["variational"]["status"] == "COMPLETE"
     assert result["platforms"]["variational"]["volume_24h_usd"] == "123.45"
+    retry = collect_protocol_volumes(settings, date(2026, 9, 20))
+    assert retry["platforms"]["variational"]["reused"] is True
+    assert retry["platforms"]["variational"]["snapshot_id"] == result["platforms"]["variational"]["snapshot_id"]
+    assert calls == 1

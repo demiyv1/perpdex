@@ -18,7 +18,7 @@
 
 COMPLETE 只表示在上述接口保留窗口和响应语义下覆盖成立。没有此前成交作为边界证据时，即使返回为空，也不能标记完整的零回购日。五分钟等待及 API 已返回成交是本版本确认依据，不伪装为独立区块审计。
 
-某些成交 hash 为全零。事件身份使用账户与 `tid`，绝不把全零 hash 当唯一交易定位。标准事件永久保存时间、数量、金额、手续费、provider trade ID、可用的 provider hash 和原始内容 SHA-256；原始 fill JSON 单独保留 90 天。每日 run manifest 引用本次有效的记录集合；内容完全相同的重跑复用同一 manifest，避免重复占用。原始 JSON 到期后删除不影响标准账本和每日汇总复盘。
+某些成交 hash 为全零。事件身份使用账户与 `tid`，绝不把全零 hash 当唯一交易定位。页面展示最近 90 个完整 UTC 日；标准事件、日期 manifest 与日快照在 PostgreSQL 保留 92 日滚动窗口，原始 fill JSON 保留 90 日。内容完全相同的重跑复用同一 manifest，避免重复占用。该轻量板块不做异地归档，窗口外数据由受限留存任务删除。
 
 PostgreSQL 使用事务级 advisory lock 防止同时采集；执行证据和日期 manifest 原子提交。失败在独立事务记录。读端优先保留最近 COMPLETE 结果，后续失败或历史截断不会把已有完整日期替换为空；同时显示最新尝试状态及旧结果采集时间。若始终无完整结果，显示最近非失败的小计。SQLite 仅供本地串行预览。
 
@@ -59,7 +59,7 @@ npm run dev -- --port 3100
 
 新增 `carryscope-buybacks.timer` 为 00:10 UTC（北京时间 08:10），采集上一完整 UTC 日；相比零点留十分钟缓冲，不改现有日快照或实验调度。安装脚本不会自动启用新 timer。Persistent 补触发只采集最近完整日，不自动填满长时间停机缺口；历史补采通过显式 `--day` 串行执行，并受源窗口限制。
 
-`carryscope-buyback-retention.timer` 每日清理 `retain_until` 已到期的原始 provider JSON，只拥有两张限时证据表的删除权限；永久执行账本和每日 manifest 保持不可变。本策略不配置、依赖或声明异地归档，未来若策略改变需另行设计和验证。
+`carryscope-buyback-retention.timer` 每日清理到期原始 provider JSON，以及 92 日窗口外的标准执行账本、日期 manifest、协议成交额、Variational 金库与平台日快照。表仍禁止普通 UPDATE/DELETE；只有持有 advisory lock 且显式设置当前事务留存开关的 ingest 角色可以删除。该策略不配置、依赖或声明异地归档。
 
 部署前必须核实稳定生产备份、隔离恢复、迁移兼容及 PostgreSQL 权限；本地 SQLite 测试不能替代这些证据。通过审核后才迁移到 `0013_buyback_evidence`，设置后端 `BUYBACKS_ENABLED=true`，以 `NEXT_PUBLIC_BUYBACKS_ENABLED=true` 重建前端。先人工跑一个完整日并抽查证据，再由维护者启用定时任务。
 

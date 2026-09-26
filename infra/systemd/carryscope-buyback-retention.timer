@@ -1,5 +1,5 @@
 [Unit]
-Description=CarryScope 90-day raw buyback evidence retention
+Description=CarryScope bounded value-capture data retention
 
 [Timer]
 OnCalendar=*-*-* 03:05:00 UTC
