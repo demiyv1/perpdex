@@ -10,7 +10,12 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from .buyback_store import _digest, _stamp
-from .models import BuybackCaptureRun, BuybackExecution
+from .models import (
+    BuybackCaptureRun,
+    BuybackExecution,
+    BuybackExecutionRawEvidence,
+    BuybackRunRawEvidence,
+)
 
 
 def verify_archive(path: Path, expected_sha256: str) -> dict[str, Any]:
@@ -41,12 +46,18 @@ def export_archive(engine: Engine, run_id: str, directory: Path) -> dict[str, An
         run = session.get(BuybackCaptureRun, run_id)
         if run is None:
             raise ValueError("capture run not found")
+        run_raw = session.get(BuybackRunRawEvidence, run_id)
+        if run.raw_evidence_sha256 is not None and run_raw is None:
+            raise ValueError("capture-level raw evidence is outside local retention")
         # The filename derives from a digest rather than provider-controlled strings.
         path = directory / f"buybacks-{_digest(run.id)}.jsonl.gz"
         header = {"schema": "carryscope-buybacks-v1", "run": {
             "id": run.id, "platform": run.platform, "day_utc": run.day_utc,
             "status": run.status, "summary": run.summary,
             "source_evidence": run.source_evidence, "event_ids": run.event_ids,
+            "raw_evidence": run_raw.raw_evidence if run_raw is not None else None,
+            "raw_evidence_sha256": run.raw_evidence_sha256,
+            "raw_evidence_status": "AVAILABLE" if run_raw is not None else "PRUNED",
             "reason": run.reason, "recorded_at": _stamp(run.created_at),
         }}
         if path.exists():
@@ -61,8 +72,17 @@ def export_archive(engine: Engine, run_id: str, directory: Path) -> dict[str, An
                     event = session.get(BuybackExecution, key)
                     if event is None:
                         raise ValueError("capture references missing execution evidence")
+                    evidence = session.get(BuybackExecutionRawEvidence, key)
+                    if evidence is None:
+                        raise ValueError(
+                            "raw evidence is outside local retention; archive unavailable"
+                        )
                     record = {"id": event.id, "normalized": event.normalized,
-                              "raw_fill": event.raw_fill, "recorded_at": _stamp(event.created_at)}
+                              "raw_fill": evidence.raw_fill,
+                              "raw_fill_sha256": event.raw_fill_sha256,
+                              "provider_trade_id": event.provider_trade_id,
+                              "provider_hash": event.provider_hash,
+                              "recorded_at": _stamp(event.created_at)}
                     compressed.write((json.dumps(record, sort_keys=True) + "\n").encode())
             with path.open("rb") as source:
                 sha256 = hashlib.file_digest(source, "sha256").hexdigest()

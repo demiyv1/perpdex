@@ -16,7 +16,11 @@ type Day = {
 };
 type Execution = {
   id: string; occurred_at: string; quantity: string; payment_quantity: string;
-  execution_index: string; raw_fill: { px: string; fee: string; feeToken: string; hash: string };
+  execution_index: string; execution_price: string | null; fee_quantity: string | null;
+  fee_asset: string | null; provider_trade_id: string | null; provider_hash: string | null;
+  provider_hash_status: "AVAILABLE" | "ZERO_HASH_FROM_PROVIDER" | "NOT_PROVIDED";
+  raw_fill_sha256: string; raw_evidence_status: "AVAILABLE" | "PRUNED";
+  raw_fill: { px?: string; fee?: string; feeToken?: string; hash?: string } | null;
 };
 type EventPage = { items: Execution[]; next_offset: number | null; total: number; run_id: string };
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
@@ -114,7 +118,7 @@ export function BuybackDashboard() {
     <section className={styles.panel}>
       <div className={styles.sectionHead}><h2>{pick("成交与证据", "Executions & evidence")}</h2><span>{selected ?? "—"} UTC</span></div>
       {eventError ? <p role="alert">{pick("明细读取失败，等待下一次自动读取。", "Could not load executions; waiting for the next automatic read.")}</p> : eventLoading || (runId && !displayed) ? <p role="status">{pick("正在读取明细…", "Loading executions…")}</p> : !runId ? <p>{pick("该日期尚无成交覆盖证明。", "No execution coverage is available for this date.")}</p> : <>
-        <div className={styles.tableWrap}><table><thead><tr><th>{pick("成交时间 UTC", "Execution time UTC")}</th><th>HYPE</th><th>{pick("价格 USDC", "Price USDC")}</th><th>{pick("支出 USDC", "Paid USDC")}</th><th>{pick("手续费", "Fee")}</th><th>{pick("原始证据", "Raw evidence")}</th></tr></thead><tbody>{displayed?.items.map(event => <tr key={event.id}><td>{stamp(event.occurred_at).slice(11, 19)}</td><td>{event.quantity}</td><td>{event.raw_fill.px}</td><td>{event.payment_quantity}</td><td>{event.raw_fill.fee} {event.raw_fill.feeToken}</td><td><a target="_blank" rel="noreferrer" href={`${apiBase}/api/v1/buybacks/evidence/${event.id}`}>#{event.execution_index} ↗</a></td></tr>)}</tbody></table></div>
+        <div className={styles.tableWrap}><table><thead><tr><th>{pick("成交时间 UTC", "Execution time UTC")}</th><th>HYPE</th><th>{pick("价格 USDC", "Price USDC")}</th><th>{pick("支出 USDC", "Paid USDC")}</th><th>{pick("手续费", "Fee")}</th><th>{pick("证据标识", "Evidence identity")}</th></tr></thead><tbody>{displayed?.items.map(event => <tr key={event.id}><td>{stamp(event.occurred_at).slice(11, 19)}</td><td>{event.quantity}</td><td>{event.execution_price ?? event.raw_fill?.px ?? "—"}</td><td>{event.payment_quantity}</td><td>{event.fee_quantity ?? event.raw_fill?.fee ?? "—"} {event.fee_asset ?? event.raw_fill?.feeToken ?? ""}</td><td><a target="_blank" rel="noreferrer" href={`${apiBase}/api/v1/buybacks/evidence/${event.id}`}>{event.provider_hash_status === "AVAILABLE" ? `${event.provider_hash?.slice(0, 12)}…` : `tid ${event.provider_trade_id ?? event.execution_index}`} ↗</a><small style={{ display: "block" }}>{event.raw_evidence_status === "AVAILABLE" ? pick("原始响应保留中（90天）", "Raw response retained (90 days)") : pick("原始响应已清理 · SHA-256保留", "Raw response pruned · SHA-256 retained")}</small></td></tr>)}</tbody></table></div>
         {displayed?.total === 0 && <p>{pick("此批次没有可计入的购买成交，请结合覆盖状态解读。", "No eligible purchases in this capture; interpret this alongside coverage.")}</p>}
         <div className={styles.pagination}><span>{displayed?.total ? `${offset + 1}–${offset + displayed.items.length} / ${displayed.total}` : "0 / 0"}</span><div><button disabled={offset === 0} onClick={() => { setOffset(Math.max(0, offset - 50)); setEventLoading(true); }}>{pick("上一页", "Previous")}</button><button disabled={displayed?.next_offset == null} onClick={() => { setOffset(displayed?.next_offset ?? 0); setEventLoading(true); }}>{pick("下一页", "Next")}</button></div></div>
       </>}
@@ -124,6 +128,7 @@ export function BuybackDashboard() {
       <h2>{pick("这些数字说明什么", "What these numbers mean")}</h2>
       <p>{pick("只收录官方 Assistance Fund 地址的 HYPE/USDC 买入成交。余额、转账、回购公告与销毁不会再次计入购买。此明细区仅覆盖 Hyperliquid，跨平台数据见上方。", "Only HYPE/USDC purchases by the official Assistance Fund are counted. Balances, transfers, announcements and burns are not additional purchases. This execution detail section covers Hyperliquid; see the multi-platform panel above.")}</p>
       <p>{pick("来源为 Hyperliquid 官方成交接口，保留最近 10,000 笔。完整标记要求请求未截断且可查到日期之前的成交；这不是独立节点的区块验证。美元估值尚未接入，USDC 不按 1 美元换算。", "The official API retains the latest 10,000 fills. Complete coverage requires unsaturated requests and a retained fill preceding the date. This is not independent block verification. USD valuation is unavailable; USDC is not assumed to equal one dollar.")}</p>
+      <p>{pick("原始接口响应在 PostgreSQL 中保留 90 天，期满后仅清理原始 JSON；成交时间、数量、金额、手续费、provider trade ID、可用的 provider hash 与内容 SHA-256 永久保留。本策略不要求或声明异地存档。", "Raw API responses are retained in PostgreSQL for 90 days. After expiry only raw JSON is pruned; time, quantity, consideration, fees, provider trade ID, available provider hash and content SHA-256 remain. This policy neither requires nor claims off-site archival.")}</p>
       <a href="https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees" target="_blank" rel="noreferrer">{pick("官方回购机制 ↗", "Official mechanism ↗")}</a><a href="https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint" target="_blank" rel="noreferrer">{pick("数据接口与限制 ↗", "API & limits ↗")}</a>
     </section>
   </div>;

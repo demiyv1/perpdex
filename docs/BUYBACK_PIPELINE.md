@@ -18,7 +18,7 @@
 
 COMPLETE 只表示在上述接口保留窗口和响应语义下覆盖成立。没有此前成交作为边界证据时，即使返回为空，也不能标记完整的零回购日。五分钟等待及 API 已返回成交是本版本确认依据，不伪装为独立区块审计。
 
-某些成交 hash 为全零。事件身份使用账户与 `tid`，绝不把全零 hash 当唯一交易定位。每条记录保存原始 fill、标准事件及内容 SHA256；同身份修订产生新内容记录。每日 run manifest 引用本次有效的记录集合，历史 manifest 不覆盖。相同数据重跑复用执行证据，只新增任务记录。
+某些成交 hash 为全零。事件身份使用账户与 `tid`，绝不把全零 hash 当唯一交易定位。标准事件永久保存时间、数量、金额、手续费、provider trade ID、可用的 provider hash 和原始内容 SHA-256；原始 fill JSON 单独保留 90 天。每日 run manifest 引用本次有效的记录集合；内容完全相同的重跑复用同一 manifest，避免重复占用。原始 JSON 到期后删除不影响标准账本和每日汇总复盘。
 
 PostgreSQL 使用事务级 advisory lock 防止同时采集；执行证据和日期 manifest 原子提交。失败在独立事务记录。读端优先保留最近 COMPLETE 结果，后续失败或历史截断不会把已有完整日期替换为空；同时显示最新尝试状态及旧结果采集时间。若始终无完整结果，显示最近非失败的小计。SQLite 仅供本地串行预览。
 
@@ -50,7 +50,7 @@ npm run dev -- --port 3100
 
 - `GET /api/v1/buybacks?days=7`：1–31 个已结束 UTC 日期，逐日显示空缺、采集时间和最近任务状态。
 - `GET /api/v1/buybacks/runs/{run_id}?offset=0&limit=50`：按不可变 run 固定分页，最大每页 100 条；重采集不会让翻页串批次。
-- `GET /api/v1/buybacks/evidence/{event_id}`：原始成交、标准事件和内容哈希。
+- `GET /api/v1/buybacks/evidence/{event_id}`：标准事件、provider 标识和内容哈希；90 天内同时返回原始成交，期满后明确返回 `PRUNED`。
 - `/buybacks`：日支出图、日期选择、HYPE/USDC 指标、手续费与逐笔证据、双语方法说明。未采集日期用缺口表示，不使用演示成交填充。
 
 这些 GET 路径仅访问已保存数据，不在用户刷新时请求交易平台。未启用或 fixture 环境返回 503，避免把虚构数据当真实回购。
@@ -58,6 +58,8 @@ npm run dev -- --port 3100
 ## 调度与发布
 
 新增 `carryscope-buybacks.timer` 为 00:10 UTC（北京时间 08:10），采集上一完整 UTC 日；相比零点留十分钟缓冲，不改现有日快照或实验调度。安装脚本不会自动启用新 timer。Persistent 补触发只采集最近完整日，不自动填满长时间停机缺口；历史补采通过显式 `--day` 串行执行，并受源窗口限制。
+
+`carryscope-buyback-retention.timer` 每日清理 `retain_until` 已到期的原始 provider JSON，只拥有两张限时证据表的删除权限；永久执行账本和每日 manifest 保持不可变。本策略不配置、依赖或声明异地归档，未来若策略改变需另行设计和验证。
 
 部署前必须核实稳定生产备份、隔离恢复、迁移兼容及 PostgreSQL 权限；本地 SQLite 测试不能替代这些证据。通过审核后才迁移到 `0013_buyback_evidence`，设置后端 `BUYBACKS_ENABLED=true`，以 `NEXT_PUBLIC_BUYBACKS_ENABLED=true` 重建前端。先人工跑一个完整日并抽查证据，再由维护者启用定时任务。
 

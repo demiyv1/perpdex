@@ -41,7 +41,15 @@ class BuybackExecution(AuditMixin, Base):
     execution_key: Mapped[str] = mapped_column(String(255), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     normalized: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    raw_fill: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    # Deprecated compatibility column. Raw provider payloads live in the
+    # separately-retained BuybackExecutionRawEvidence table from migration 0021.
+    raw_fill: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    raw_fill_sha256: Mapped[str | None] = mapped_column(String(64))
+    provider_trade_id: Mapped[str | None] = mapped_column(String(255))
+    provider_hash: Mapped[str | None] = mapped_column(String(255))
+    execution_price: Mapped[Decimal | None] = mapped_column(Numeric(78, 36))
+    fee_quantity: Mapped[Decimal | None] = mapped_column(Numeric(78, 36))
+    fee_asset: Mapped[str | None] = mapped_column(String(64))
     __table_args__ = (
         UniqueConstraint("platform", "execution_key", name="uq_buyback_execution_identity"),
     )
@@ -56,12 +64,49 @@ class BuybackCaptureRun(AuditMixin, Base):
     source_evidence: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     event_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     reason: Mapped[str | None] = mapped_column(String(255))
+    capture_hash: Mapped[str | None] = mapped_column(String(64))
+    raw_evidence_sha256: Mapped[str | None] = mapped_column(String(64))
     __table_args__ = (
         Index("ix_buyback_run_day", "platform", "day_utc", "created_at"),
+        UniqueConstraint(
+            "platform", "day_utc", "capture_hash", name="uq_buyback_capture_identity"
+        ),
         CheckConstraint(
             "status IN ('COMPLETE','PARTIAL','UNKNOWN','FAILED')", name="ck_buyback_run_status"
         ),
     )
+
+
+class BuybackExecutionRawEvidence(Base):
+    """Time-limited provider payload; normalized execution rows remain permanent."""
+
+    __tablename__ = "buyback_execution_raw_evidence"
+    execution_id: Mapped[str] = mapped_column(
+        ForeignKey("buyback_executions.id"), primary_key=True
+    )
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    raw_fill: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    raw_fill_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    retain_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    __table_args__ = (Index("ix_buyback_raw_retain_until", "retain_until"),)
+
+
+class BuybackRunRawEvidence(Base):
+    """Time-limited capture-level payload such as Aster's disjoint-window fills."""
+
+    __tablename__ = "buyback_run_raw_evidence"
+    run_id: Mapped[str] = mapped_column(ForeignKey("buyback_capture_runs.id"), primary_key=True)
+    day_utc: Mapped[str] = mapped_column(String(10), nullable=False)
+    raw_evidence: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    raw_evidence_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    retain_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    __table_args__ = (Index("ix_buyback_run_raw_retain_until", "retain_until"),)
 
 
 class ProtocolVolumeDailySnapshot(AuditMixin, Base):

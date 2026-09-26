@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     tradexyz_base_taker_fee_rate: Decimal = Decimal("0.00045")
     long_hold_enabled: bool = True
     buybacks_enabled: bool = False
+    buyback_raw_retention_days: int = Field(default=90, ge=30, le=3650)
     long_hold_reference_notional_usd: Decimal = Decimal("1000000")
     long_hold_initial_cash_usd: Decimal = Decimal("1000000")
     long_hold_configured_leverage_limit: Decimal = Decimal("2")

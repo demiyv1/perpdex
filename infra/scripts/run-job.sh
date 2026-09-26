@@ -7,6 +7,9 @@ case "$job" in
   buybacks)
     exec $compose --profile jobs run --rm --name "carryscope-job-$job" collector carryscope value-capture-daily
     ;;
+  buyback-retention)
+    exec $compose --profile jobs run --rm --name "carryscope-job-$job" collector carryscope prune-buyback-raw
+    ;;
   discovery|observation|funding-sync|daily-snapshot)
     exec $compose --profile jobs run --rm --name "carryscope-job-$job" collector carryscope collect "$job" --persist
     ;;

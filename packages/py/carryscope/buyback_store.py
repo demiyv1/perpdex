@@ -4,23 +4,95 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import httpx
-from sqlalchemy import Engine, create_engine, select, text
+from sqlalchemy import Engine, create_engine, delete, select, text
 from sqlalchemy.orm import Session
 
 from .buyback_hyperliquid import METHOD, BuybackCapture, HyperliquidBuybackProvider
 from .buybacks import aggregate_buyback_day
 from .config import Settings
-from .models import BuybackCaptureRun, BuybackExecution
+from .models import (
+    BuybackCaptureRun,
+    BuybackExecution,
+    BuybackExecutionRawEvidence,
+    BuybackRunRawEvidence,
+)
 
 
 def _digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def persist_capture(session: Session, capture: BuybackCapture) -> BuybackCaptureRun:
+def _decimal_or_none(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    parsed = Decimal(str(value))
+    return parsed if parsed.is_finite() else None
+
+
+def persist_capture_run(
+    session: Session,
+    *,
+    platform: str,
+    day: date,
+    status: str,
+    summary: dict[str, Any],
+    source_evidence: dict[str, Any],
+    event_ids: list[str],
+    raw_evidence: dict[str, Any] | None,
+    retention_days: int = 90,
+) -> BuybackCaptureRun:
+    """Persist one deduplicated manifest and its separately-retained raw payload."""
+    raw_sha = _digest(raw_evidence) if raw_evidence is not None else None
+    capture_hash = _digest({
+        "platform": platform,
+        "day_utc": day.isoformat(),
+        "status": status,
+        "summary": summary,
+        "event_ids": event_ids,
+        "raw_evidence_sha256": raw_sha,
+    })
+    prior = session.scalar(select(BuybackCaptureRun).where(
+        BuybackCaptureRun.platform == platform,
+        BuybackCaptureRun.day_utc == day.isoformat(),
+        BuybackCaptureRun.capture_hash == capture_hash,
+    ))
+    if prior is not None:
+        return prior
+    run = BuybackCaptureRun(
+        id=uuid.uuid4().hex,
+        platform=platform,
+        day_utc=day.isoformat(),
+        status=status,
+        summary=summary,
+        source_evidence=source_evidence,
+        event_ids=event_ids,
+        capture_hash=capture_hash,
+        raw_evidence_sha256=raw_sha,
+    )
+    session.add(run)
+    session.flush()
+    if raw_evidence is not None and raw_sha is not None:
+        session.add(BuybackRunRawEvidence(
+            run_id=run.id,
+            day_utc=day.isoformat(),
+            raw_evidence=raw_evidence,
+            raw_evidence_sha256=raw_sha,
+            retain_until=datetime.now(UTC) + timedelta(days=retention_days),
+        ))
+    session.flush()
+    return run
+
+
+def persist_capture(
+    session: Session,
+    capture: BuybackCapture,
+    *,
+    retention_days: int = 90,
+) -> BuybackCaptureRun:
     if len(capture.events) != len(capture.raw_fills):
         raise ValueError("execution evidence count mismatch")
     ids = []
@@ -40,10 +112,35 @@ def persist_capture(session: Session, capture: BuybackCapture) -> BuybackCapture
                 f"{event.identity}"
             )
         if session.get(BuybackExecution, identity) is None:
+            raw_sha = _digest(raw)
             session.add(BuybackExecution(
                 id=identity, platform=event.platform,
                 execution_key=execution_key, occurred_at=event.occurred_at,
-                normalized=normalized, raw_fill=raw,
+                normalized=normalized,
+                raw_fill=None,
+                raw_fill_sha256=raw_sha,
+                provider_trade_id=str(raw["tid"]) if raw.get("tid") is not None else None,
+                provider_hash=str(raw["hash"]) if raw.get("hash") is not None else None,
+                execution_price=_decimal_or_none(raw.get("px")),
+                fee_quantity=_decimal_or_none(raw.get("fee")),
+                fee_asset=str(raw["feeToken"]) if raw.get("feeToken") is not None else None,
+            ))
+            session.flush()
+            session.add(BuybackExecutionRawEvidence(
+                execution_id=identity,
+                occurred_at=event.occurred_at,
+                raw_fill=raw,
+                raw_fill_sha256=raw_sha,
+                retain_until=datetime.now(UTC) + timedelta(days=retention_days),
+            ))
+            session.flush()
+        elif session.get(BuybackExecutionRawEvidence, identity) is None:
+            session.add(BuybackExecutionRawEvidence(
+                execution_id=identity,
+                occurred_at=event.occurred_at,
+                raw_fill=raw,
+                raw_fill_sha256=_digest(raw),
+                retain_until=datetime.now(UTC) + timedelta(days=retention_days),
             ))
             session.flush()
         ids.append(identity)
@@ -51,14 +148,21 @@ def persist_capture(session: Session, capture: BuybackCapture) -> BuybackCapture
         capture.events, platform="hyperliquid", day_utc=capture.day, coverage=capture.coverage,
     ).model_dump(mode="json")
     summary["warnings"] = capture.warnings
-    run = BuybackCaptureRun(
-        id=uuid.uuid4().hex, platform="hyperliquid", day_utc=capture.day.isoformat(),
-        status=capture.coverage, summary=summary, source_evidence=capture.source_evidence,
+    source_evidence = dict(capture.source_evidence)
+    preceding_fill = source_evidence.pop("preceding_fill", None)
+    if preceding_fill is not None:
+        source_evidence["preceding_fill_sha256"] = _digest(preceding_fill)
+    return persist_capture_run(
+        session,
+        platform="hyperliquid",
+        day=capture.day,
+        status=capture.coverage,
+        summary=summary,
+        source_evidence=source_evidence,
         event_ids=ids,
+        raw_evidence={"preceding_fill": preceding_fill} if preceding_fill is not None else None,
+        retention_days=retention_days,
     )
-    session.add(run)
-    session.flush()
-    return run
 
 
 def collect_buybacks(settings: Settings, day: date) -> dict[str, Any]:
@@ -74,11 +178,15 @@ def collect_buybacks(settings: Settings, day: date) -> dict[str, Any]:
                     text("SELECT pg_try_advisory_xact_lock(478392601)")
                 ):
                     return {"status": "LOCKED", "day": day.isoformat()}
-                with httpx.Client(timeout=httpx.Timeout(25, connect=5)) as client:
+                with httpx.Client(
+                    timeout=httpx.Timeout(25, connect=5), trust_env=False
+                ) as client:
                     capture = HyperliquidBuybackProvider(
                         client, info_url=settings.hyperliquid_info_url
                     ).capture(day)
-                run = persist_capture(session, capture)
+                run = persist_capture(
+                    session, capture, retention_days=settings.buyback_raw_retention_days
+                )
                 result = {"status": run.status, "run_id": run.id, "day": run.day_utc,
                           "summary": run.summary, "requests": capture.source_evidence["requests"]}
             return result
@@ -147,12 +255,16 @@ class BuybackReader:
             by_id = {row.id: row for row in session.scalars(
                 select(BuybackExecution).where(BuybackExecution.id.in_(ids))
             )}
+            raw_by_id = {row.execution_id: row for row in session.scalars(
+                select(BuybackExecutionRawEvidence).where(
+                    BuybackExecutionRawEvidence.execution_id.in_(ids)
+                )
+            )}
             return {
                 "run_id": run.id, "day_utc": run.day_utc, "coverage": run.status,
                 "captured_at": _stamp(run.created_at),
                 "source_evidence": run.source_evidence,
-                "items": [{"id": key, **by_id[key].normalized, "raw_fill": by_id[key].raw_fill}
-                          for key in ids],
+                "items": [self._execution_document(by_id[key], raw_by_id.get(key)) for key in ids],
                 "next_offset": offset + limit if offset + limit < len(run.event_ids) else None,
                 "total": len(run.event_ids),
             }
@@ -162,5 +274,76 @@ class BuybackReader:
             row = session.get(BuybackExecution, event_id)
             if row is None:
                 return None
-            return {"id": row.id, "content_sha256": row.id, "normalized": row.normalized,
-                    "raw_fill": row.raw_fill, "recorded_at": _stamp(row.created_at)}
+            raw = session.get(BuybackExecutionRawEvidence, event_id)
+            return {
+                "id": row.id,
+                "content_sha256": row.id,
+                "raw_fill_sha256": row.raw_fill_sha256,
+                "provider_trade_id": row.provider_trade_id,
+                "provider_hash": row.provider_hash,
+                "provider_hash_status": self._provider_hash_status(row.provider_hash),
+                "normalized": row.normalized,
+                "raw_fill": raw.raw_fill if raw is not None else None,
+                "raw_evidence_status": "AVAILABLE" if raw is not None else "PRUNED",
+                "recorded_at": _stamp(row.created_at),
+            }
+
+    @staticmethod
+    def _provider_hash_status(value: str | None) -> str:
+        if value is None:
+            return "NOT_PROVIDED"
+        normalized = value.lower().removeprefix("0x")
+        return "ZERO_HASH_FROM_PROVIDER" if normalized and set(normalized) == {"0"} else "AVAILABLE"
+
+    @classmethod
+    def _execution_document(
+        cls,
+        row: BuybackExecution,
+        raw: BuybackExecutionRawEvidence | None,
+    ) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            **row.normalized,
+            "execution_price": str(row.execution_price) if row.execution_price is not None else None,
+            "fee_quantity": str(row.fee_quantity) if row.fee_quantity is not None else None,
+            "fee_asset": row.fee_asset,
+            "provider_trade_id": row.provider_trade_id,
+            "provider_hash": row.provider_hash,
+            "provider_hash_status": cls._provider_hash_status(row.provider_hash),
+            "raw_fill_sha256": row.raw_fill_sha256,
+            "raw_fill": raw.raw_fill if raw is not None else None,
+            "raw_evidence_status": "AVAILABLE" if raw is not None else "PRUNED",
+        }
+
+
+def prune_buyback_raw_evidence(
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Delete expired provider payloads only; permanent normalized rows are untouched."""
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    engine = create_engine(settings.database_ingest_url, pool_pre_ping=True)
+    try:
+        with Session(engine) as session, session.begin():
+            if engine.dialect.name == "postgresql" and not session.scalar(
+                text("SELECT pg_try_advisory_xact_lock(478392602)")
+            ):
+                return {"status": "LOCKED"}
+            executions = session.execute(delete(BuybackExecutionRawEvidence).where(
+                BuybackExecutionRawEvidence.retain_until <= now
+            )).rowcount
+            runs = session.execute(delete(BuybackRunRawEvidence).where(
+                BuybackRunRawEvidence.retain_until <= now
+            )).rowcount
+        return {
+            "status": "COMPLETE",
+            "retention_days": settings.buyback_raw_retention_days,
+            "cutoff": _stamp(now - timedelta(days=settings.buyback_raw_retention_days)),
+            "execution_raw_deleted": executions,
+            "run_raw_deleted": runs,
+            "permanent_records_deleted": 0,
+            "offsite_archive_required": False,
+        }
+    finally:
+        engine.dispose()

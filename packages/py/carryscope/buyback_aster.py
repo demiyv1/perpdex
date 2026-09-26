@@ -9,6 +9,7 @@ import httpx
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from .buyback_store import persist_capture_run
 from .config import Settings
 from .models import BuybackCaptureRun
 
@@ -84,20 +85,22 @@ def collect_aster(settings: Settings, day: date) -> dict[str, Any]:
     engine = create_engine(settings.database_ingest_url)
     try:
         try:
-            with httpx.Client(timeout=httpx.Timeout(25, connect=5)) as client:
+            with httpx.Client(timeout=httpx.Timeout(25, connect=5), trust_env=False) as client:
                 data = capture_aster(client, day)
             with Session(engine) as session, session.begin():
-                run = BuybackCaptureRun(
-                    id=uuid.uuid4().hex,
+                source_evidence = dict(data["evidence"])
+                fills = source_evidence.pop("fills")
+                run = persist_capture_run(
+                    session,
                     platform="aster",
-                    day_utc=day.isoformat(),
+                    day=day,
                     status=data["status"],
                     summary=data["summary"],
-                    source_evidence=data["evidence"],
+                    source_evidence=source_evidence,
                     event_ids=[],
+                    raw_evidence={"fills": fills},
+                    retention_days=settings.buyback_raw_retention_days,
                 )
-                session.add(run)
-                session.flush()
                 return {"status": run.status, "run_id": run.id, "summary": run.summary}
         except Exception as error:
             with Session(engine) as session, session.begin():

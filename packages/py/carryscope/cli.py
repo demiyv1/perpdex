@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 
 from .buyback_archive import export_archive, verify_archive
 from .buyback_aster import collect_aster
-from .buyback_store import collect_buybacks
+from .buyback_store import collect_buybacks, prune_buyback_raw_evidence
 from .collector import ALLOWED_JOBS, backfill_listing_events, run_job
 from .config import Settings
 from .enums import MappingStatus
@@ -42,6 +42,10 @@ def build_parser() -> argparse.ArgumentParser:
     verify = subparsers.add_parser("verify-buyback-archive", help="verify a downloaded evidence archive")
     verify.add_argument("path", type=Path)
     verify.add_argument("--sha256", required=True)
+    subparsers.add_parser(
+        "prune-buyback-raw",
+        help="delete only expired raw provider payloads; keep normalized ledger records",
+    )
     collector = subparsers.add_parser("collect", help="run one idempotent collector job")
     collector.add_argument("job", choices=sorted(ALLOWED_JOBS))
     collector.add_argument("--persist", action="store_true")
@@ -93,6 +97,8 @@ def main() -> None:
                 engine.dispose()
         elif args.command == "verify-buyback-archive":
             result = verify_archive(args.path, args.sha256)
+        elif args.command == "prune-buyback-raw":
+            result = prune_buyback_raw_evidence(settings)
         elif args.command == "buybacks":
             collector_fn = collect_aster if args.platform == "aster" else collect_buybacks
             result = collector_fn(settings, args.day or (datetime.now(UTC).date() - timedelta(days=1)))

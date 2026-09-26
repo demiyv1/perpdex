@@ -15,6 +15,7 @@ from carryscope.config import Settings
 from carryscope.models import (
     Base,
     BuybackCaptureRun,
+    BuybackRunRawEvidence,
     PlatformMetricDailySnapshot,
     ProtocolVaultDailySnapshot,
     ProtocolVolumeDailySnapshot,
@@ -84,6 +85,37 @@ def test_aster_collector_persists_failed_attempt(tmp_path, monkeypatch):
         assert run.platform == "aster"
         assert run.status == "FAILED"
         assert run.reason == "ValueError"
+    engine.dispose()
+
+
+def test_aster_collector_separates_raw_fills_from_permanent_manifest(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'aster-retention.db'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    timestamp = int(datetime(2026, 9, 20, 1, tzinfo=UTC).timestamp() * 1000)
+
+    def captured(*args, **kwargs):
+        return {
+            "status": "COMPLETE",
+            "summary": {"payment": "7", "quantity": "10", "purchase_count": 1},
+            "evidence": {
+                "source": "https://example.invalid",
+                "methodology_version": "test",
+                "fills": [{"symbol": "ASTERUSDT", "time": timestamp}],
+            },
+        }
+
+    monkeypatch.setattr("carryscope.buyback_aster.capture_aster", captured)
+    settings = Settings(data_mode="live", buybacks_enabled=True, database_ingest_url=url)
+    result = collect_aster(settings, date(2026, 9, 20))
+    with Session(engine) as session:
+        run = session.get(BuybackCaptureRun, result["run_id"])
+        assert run is not None
+        assert "fills" not in run.source_evidence
+        assert run.raw_evidence_sha256
+        raw = session.get(BuybackRunRawEvidence, run.id)
+        assert raw is not None
+        assert raw.raw_evidence["fills"][0]["symbol"] == "ASTERUSDT"
     engine.dispose()
 
 

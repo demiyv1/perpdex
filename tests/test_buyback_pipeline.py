@@ -17,9 +17,14 @@ from carryscope.buyback_hyperliquid import (
     USDC_ID,
     HyperliquidBuybackProvider,
 )
-from carryscope.buyback_store import BuybackReader, collect_buybacks, persist_capture
+from carryscope.buyback_store import (
+    BuybackReader,
+    collect_buybacks,
+    persist_capture,
+    prune_buyback_raw_evidence,
+)
 from carryscope.config import Settings
-from carryscope.models import Base, BuybackExecution
+from carryscope.models import Base, BuybackExecution, BuybackExecutionRawEvidence
 from carryscope.repository import DatabaseRepository
 
 DAY = date(2026, 9, 20)
@@ -143,6 +148,7 @@ def test_persistence_retries_conflicts_and_failed_capture_preserve_evidence(tmp_
         retry = persist_capture(session, capture)
         retry_id = retry.id
         assert session.scalar(select(func.count()).select_from(BuybackExecution)) == 1
+        assert retry_id == first_id
     corrected = provider([fill(sz="11")]).capture(DAY, now=NOW)
     with Session(engine) as session, session.begin():
         with pytest.raises(ValueError, match="explicit correction lineage"):
@@ -171,6 +177,44 @@ def test_persistence_retries_conflicts_and_failed_capture_preserve_evidence(tmp_
     assert reader.evidence(evidence)["raw_fill"]["sz"] == "10.57"
     assert reader.events("missing", 0, 1) is None
     assert reader.overview(2, today=DAY + timedelta(days=1))["series"][0]["summary"] is None
+    engine.dispose()
+
+
+def test_raw_retention_prunes_payload_but_keeps_normalized_ledger(tmp_path):
+    url = f"sqlite+pysqlite:///{tmp_path / 'retention.db'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    with Session(engine) as session, session.begin():
+        run = persist_capture(
+            session,
+            provider([fill()]).capture(DAY, now=NOW),
+            retention_days=90,
+        )
+        run_id = run.id
+        event_id = run.event_ids[0]
+        raw = session.get(BuybackExecutionRawEvidence, event_id)
+        assert raw is not None
+        raw.retain_until = NOW - timedelta(seconds=1)
+    settings = Settings(
+        data_mode="live",
+        buybacks_enabled=True,
+        database_ingest_url=url,
+        buyback_raw_retention_days=90,
+    )
+    result = prune_buyback_raw_evidence(settings, now=NOW)
+    assert result["execution_raw_deleted"] == 1
+    assert result["permanent_records_deleted"] == 0
+    with Session(engine) as session:
+        assert session.get(BuybackExecution, event_id) is not None
+        assert session.get(BuybackExecutionRawEvidence, event_id) is None
+    evidence = BuybackReader(engine).evidence(event_id)
+    assert evidence is not None
+    assert evidence["raw_fill"] is None
+    assert evidence["raw_evidence_status"] == "PRUNED"
+    assert evidence["raw_fill_sha256"]
+    assert evidence["provider_trade_id"] == "1"
+    with pytest.raises(ValueError, match="outside local retention"):
+        export_archive(engine, run_id, tmp_path)
     engine.dispose()
 
 
