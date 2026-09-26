@@ -3,9 +3,13 @@ from datetime import date
 from decimal import Decimal
 
 import httpx
+from sqlalchemy import create_engine
 
 from carryscope.config import Settings
+from carryscope.models import Base
 from carryscope.protocol_volume import (
+    VolumeObservation,
+    collect_protocol_volumes,
     fetch_aster_volume,
     fetch_hyperliquid_volume,
     fetch_lighter_volume,
@@ -62,3 +66,34 @@ def test_lighter_and_variational_volume_reject_missing_or_negative_values():
 
 def test_protocol_volume_day_semantics_are_closed_utc_day():
     assert date.fromisoformat("2026-09-20").isoformat() == "2026-09-20"
+
+
+def test_daily_collection_does_not_read_expired_snapshot(monkeypatch, tmp_path):
+    database_url = f"sqlite:///{tmp_path / 'volume.db'}"
+    engine = create_engine(database_url)
+    Base.metadata.create_all(engine)
+    engine.dispose()
+
+    monkeypatch.setattr(
+        "carryscope.protocol_volume.PROVIDERS",
+        (
+            (
+                "variational",
+                lambda _client, _settings: VolumeObservation(
+                    platform="variational",
+                    volume_24h_usd=Decimal("123.45"),
+                    source="test",
+                    evidence={"business_subtotals": {}},
+                ),
+            ),
+        ),
+    )
+    settings = Settings(
+        data_mode="live",
+        buybacks_enabled=True,
+        database_ingest_url=database_url,
+    )
+    result = collect_protocol_volumes(settings, date(2026, 9, 20))
+
+    assert result["platforms"]["variational"]["status"] == "COMPLETE"
+    assert result["platforms"]["variational"]["volume_24h_usd"] == "123.45"

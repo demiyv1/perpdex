@@ -213,8 +213,9 @@ def collect_protocol_volumes(settings: Settings, day: date) -> dict[str, Any]:
                 captured_at = datetime.now(UTC)
                 try:
                     observation = fetch(client, settings)
+                    snapshot_id = uuid.uuid4().hex
                     row = ProtocolVolumeDailySnapshot(
-                        id=uuid.uuid4().hex,
+                        id=snapshot_id,
                         platform=platform,
                         day_utc=day.isoformat(),
                         status="COMPLETE",
@@ -226,13 +227,14 @@ def collect_protocol_volumes(settings: Settings, day: date) -> dict[str, Any]:
                     with Session(engine) as session, session.begin():
                         session.add(row)
                     outcomes[platform] = {
-                        "status": row.status,
-                        "volume_24h_usd": str(row.volume_24h_usd),
-                        "snapshot_id": row.id,
+                        "status": "COMPLETE",
+                        "volume_24h_usd": str(observation.volume_24h_usd),
+                        "snapshot_id": snapshot_id,
                     }
                 except Exception as error:
+                    snapshot_id = uuid.uuid4().hex
                     row = ProtocolVolumeDailySnapshot(
-                        id=uuid.uuid4().hex,
+                        id=snapshot_id,
                         platform=platform,
                         day_utc=day.isoformat(),
                         status="FAILED",
@@ -247,7 +249,7 @@ def collect_protocol_volumes(settings: Settings, day: date) -> dict[str, Any]:
                     outcomes[platform] = {
                         "status": "FAILED",
                         "reason": type(error).__name__,
-                        "snapshot_id": row.id,
+                        "snapshot_id": snapshot_id,
                     }
     finally:
         engine.dispose()
