@@ -841,7 +841,13 @@ class DatabaseRepository:
     def listings(self) -> list[dict[str, Any]]:
         with Session(self.engine) as session:
             rows = list(
-                session.scalars(select(ListingEvent).order_by(ListingEvent.detected_at.desc()))
+                session.scalars(
+                    select(ListingEvent).order_by(
+                        ListingEvent.detected_at.desc(),
+                        ListingEvent.created_at.desc(),
+                        ListingEvent.id.desc(),
+                    )
+                )
             )
             markets = {
                 market.id: market

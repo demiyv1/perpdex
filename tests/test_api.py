@@ -104,6 +104,22 @@ def test_cursor_pagination_and_invalid_cursor() -> None:
     assert client.get("/api/v1/markets", params={"cursor": "bad"}).status_code == 400
 
 
+def test_recent_listing_events_match_full_tracker_prefix() -> None:
+    recent = client.get("/api/v1/listings", params={"platform": "Variational", "limit": 5})
+    full = client.get("/api/v1/listings", params={"platform": "Variational", "limit": 100})
+
+    assert recent.status_code == 200
+    assert full.status_code == 200
+    recent_rows = recent.json()["data"]["items"]
+    full_rows = full.json()["data"]["items"]
+    assert [
+        (row["id"], row["detected_at"], row["tradable_at"]) for row in recent_rows
+    ] == [
+        (row["id"], row["detected_at"], row["tradable_at"])
+        for row in full_rows[: len(recent_rows)]
+    ]
+
+
 def test_etag_returns_not_modified() -> None:
     first = client.get("/api/v1/summary")
     second = client.get("/api/v1/summary", headers={"If-None-Match": first.headers["etag"]})

@@ -202,22 +202,52 @@ export function RecentListingEvents() {
   const { pick } = useLanguage();
   const [rows, setRows] = useState<ListingEvent[]>([]);
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    void cachedApiFetch(`${API_BASE}/api/v1/listings?platform=Variational&limit=5`, { signal: controller.signal })
-      .then((response) => {
+    const load = async (background: boolean) => {
+      if (background) setRefreshing(true);
+      try {
+        const response = await cachedApiFetch(
+          `${API_BASE}/api/v1/listings?platform=Variational&limit=5`,
+          { signal: controller.signal },
+          // This compact view must use the same fresh ledger window as the full
+          // tracker. Cache Storage remains a failure fallback inside the helper.
+          { preferCache: false },
+        );
         if (!response.ok) throw new Error(`API_${response.status}`);
-        return response.json() as Promise<ListingPage>;
-      })
-      .then((body) => setRows(body.data.items))
-      .catch((error: unknown) => {
+        const body = await response.json() as ListingPage;
+        setRows(body.data.items);
+        setFailed(false);
+      } catch (error: unknown) {
         if (!(error instanceof DOMException && error.name === "AbortError")) setFailed(true);
-      });
-    return () => controller.abort();
+      } finally {
+        if (!controller.signal.aborted) setRefreshing(false);
+      }
+    };
+    void load(false);
+    const timer = window.setInterval(() => void load(true), 60_000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
   }, []);
 
-  if (failed) return <div className="event-list-empty">{pick("上市事件暂不可用", "Listing events unavailable")}</div>;
+  if (failed && rows.length === 0) return <div className="event-list-empty">{pick("上市事件暂不可用", "Listing events unavailable")}</div>;
   if (rows.length === 0) return <div className="event-list-empty">{pick("正在读取真实事件账本…", "Loading the live event ledger…")}</div>;
-  return <><div className="event-list">{rows.map((item) => <div key={item.id}><span className={`event-dot ${item.event.toLowerCase()}`} /><strong>{item.symbol}</strong><span><EventName event={item.event} /></span><small>{utc(item.detected_at)}</small><StatusBadge tone={eventTone(item.event)}>{item.market_status}</StatusBadge></div>)}</div><Link className="listing-home-link" href="/listings">{pick("查看完整上市追踪", "Open full listings tracker")} →</Link></>;
+  return <>
+    {failed && <div className="market-alert critical"><strong>REFRESH_FAILED</strong><span>{pick("保留最后一次成功的上市事件。", "Showing the last successful listing events.")}</span></div>}
+    <div className="event-list">{rows.map((item) => <div key={item.id}>
+      <span className={`event-dot ${item.event.toLowerCase()}`} />
+      <strong>{item.symbol}</strong>
+      <span><EventName event={item.event} /></span>
+      <small>
+        {pick("系统发现", "Detected")} {utc(item.detected_at)}
+        {item.tradable_at ? ` · ${pick("首次有效报价", "First valid quote")} ${utc(item.tradable_at)}` : ""}
+      </small>
+      <StatusBadge tone={eventTone(item.event)}>{item.market_status}</StatusBadge>
+    </div>)}</div>
+    <Link className="listing-home-link" href="/listings">{refreshing ? pick("正在同步事件…", "Syncing events…") : pick("查看完整上市追踪", "Open full listings tracker")} →</Link>
+  </>;
 }
