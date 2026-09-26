@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     olp_pool_balance_history_enabled: bool = False
     olp_reconcile_max_events_per_run: int = Field(default=250, ge=1, le=2_000)
     olp_rpc_batch_size: int = Field(default=10, ge=1, le=200)
+    olp_timestamp_repair_batch_size: int = Field(default=4800, ge=1, le=20000)
+    olp_timestamp_repair_max_batches: int = Field(default=12, ge=1, le=100)
     olp_multicall_batch_size: int = Field(default=750, ge=50, le=1_000)
     olp_multicall_batch_attempts: int = Field(default=4, ge=1, le=8)
     olp_multicall_retry_base_seconds: float = Field(default=1.0, ge=0.1, le=30.0)

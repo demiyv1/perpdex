@@ -66,12 +66,18 @@ def test_raw_usdc_never_uses_binary_float() -> None:
 
 def test_protocol_events_use_oracle_address_filter_only_in_core_scope() -> None:
     oracle = "0x84BE56470d45b7f6629A66A219a38681F6BA6172"
-    assert protocol_event_source_address(
-        Settings(olp_data_scope="core", variational_oracle_address=oracle)
-    ) == oracle.lower()
-    assert protocol_event_source_address(
-        Settings(olp_data_scope="full", variational_oracle_address=oracle)
-    ) is None
+    assert (
+        protocol_event_source_address(
+            Settings(olp_data_scope="core", variational_oracle_address=oracle)
+        )
+        == oracle.lower()
+    )
+    assert (
+        protocol_event_source_address(
+            Settings(olp_data_scope="full", variational_oracle_address=oracle)
+        )
+        is None
+    )
 
 
 def test_pool_created_decoder_handles_dynamic_other_addresses() -> None:
@@ -81,9 +87,23 @@ def test_pool_created_decoder_handles_dynamic_other_addresses() -> None:
     fee = "0x4444444444444444444444444444444444444444"
     pool_uuid, rfq_uuid, parent_uuid = 11, 22, 33
     data = "".join(
-        [word(192), address_word(pool), word(rfq_uuid), word(parent_uuid), address_word(fee), word(7), word(1), address_word(other)]
+        [
+            word(192),
+            address_word(pool),
+            word(rfq_uuid),
+            word(parent_uuid),
+            address_word(fee),
+            word(7),
+            word(1),
+            address_word(other),
+        ]
     )
-    decoded = decode_pool_created({"topics": [POOL_CREATED_TOPIC, topic_address(creator), hex(pool_uuid)], "data": "0x" + data})
+    decoded = decode_pool_created(
+        {
+            "topics": [POOL_CREATED_TOPIC, topic_address(creator), hex(pool_uuid)],
+            "data": "0x" + data,
+        }
+    )
     assert decoded["creator_address"] == creator
     assert decoded["pool_address"] == pool
     assert decoded["other_addresses"] == [other]
@@ -95,7 +115,12 @@ def test_pool_created_decoder_handles_dynamic_other_addresses() -> None:
 def test_olp_to_pool_decoder_keeps_actual_source_wallet() -> None:
     loss_refund = "0xc47756133753280c37b227c24782984e021c4544"
     pool = "0x2222222222222222222222222222222222222222"
-    decoded = decode_olp_to_pool({"topics": [OLP_TO_POOL_TOPIC, topic_address(loss_refund), topic_address(pool)], "data": "0x" + word(9) + word(1_000_001) + word(10) + word(11)})
+    decoded = decode_olp_to_pool(
+        {
+            "topics": [OLP_TO_POOL_TOPIC, topic_address(loss_refund), topic_address(pool)],
+            "data": "0x" + word(9) + word(1_000_001) + word(10) + word(11),
+        }
+    )
     assert decoded["olp_wallet"] == loss_refund
     assert decoded["pool_address"] == pool
     assert decoded["amount_usdc"] == Decimal("1.000001")
@@ -208,13 +233,26 @@ def test_olp_transfer_reconciliation_rejects_incomplete_or_failed_path() -> None
 def test_transfer_decoder_has_raw_and_decimal_amounts() -> None:
     sender = "0x1111111111111111111111111111111111111111"
     receiver = "0x2222222222222222222222222222222222222222"
-    decoded = decode_transfer({"topics": [TRANSFER_TOPIC, topic_address(sender), topic_address(receiver)], "data": "0x" + word(42)})
-    assert decoded == {"from_address": sender, "to_address": receiver, "amount_raw": 42, "amount_usdc": Decimal("0.000042")}
+    decoded = decode_transfer(
+        {
+            "topics": [TRANSFER_TOPIC, topic_address(sender), topic_address(receiver)],
+            "data": "0x" + word(42),
+        }
+    )
+    assert decoded == {
+        "from_address": sender,
+        "to_address": receiver,
+        "amount_raw": 42,
+        "amount_usdc": Decimal("0.000042"),
+    }
 
 
 def test_multicall_encoding_and_result_decoding() -> None:
     token = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
-    addresses = ["0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222"]
+    addresses = [
+        "0x1111111111111111111111111111111111111111",
+        "0x2222222222222222222222222222222222222222",
+    ]
     calldata = encode_try_aggregate_balance_calls(token, addresses)
     assert calldata.startswith("0xbce38bd7")
     assert BALANCE_OF_SELECTOR in calldata
@@ -240,9 +278,11 @@ def test_rpc_batch_preserves_request_order() -> None:
         transport=httpx.MockTransport(handler),
     )
     try:
-        assert rpc.rpc_batch(
-            [("echo", ["first"]), ("echo", ["second"]), ("echo", ["third"])]
-        ) == ["first", "second", "third"]
+        assert rpc.rpc_batch([("echo", ["first"]), ("echo", ["second"]), ("echo", ["third"])]) == [
+            "first",
+            "second",
+            "third",
+        ]
     finally:
         rpc.close()
 
@@ -253,9 +293,7 @@ def test_multicall_failed_batch_is_split_without_changing_order() -> None:
     class SplittingRPC(ArbitrumRPC):
         def call(self, to: str, data: str, block: int) -> str:
             del to, block
-            encoded_addresses = re.findall(
-                BALANCE_OF_SELECTOR + r"0{24}([0-9a-f]{40})", data
-            )
+            encoded_addresses = re.findall(BALANCE_OF_SELECTOR + r"0{24}([0-9a-f]{40})", data)
             call_count = len(encoded_addresses)
             if call_count > 50:
                 raise OLPProviderError("simulated provider payload limit")
@@ -317,13 +355,33 @@ def test_log_block_timestamp_avoids_redundant_block_requests() -> None:
             {
                 "blockNumber": "0x64",
                 "blockHash": "0x" + "ab" * 32,
-                "blockTimestamp": "0x65",
+                "blockTimestamp": "0x65000000",
             }
         ]
     )
 
-    assert indexer._block_cache[100]["timestamp"] == "0x65"
+    assert indexer._block_cache[100]["timestamp"] == "0x65000000"
     assert indexer._block_cache[100]["hash"] == "0x" + "ab" * 32
+
+
+def test_zero_log_block_timestamp_fetches_canonical_block() -> None:
+    class CanonicalBlockRPC:
+        requested: list[int] = []
+
+        def blocks(self, numbers: list[int]) -> list[dict[str, str]]:
+            self.requested = numbers
+            return [{"number": "0x64", "hash": "0x" + "cd" * 32, "timestamp": "0x65000000"}]
+
+    rpc = CanonicalBlockRPC()
+    indexer = object.__new__(OLPIndexer)
+    indexer.rpc = rpc
+    indexer._block_cache = {}
+    indexer._prefetch_log_blocks(
+        [{"blockNumber": "0x64", "blockHash": "0x" + "ab" * 32, "blockTimestamp": "0x0"}]
+    )
+
+    assert rpc.requested == [100]
+    assert indexer._block_cache[100]["timestamp"] == "0x65000000"
 
 
 def test_tvl_and_oi_formulas() -> None:
@@ -364,9 +422,7 @@ def test_backfill_progress_uses_latest_caught_up_height_as_target() -> None:
             status="DEFERRED_PROTOCOL_BACKFILL",
         ),
     ]
-    progress = OLPReader(
-        object(), backfill_start_block=1, data_scope="full"
-    )._backfill_progress(
+    progress = OLPReader(object(), backfill_start_block=1, data_scope="full")._backfill_progress(
         checkpoints,
         latest_snapshot_block=199,
     )
@@ -408,9 +464,9 @@ def test_core_ledger_progress_excludes_receipt_flow_stream() -> None:
             status="DISABLED_CORE_SCOPE",
         ),
     ]
-    progress = OLPReader(
-        object(), backfill_start_block=1, data_scope="core"
-    )._backfill_progress(checkpoints, latest_snapshot_block=199)
+    progress = OLPReader(object(), backfill_start_block=1, data_scope="core")._backfill_progress(
+        checkpoints, latest_snapshot_block=199
+    )
 
     assert progress is not None
     assert progress["stream_count"] == 3
@@ -442,12 +498,10 @@ def test_entity_alert_can_dedupe_without_transaction_hash() -> None:
     second = "0x" + "cd" * 32
     assert anomaly_dedupe_key(
         "NEW_POOL_FUNDING_SOURCE", address, first, include_tx=False
-    ) == anomaly_dedupe_key(
-        "NEW_POOL_FUNDING_SOURCE", address, second, include_tx=False
+    ) == anomaly_dedupe_key("NEW_POOL_FUNDING_SOURCE", address, second, include_tx=False)
+    assert anomaly_dedupe_key("EVENT_TRANSFER_MISMATCH", address, first) != anomaly_dedupe_key(
+        "EVENT_TRANSFER_MISMATCH", address, second
     )
-    assert anomaly_dedupe_key(
-        "EVENT_TRANSFER_MISMATCH", address, first
-    ) != anomaly_dedupe_key("EVENT_TRANSFER_MISMATCH", address, second)
 
 
 def test_olp_indexer_exposes_independent_backfill_jobs() -> None:
