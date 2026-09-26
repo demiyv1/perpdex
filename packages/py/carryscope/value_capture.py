@@ -40,18 +40,18 @@ PLATFORMS = [
         "variational",
         "VAR",
         "USDC",
-        "EXPERIMENTAL_LEGACY_TREASURY_INCREASE_30_PERCENT",
+        "EXPERIMENTAL_TREASURY_INCREASE_100_PERCENT",
         "https://x.com/i/article/2102929439063765192",
     ),
 ]
 
 WINDOW_DAYS = 90
-VARIATIONAL_REFERENCE_RATE = Decimal("0.30")
-VARIATIONAL_REFERENCE_BASIS = "POSITIVE_DAILY_TREASURY_INCREASE_X_30_PERCENT"
+VARIATIONAL_REFERENCE_RATE = Decimal("1.00")
+VARIATIONAL_REFERENCE_BASIS = "POSITIVE_DAILY_TREASURY_INCREASE_X_100_PERCENT"
 VARIATIONAL_REFERENCE_NOTE = (
     "Variational 已宣布 TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR；"
-    "当前 30% 序列仅为正向金库日增量的历史实验模型，不是官方现行口径，"
-    "也不代表真实收入或已执行回购"
+    "当前序列以协议金库每日正向 USDC 余额增量的 100% 作为实验参考；"
+    "余额变化不等于已确认收入，也不代表已执行回购"
 )
 
 
@@ -64,6 +64,19 @@ def per_billion(capture: str | None, volume: str | None, *, aligned: bool) -> st
         if not numerator.is_finite() or not denominator.is_finite() or denominator <= 0:
             return None
         return str(numerator / denominator * Decimal(1_000_000_000))
+
+
+def annualized_reference_amount(
+    series: list[dict[str, Any]], window_days: int
+) -> str | None:
+    """Annualize a complete daily reference window as a USDC/year run rate."""
+    window = series[-window_days:]
+    if len(window) != window_days or any(row["capture"] is None for row in window):
+        return None
+    with localcontext() as context:
+        context.prec = 60
+        total = sum((Decimal(row["capture"]) for row in window), Decimal(0))
+        return str(total / Decimal(window_days) * Decimal(365))
 
 
 def _best_attempts(rows: Iterable[Any]) -> dict[tuple[str, str], Any]:
@@ -183,7 +196,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             if platform == "lighter":
                 reason = "BUYBACK_EXECUTIONS_UNAVAILABLE"
             elif platform == "variational":
-                reason = "VARIATIONAL_LEGACY_30_PERCENT_MODEL"
+                reason = "VARIATIONAL_TREASURY_INCREASE_100_PERCENT_MODEL"
             elif run is None:
                 reason = "BUYBACK_NOT_CAPTURED"
             elif volume is None:
@@ -237,7 +250,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                             and swap_volume is not None
                             else "UNKNOWN"
                         ),
-                        "reason": "VARIATIONAL_LEGACY_30_PERCENT_MODEL",
+                        "reason": "VARIATIONAL_TREASURY_INCREASE_100_PERCENT_MODEL",
                     }
                 )
         cumulative_buyback = str(verified_total) if verified_days > 0 else None
@@ -253,7 +266,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             )
             cumulative_days = len(observed)
             cumulative_since = observed[0]["day"] if observed else None
-            cumulative_basis = "SUM_OF_DAILY_LEGACY_30_PERCENT_MODEL_VALUES"
+            cumulative_basis = "SUM_OF_DAILY_POSITIVE_TREASURY_INCREASE_100_PERCENT_VALUES"
         platforms.append(
             {
                 "id": platform,
@@ -268,6 +281,19 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 "cumulative_verified_days": cumulative_days,
                 "cumulative_since": cumulative_since,
                 "cumulative_basis": cumulative_basis,
+                "annualized_reference_7d": (
+                    annualized_reference_amount(series, 7)
+                    if platform == "variational"
+                    else None
+                ),
+                "annualized_reference_30d": (
+                    annualized_reference_amount(series, 30)
+                    if platform == "variational"
+                    else None
+                ),
+                "annualized_reference_unit": (
+                    "USDC_PER_YEAR" if platform == "variational" else None
+                ),
             }
         )
     return {
@@ -282,5 +308,5 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             "business_value_basis": "VOLUME_ONLY_NO_BUYBACK_ALLOCATION",
             "series": variational_business_series,
         },
-        "methodology_version": "value-capture-daily-v6",
+        "methodology_version": "value-capture-daily-v7",
     }

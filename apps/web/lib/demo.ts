@@ -78,9 +78,9 @@ export const methodology = [
   },
   {
     title: "Variational 价值捕获口径",
-    body: "Variational 最新公开说法是：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细执行规则将在 TGE 前公布。CarryScope 当前展示的 30% 序列是旧版研究留下的实验模型，只按正向协议金库日增量计算；金库增量可能来自充值、调拨或其他资金流，因此它既不是官方现行口径，也不等于协议收入或已执行回购。累计值仅为已观测每日实验值之和，绝不使用“最新金库余额 × 30%”。",
-    formula: "legacy_reference = max(daily_treasury_balance_change, 0) × 30%",
-    tags: ["EXPERIMENTAL", "LEGACY MODEL", "NOT REVENUE", "NOT EXECUTED BUYBACK"],
+    body: "Variational 最新公开说法是：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细执行规则将在 TGE 前公布。CarryScope 使用与平台总览“协议金库每日余额”完全相同的 UTC 日快照，以每日正向 USDC 余额增量的 100% 作为实验参考。金库增量可能来自充值、调拨或其他资金流，因此不等于已确认协议收入或已执行回购。7D/30D 年化参考额只在对应连续窗口完整时计算，公式为窗口增量总额 ÷ 窗口天数 × 365。",
+    formula: "experimental_reference = max(daily_treasury_balance_change, 0) × 100%",
+    tags: ["EXPERIMENTAL", "SAME DAILY VAULT SNAPSHOT", "NOT REVENUE", "NOT EXECUTED BUYBACK"],
     sources: [
       { label: "Variational · Building a generational decentralized trading platform", href: "https://x.com/i/article/2102929439063765192" },
     ],

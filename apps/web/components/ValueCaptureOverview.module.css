@@ -19,6 +19,11 @@
 .platforms article > strong { color:#edf0f7; font-size:clamp(23px,2.4vw,32px); font-weight:500; letter-spacing:-.05em; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .platforms article > strong small { color:#8f9bad; font-size:9px; letter-spacing:0; font-weight:450; }
 .platforms article > p { color:#8f9bad; font-size:9px; margin:8px 0 17px; }
+.annualizedMetrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 0 16px; }
+.annualizedMetrics > div { min-width:0; padding:9px 10px; border:1px solid #313744; border-radius:5px; background:#1d222a; }
+.annualizedMetrics dt { color:#8f9bad; font-size:8px; line-height:1.35; }
+.annualizedMetrics dd { margin:6px 0 0; color:#dce4ee; font-size:13px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.annualizedMetrics dd small { color:#8f9bad; font-size:8px; }
 .platforms article > div { display:flex; justify-content:space-between; gap:10px; border-top:1px solid #313744; padding-top:12px; color:#98a5b8; font-size:9px; }
 .chartGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
 .singleChart { grid-template-columns:minmax(0,1fr); }

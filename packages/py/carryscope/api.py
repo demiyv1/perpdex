@@ -140,8 +140,8 @@ def buyback_overview(days: int = Query(7, ge=1, le=90)) -> JSONResponse:
 def value_capture_overview() -> JSONResponse:
     from .value_capture import overview
 
-    _buyback_reader()
-    assert isinstance(repository, DatabaseRepository)
+    if not isinstance(repository, DatabaseRepository):
+        raise HTTPException(status_code=503, detail="VALUE_CAPTURE_DATABASE_UNAVAILABLE")
     data = overview(repository)
     points = [point for platform in data["platforms"] for point in platform["series"]]
     captured = [point["captured_at"] for point in points if point["captured_at"]]

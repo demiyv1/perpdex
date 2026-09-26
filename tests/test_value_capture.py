@@ -20,7 +20,7 @@ from carryscope.models import (
     ProtocolVolumeDailySnapshot,
 )
 from carryscope.repository import DatabaseRepository
-from carryscope.value_capture import overview, per_billion
+from carryscope.value_capture import annualized_reference_amount, overview, per_billion
 
 
 def test_ratio_missing_invalid_and_negative_treasury_change():
@@ -28,6 +28,14 @@ def test_ratio_missing_invalid_and_negative_treasury_change():
     for volume in (None, "0", "-1", "NaN", "Infinity"):
         assert per_billion("10", volume, aligned=True) is None
     assert per_billion("10", "100", aligned=False) is None
+
+
+def test_annualized_reference_requires_a_complete_window():
+    complete = [{"capture": "10"} for _ in range(7)]
+    assert annualized_reference_amount(complete, 7) == "3650"
+    assert annualized_reference_amount(complete[:6], 7) is None
+    complete[-1]["capture"] = None
+    assert annualized_reference_amount(complete, 7) is None
 
 
 def test_aster_saturation_private_and_rpc_errors():
@@ -125,13 +133,15 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
     assert result["platforms"][0]["cumulative_buyback"] == "125.5"
     assert result["platforms"][1]["cumulative_buyback"] == "75.25"
     assert result["platforms"][2]["cumulative_buyback"] is None
-    assert Decimal(result["platforms"][3]["cumulative_buyback"]) == Decimal("480")
+    assert Decimal(result["platforms"][3]["cumulative_buyback"]) == Decimal("1600")
+    assert result["platforms"][3]["annualized_reference_7d"] is None
+    assert result["platforms"][3]["annualized_reference_30d"] is None
     assert all(p["volume_available_days"] >= 1 for p in result["platforms"])
     var = {p["day"]: p for p in result["platforms"][3]["series"]}
     assert var["2026-09-20"]["volume"] == "1000000000.000000000000000000"
-    assert Decimal(var["2026-09-20"]["capture"]) == Decimal("180")
-    assert Decimal(var["2026-09-20"]["per_billion"]) == Decimal("180")
-    assert var["2026-09-20"]["reason"] == "VARIATIONAL_LEGACY_30_PERCENT_MODEL"
+    assert Decimal(var["2026-09-20"]["capture"]) == Decimal("600")
+    assert Decimal(var["2026-09-20"]["per_billion"]) == Decimal("600")
+    assert var["2026-09-20"]["reason"] == "VARIATIONAL_TREASURY_INCREASE_100_PERCENT_MODEL"
     assert var["2026-09-20"]["estimated"] is True
     assert float(var["2026-09-20"]["balance"]) == 2500
     assert Decimal(var["2026-09-19"]["capture"]) == Decimal("0")
@@ -141,10 +151,10 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
     assert Decimal(point["perp_volume"]) == Decimal("750000000")
     assert Decimal(point["swap_volume"]) == Decimal("250000000")
     assert Decimal(point["daily_treasury_increase"]) == Decimal("600")
-    assert Decimal(point["reference_buyback"]) == Decimal("180")
+    assert Decimal(point["reference_buyback"]) == Decimal("600")
     assert "perp_reference_capture" not in point
     assert "swap_reference_capture" not in point
-    assert result["variational_business"]["reference_rate"] == "0.30"
+    assert result["variational_business"]["reference_rate"] == "1.00"
     assert (
         result["variational_business"]["business_value_basis"]
         == "VOLUME_ONLY_NO_BUYBACK_ALLOCATION"
