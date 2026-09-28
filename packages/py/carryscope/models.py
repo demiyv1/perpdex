@@ -109,6 +109,44 @@ class BuybackRunRawEvidence(Base):
     __table_args__ = (Index("ix_buyback_run_raw_retain_until", "retain_until"),)
 
 
+class LighterBuybackCursor(Base):
+    """Mutable singleton cursor for the bounded Lighter public-ledger sampler."""
+
+    __tablename__ = "lighter_buyback_cursor"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    market_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    fee_collector_account_index: Mapped[Decimal] = mapped_column(Numeric(39, 0), nullable=False)
+    last_seen_trade_id: Mapped[str | None] = mapped_column(String(64))
+    last_seen_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(255))
+    config_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class LighterBuybackDailyCoverage(Base):
+    """One compact mutable coverage row per UTC day; no full-market fills are retained."""
+
+    __tablename__ = "lighter_buyback_daily_coverage"
+    day_utc: Mapped[str] = mapped_column(String(10), primary_key=True)
+    first_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    successful_polls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed_polls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    gap_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    bootstrap: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    first_trade_id: Mapped[str | None] = mapped_column(String(64))
+    last_trade_id: Mapped[str | None] = mapped_column(String(64))
+    matched_purchase_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
 class ProtocolVolumeDailySnapshot(AuditMixin, Base):
     """Append-only trailing-24h volume sampled after a UTC day boundary."""
 

@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     aster_futures_api_base: str = "https://fapi.asterdex.com/fapi/v3"
     aster_spot_api_base: str = "https://sapi.asterdex.com/api/v3"
     lighter_api_base: str = "https://mainnet.zklighter.elliot.ai/api/v1"
+    lighter_buyback_poll_seconds: int = Field(default=30, ge=10, le=120)
+    lighter_buyback_recent_limit: int = Field(default=100, ge=20, le=100)
     tradexyz_expected_dex: str = "xyz"
     tradexyz_base_taker_fee_rate: Decimal = Decimal("0.00045")
     long_hold_enabled: bool = True

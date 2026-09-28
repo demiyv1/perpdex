@@ -25,7 +25,7 @@ function emptyPlatform(id: DexId): CapturePlatform {
     id,
     token: dex.symbol,
     unit: id === "aster" ? "USDT" : "USDC",
-    kind: id === "variational" ? "EXPERIMENTAL_TREASURY_INCREASE_100_PERCENT" : id === "lighter" ? "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS" : "OFFICIAL_BUYBACK",
+    kind: id === "variational" ? "EXPERIMENTAL_TREASURY_INCREASE_100_PERCENT" : id === "lighter" ? "OFFICIAL_BUYBACK_L2_LEDGER" : "OFFICIAL_BUYBACK",
     source: sources[id],
     series: [],
     available_days: 0,
@@ -37,7 +37,7 @@ function emptyPlatform(id: DexId): CapturePlatform {
     annualized_reference_7d: null,
     annualized_reference_30d: null,
     annualized_reference_unit: id === "variational" ? "USDC_PER_YEAR" : null,
-    data_status: id === "lighter" ? "UNAVAILABLE_PUBLIC_EXECUTIONS" : "AWAITING_FIRST_COMPLETE_DAY",
+    data_status: "AWAITING_FIRST_COMPLETE_DAY",
   };
 }
 
@@ -46,9 +46,9 @@ function reasonText(platform: CapturePlatform, pick: (zh: string, en: string) =>
     "“协议金库收入”采用每日正向 USDC 余额增量的实验口径。Variational 已宣布 TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，但充值、调拨和其他资金流也会改变余额，因此该指标不是经审计收入或已执行回购。",
     "“Protocol treasury income” uses an experimental positive daily USDC balance-change basis. Variational intends to use 100% of treasury-directed revenue for VAR buy-and-burn after TGE, but deposits, transfers and other flows also change balances, so this is not audited revenue or an executed buyback.",
   );
-  if (platform.kind === "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS") return pick(
-    "官方确认使用交易费收入执行每日 24 小时 TWAP 回购，但公开成交历史目前不可读取；回购金额保持 N/A，不能解释为 0。",
-    "The official mechanism uses trading-fee revenue for a daily 24-hour TWAP, but public execution history is unavailable; the buyback amount remains N/A and must not be read as zero.",
+  if (platform.kind === "OFFICIAL_BUYBACK_L2_LEDGER" && platform.data_status === "PARTIAL_OBSERVED") return pick(
+    "已接入 Lighter L2 公开成交账本；当前只有部分覆盖日，因此金额仅代表已观测小计，不能当作完整日回购。",
+    "The Lighter public L2 trade ledger is connected, but only partially covered days exist; amounts are observed subtotals, not complete-day buybacks.",
   );
   if (!platform.cumulative_buyback) return pick(
     "等待首个完整 UTC 日的官方回购成交记录。",
@@ -90,7 +90,7 @@ export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}
         const latestVolume = [...platform.series].reverse().find(point => point.volume != null);
         const latestBuyback = [...platform.series].reverse().find(point => point.capture != null);
         return <article className={styles.chartCard} key={platform.id} style={{ "--capture-accent": dex?.color ?? accent } as CSSProperties}>
-          <header><div><span className={styles.eyebrow}>{platform.id === "variational" ? pick("协议金库收入 · 实验口径", "Protocol treasury income · experimental basis") : platform.id === "lighter" ? pick("成交额已接入 · 回购成交不可核验", "Volume live · executions unavailable") : pick("官方机制 · 成交核验", "Official mechanism · execution verified")}</span><h2>{names[platform.id]}</h2></div><a href={platform.source} target="_blank" rel="noreferrer">{platform.id === "variational" ? pick("官方最新说明", "Latest official statement") : pick("官方口径", "Official method")} ↗</a></header>
+          <header><div><span className={styles.eyebrow}>{platform.id === "variational" ? pick("协议金库收入 · 实验口径", "Protocol treasury income · experimental basis") : platform.id === "lighter" ? pick("官方机制 · L2 成交账本", "Official mechanism · L2 execution ledger") : pick("官方机制 · 成交核验", "Official mechanism · execution verified")}</span><h2>{names[platform.id]}</h2></div><a href={platform.source} target="_blank" rel="noreferrer">{platform.id === "variational" ? pick("官方最新说明", "Latest official statement") : pick("官方口径", "Official method")} ↗</a></header>
           <div className={styles.chartMetrics}><div><label>{pick("最新 24H 成交额", "Latest 24H volume")}</label><strong>{formatDecimal(latestVolume?.volume)} <small>USD</small></strong><span>{latestVolume?.day ?? "—"} UTC</span></div><div><label>{platform.id === "variational" ? pick("最新金库新增收入", "Latest treasury income") : pick("最新日回购", "Latest daily buyback")}</label><strong>{latestBuyback?.estimated ? "≈ " : ""}{formatDecimal(latestBuyback?.capture)} <small>{platform.unit}</small></strong><span>{latestBuyback?.day ?? "—"} UTC</span></div></div>
           <CaptureVolumeTrend points={platform.series} unit={platform.unit} label={names[platform.id]} accent={accent} captureLabel={platform.id === "variational" ? pick("协议金库收入（每日正向余额增量实验口径）", "Protocol treasury income (experimental positive daily balance change)") : undefined} />
           <p className={styles.note}>{reasonText(platform, pick)}</p>

@@ -298,7 +298,9 @@ def test_buyback_api_pagination_evidence_and_disabled_state(tmp_path, monkeypatc
     repo = DatabaseRepository(settings)
     monkeypatch.setattr(api_module, "repository", repo)
     client = TestClient(api_module.app)
-    overview = client.get("/api/v1/buybacks?days=7")
+    # The fixture date is intentionally fixed; keep it inside the widest public
+    # rolling window instead of coupling this contract test to wall-clock time.
+    overview = client.get("/api/v1/buybacks?days=90")
     assert overview.status_code == 200
     assert overview.json()["meta"]["validation_status"] == "PARTIAL"
     assert {

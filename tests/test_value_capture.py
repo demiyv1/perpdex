@@ -132,6 +132,11 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
         session.add(BuybackCaptureRun(
             id="a1", platform="aster", day_utc="2026-09-20", status="COMPLETE",
             summary={"payment": "75.25"}, source_evidence={}, event_ids=[]))
+        session.add(BuybackCaptureRun(
+            id="l1", platform="lighter", day_utc="2026-09-20", status="COMPLETE",
+            summary={"payment": "42.125", "quantity": "10", "purchase_count": 1},
+            source_evidence={"confirmation_basis": "PUBLIC_L2_EXECUTED_TRADES"},
+            event_ids=[]))
         for platform in ("hyperliquid", "aster", "lighter", "variational"):
             evidence = {}
             if platform == "variational":
@@ -164,7 +169,8 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
     assert all(len(p["series"]) == 90 for p in result["platforms"])
     assert result["platforms"][0]["cumulative_buyback"] == "125.5"
     assert result["platforms"][1]["cumulative_buyback"] == "75.25"
-    assert result["platforms"][2]["cumulative_buyback"] is None
+    assert result["platforms"][2]["cumulative_buyback"] == "42.125"
+    assert result["platforms"][2]["data_status"] == "OBSERVED"
     assert Decimal(result["platforms"][3]["cumulative_buyback"]) == Decimal("1600")
     assert result["platforms"][3]["annualized_reference_7d"] is None
     assert result["platforms"][3]["annualized_reference_30d"] is None

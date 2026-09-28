@@ -19,6 +19,7 @@ from .models import (
     BuybackExecution,
     BuybackExecutionRawEvidence,
     BuybackRunRawEvidence,
+    LighterBuybackDailyCoverage,
     PlatformMetricDailySnapshot,
     ProtocolVaultDailySnapshot,
     ProtocolVolumeDailySnapshot,
@@ -360,6 +361,9 @@ def prune_buyback_raw_evidence(
             platform_snapshots = session.execute(delete(PlatformMetricDailySnapshot).where(
                 PlatformMetricDailySnapshot.snapshot_date_utc < cutoff_at
             )).rowcount
+            lighter_coverage = session.execute(delete(LighterBuybackDailyCoverage).where(
+                LighterBuybackDailyCoverage.day_utc < cutoff_day.isoformat()
+            )).rowcount
         return {
             "status": "COMPLETE",
             "raw_retention_days": settings.buyback_raw_retention_days,
@@ -372,6 +376,7 @@ def prune_buyback_raw_evidence(
             "protocol_volume_snapshots_deleted": volume_snapshots,
             "protocol_vault_snapshots_deleted": vault_snapshots,
             "platform_metric_snapshots_deleted": platform_snapshots,
+            "lighter_daily_coverage_deleted": lighter_coverage,
             "rolling_ledger_records_deleted": capture_runs + normalized_executions,
             "offsite_archive_required": False,
         }

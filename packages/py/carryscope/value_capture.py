@@ -33,7 +33,7 @@ PLATFORMS = [
         "lighter",
         "LIT",
         "USDC",
-        "OFFICIAL_BUYBACK_UNVERIFIED_EXECUTIONS",
+        "OFFICIAL_BUYBACK_L2_LEDGER",
         "https://docs.lighter.xyz/about-lighter/lit-utility",
     ),
     (
@@ -96,6 +96,9 @@ def _capture(platform: str, summary: dict[str, Any]) -> str | None:
     if platform == "hyperliquid":
         return (summary.get("payments_by_asset") or {}).get(f"hypercore:{USDC_ID}")
     if platform == "aster":
+        value = summary.get("payment")
+        return str(value) if value is not None else None
+    if platform == "lighter":
         value = summary.get("payment")
         return str(value) if value is not None else None
     return None
@@ -196,12 +199,12 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     treasury_increase_decimal = max(change, Decimal(0))
                     treasury_increase = str(treasury_increase_decimal)
                     amount = str(treasury_increase_decimal * VARIATIONAL_REFERENCE_RATE)
-            if platform == "lighter":
-                reason = "BUYBACK_EXECUTIONS_UNAVAILABLE"
-            elif platform == "variational":
+            if platform == "variational":
                 reason = "VARIATIONAL_TREASURY_INCREASE_100_PERCENT_MODEL"
             elif run is None:
                 reason = "BUYBACK_NOT_CAPTURED"
+            elif platform == "lighter" and run.status != "COMPLETE":
+                reason = "PARTIAL_L2_LEDGER_COVERAGE"
             elif volume is None:
                 reason = "VOLUME_NOT_CAPTURED"
             else:
@@ -313,9 +316,17 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     "USDC_PER_YEAR" if platform == "variational" else None
                 ),
                 "data_status": (
-                    "UNAVAILABLE_PUBLIC_EXECUTIONS"
-                    if platform == "lighter"
-                    else "OBSERVED" if any(row["capture"] is not None for row in series)
+                    "OBSERVED"
+                    if (
+                        platform != "lighter"
+                        and any(row["capture"] is not None for row in series)
+                    )
+                    or any(
+                        row["capture"] is not None and row["coverage"] == "COMPLETE"
+                        for row in series
+                    )
+                    else "PARTIAL_OBSERVED"
+                    if any(row["capture"] is not None for row in series)
                     else "AWAITING_FIRST_COMPLETE_DAY"
                 ),
             }
@@ -338,5 +349,5 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             "business_value_basis": "VOLUME_ONLY_NO_BUYBACK_ALLOCATION",
             "series": variational_business_series,
         },
-        "methodology_version": "value-capture-daily-v9",
+        "methodology_version": "value-capture-daily-v10",
     }

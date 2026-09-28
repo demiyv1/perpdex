@@ -1,6 +1,7 @@
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from sqlalchemy import create_engine
 
 from .buyback_archive import export_archive, verify_archive
 from .buyback_aster import collect_aster
+from .buyback_lighter import finalize_lighter_day, watch_lighter
 from .buyback_store import collect_buybacks, prune_buyback_raw_evidence
 from .collector import ALLOWED_JOBS, backfill_listing_events, run_job
 from .config import Settings
@@ -33,9 +35,15 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     buybacks = subparsers.add_parser("buybacks", help="persist one closed UTC day of buyback evidence")
     buybacks.add_argument("--day", type=date.fromisoformat, help="YYYY-MM-DD; defaults to yesterday UTC")
-    buybacks.add_argument("--platform", choices=["hyperliquid", "aster"], default="hyperliquid")
+    buybacks.add_argument(
+        "--platform", choices=["hyperliquid", "aster", "lighter"], default="hyperliquid"
+    )
     daily_capture = subparsers.add_parser("value-capture-daily", help="capture supported platforms independently")
     daily_capture.add_argument("--day", type=date.fromisoformat)
+    subparsers.add_parser(
+        "lighter-buyback-watch",
+        help="continuously sample the public Lighter L2 trade ledger with bounded storage",
+    )
     archive = subparsers.add_parser("archive-buybacks", help="export a capture without deleting data")
     archive.add_argument("run_id")
     archive.add_argument("--directory", type=Path, default=Path("local-data/archives"))
@@ -78,8 +86,13 @@ def main() -> None:
         settings = Settings()
         if args.command == "value-capture-daily":
             day = args.day or (datetime.now(UTC).date() - timedelta(days=1))
-            outcomes = {}
-            for platform, collect in [("hyperliquid", collect_buybacks), ("aster", collect_aster)]:
+            outcomes: dict[str, dict[str, Any]] = {}
+            collectors: list[tuple[str, Callable[[Settings, date], dict[str, Any]]]] = [
+                ("hyperliquid", collect_buybacks),
+                ("aster", collect_aster),
+                ("lighter", finalize_lighter_day),
+            ]
+            for platform, collect in collectors:
                 try:
                     outcomes[platform] = collect(settings, day)
                 except Exception as error:
@@ -99,9 +112,17 @@ def main() -> None:
             result = verify_archive(args.path, args.sha256)
         elif args.command == "prune-buyback-raw":
             result = prune_buyback_raw_evidence(settings)
+        elif args.command == "lighter-buyback-watch":
+            watch_lighter(settings)
+            result = {"status": "STOPPED"}
         elif args.command == "buybacks":
-            collector_fn = collect_aster if args.platform == "aster" else collect_buybacks
-            result = collector_fn(settings, args.day or (datetime.now(UTC).date() - timedelta(days=1)))
+            day = args.day or (datetime.now(UTC).date() - timedelta(days=1))
+            if args.platform == "aster":
+                result = collect_aster(settings, day)
+            elif args.platform == "lighter":
+                result = finalize_lighter_day(settings, day)
+            else:
+                result = collect_buybacks(settings, day)
         elif args.command == "collect":
             scheduled_at = datetime.fromisoformat(args.scheduled_at) if args.scheduled_at else None
             result = run_job(settings, args.job, scheduled_at=scheduled_at, persist=args.persist)

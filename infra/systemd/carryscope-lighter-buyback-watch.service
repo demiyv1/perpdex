@@ -1,0 +1,26 @@
+[Unit]
+Description=CarryScope minimal Lighter L2 buyback ledger sampler
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/carryscope
+EnvironmentFile=/opt/carryscope/.env
+ExecStart=/opt/carryscope/infra/scripts/run-lighter-buyback-watch.sh
+ExecStop=-/usr/bin/docker stop -t 20 carryscope-job-lighter-buyback-watch
+ExecStopPost=-/usr/bin/docker rm -f carryscope-job-lighter-buyback-watch
+Restart=always
+RestartSec=15
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/carryscope/backups
+
+[Install]
+WantedBy=multi-user.target

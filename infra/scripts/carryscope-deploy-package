@@ -85,12 +85,20 @@ mapfile -t active_timers < <(
   systemctl list-units 'carryscope-*.timer' --type=timer --state=active \
     --no-legend --plain | awk '{print $1}' | grep -v '^carryscope-auditor-expire\.timer$' || true
 )
+lighter_watch_was_active=false
+if systemctl is-active --quiet carryscope-lighter-buyback-watch.service 2>/dev/null; then
+  lighter_watch_was_active=true
+fi
+systemctl stop carryscope-lighter-buyback-watch.service 2>/dev/null || true
 
 restore_timers() {
   local unit
   for unit in "${active_timers[@]}"; do
     systemctl start "$unit" || true
   done
+  if [[ $lighter_watch_was_active == true ]]; then
+    systemctl start carryscope-lighter-buyback-watch.service || true
+  fi
 }
 trap restore_timers EXIT
 
@@ -125,6 +133,10 @@ rsync -a --delete --chown=ubuntu:ubuntu \
   "$release_dir/" "$active_dir/"
 
 cd "$active_dir"
+install -o root -g root -m 0644 \
+  infra/systemd/carryscope-lighter-buyback-watch.service \
+  /etc/systemd/system/carryscope-lighter-buyback-watch.service
+systemctl daemon-reload
 "${compose[@]}" config --quiet
 "${compose[@]}" build migrate api web collector research
 "${compose[@]}" up -d postgres
@@ -133,6 +145,7 @@ cd "$active_dir"
 # The production origin proxy is managed on the host and already owns 80/443.
 # Starting the optional Compose Caddy service here would conflict with it.
 "${compose[@]}" up -d api web
+systemctl enable --now carryscope-lighter-buyback-watch.service
 
 for attempt in {1..45}; do
   if curl -ksSf --resolve "$health_host:443:127.0.0.1" \
