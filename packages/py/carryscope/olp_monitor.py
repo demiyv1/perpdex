@@ -2652,10 +2652,35 @@ class OLPReader:
         with Session(self.engine) as session:
             filters = []
             if search:
-                needle = f"%{search.casefold().strip()}%"
+                normalized_search = search.casefold().strip()
+                escaped_search = (
+                    normalized_search.replace("\\", "\\\\")
+                    .replace("%", "\\%")
+                    .replace("_", "\\_")
+                )
+                needle = f"%{escaped_search}%"
+                matching_party = (
+                    select(SettlementPoolParty.id)
+                    .where(
+                        SettlementPoolParty.pool_address == SettlementPool.pool_address,
+                        or_(
+                            SettlementPoolParty.party_address.ilike(needle, escape="\\"),
+                            SettlementPoolParty.first_seen_tx.ilike(needle, escape="\\"),
+                        ),
+                    )
+                    .exists()
+                )
                 filters.append(
-                    SettlementPool.pool_address.ilike(needle)
-                    | SettlementPool.pool_uuid_string.ilike(needle)
+                    or_(
+                        SettlementPool.pool_address.ilike(needle, escape="\\"),
+                        SettlementPool.created_tx.ilike(needle, escape="\\"),
+                        SettlementPool.pool_uuid_string.ilike(needle, escape="\\"),
+                        SettlementPool.creation_rfq_uuid_string.ilike(needle, escape="\\"),
+                        SettlementPool.creation_parent_quote_uuid_string.ilike(
+                            needle, escape="\\"
+                        ),
+                        matching_party,
+                    )
                 )
             total = session.scalar(select(func.count(SettlementPool.id)).where(*filters)) or 0
             statement = (
@@ -2758,6 +2783,7 @@ class OLPReader:
                 "pool_uuid_decimal": decimal_string(row.pool_uuid_decimal),
                 "pool_uuid_string": row.pool_uuid_string,
                 "creator_address": row.creator_address,
+                "created_tx": row.created_tx,
                 "counterparties": sorted(set(counterparties.get(row.pool_address, []))),
                 "created_at": row.chain_created_at,
                 "created_block": row.created_block,
@@ -2822,6 +2848,14 @@ class OLPReader:
             if event_type is not None:
                 conditions.append(ClearingEvent.event_type == event_type)
             if normalized_search:
+                matching_party = (
+                    select(SettlementPoolParty.id)
+                    .where(
+                        SettlementPoolParty.pool_address == ClearingEvent.pool_address,
+                        SettlementPoolParty.party_address.ilike(pattern, escape="\\"),
+                    )
+                    .exists()
+                )
                 conditions.append(
                     or_(
                         ClearingEvent.tx_hash.ilike(pattern, escape="\\"),
@@ -2831,6 +2865,7 @@ class OLPReader:
                         ClearingEvent.pool_uuid_string.ilike(pattern, escape="\\"),
                         ClearingEvent.rfq_uuid_string.ilike(pattern, escape="\\"),
                         ClearingEvent.parent_quote_uuid_string.ilike(pattern, escape="\\"),
+                        matching_party,
                     )
                 )
             statement = select(ClearingEvent).join(
