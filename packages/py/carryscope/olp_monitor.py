@@ -2653,32 +2653,22 @@ class OLPReader:
             filters = []
             if search:
                 normalized_search = search.casefold().strip()
-                escaped_search = (
-                    normalized_search.replace("\\", "\\\\")
-                    .replace("%", "\\%")
-                    .replace("_", "\\_")
+                party_search_column = (
+                    SettlementPoolParty.party_address
+                    if len(normalized_search) == 42
+                    else SettlementPoolParty.first_seen_tx
                 )
-                needle = f"%{escaped_search}%"
-                matching_party = (
-                    select(SettlementPoolParty.id)
-                    .where(
-                        SettlementPoolParty.pool_address == SettlementPool.pool_address,
-                        or_(
-                            SettlementPoolParty.party_address.ilike(needle, escape="\\"),
-                            SettlementPoolParty.first_seen_tx.ilike(needle, escape="\\"),
-                        ),
-                    )
-                    .exists()
-                )
+                matching_party = select(SettlementPoolParty.id).where(
+                    SettlementPoolParty.pool_address == SettlementPool.pool_address,
+                    party_search_column == normalized_search,
+                ).exists()
                 filters.append(
                     or_(
-                        SettlementPool.pool_address.ilike(needle, escape="\\"),
-                        SettlementPool.created_tx.ilike(needle, escape="\\"),
-                        SettlementPool.pool_uuid_string.ilike(needle, escape="\\"),
-                        SettlementPool.creation_rfq_uuid_string.ilike(needle, escape="\\"),
-                        SettlementPool.creation_parent_quote_uuid_string.ilike(
-                            needle, escape="\\"
-                        ),
+                        SettlementPool.pool_address == normalized_search,
+                        SettlementPool.created_tx == normalized_search,
+                        SettlementPool.pool_uuid_string == normalized_search,
+                        SettlementPool.creation_rfq_uuid_string == normalized_search,
+                        SettlementPool.creation_parent_quote_uuid_string == normalized_search,
                         matching_party,
                     )
                 )
@@ -2828,10 +2818,6 @@ class OLPReader:
         if event_type is not None and event_type not in allowed_event_types:
             raise ValueError("unsupported core-ledger event type")
         normalized_search = (search or "").strip().lower()
-        escaped_search = (
-            normalized_search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        )
-        pattern = f"%{escaped_search}%"
         with Session(self.engine) as session:
             public_window = (
                 select(ClearingEvent.id)
@@ -2848,23 +2834,19 @@ class OLPReader:
             if event_type is not None:
                 conditions.append(ClearingEvent.event_type == event_type)
             if normalized_search:
-                matching_party = (
-                    select(SettlementPoolParty.id)
-                    .where(
-                        SettlementPoolParty.pool_address == ClearingEvent.pool_address,
-                        SettlementPoolParty.party_address.ilike(pattern, escape="\\"),
-                    )
-                    .exists()
-                )
+                matching_party = select(SettlementPoolParty.id).where(
+                    SettlementPoolParty.pool_address == ClearingEvent.pool_address,
+                    SettlementPoolParty.party_address == normalized_search,
+                ).exists()
                 conditions.append(
                     or_(
-                        ClearingEvent.tx_hash.ilike(pattern, escape="\\"),
-                        ClearingEvent.pool_address.ilike(pattern, escape="\\"),
-                        ClearingEvent.party_one.ilike(pattern, escape="\\"),
-                        ClearingEvent.party_two.ilike(pattern, escape="\\"),
-                        ClearingEvent.pool_uuid_string.ilike(pattern, escape="\\"),
-                        ClearingEvent.rfq_uuid_string.ilike(pattern, escape="\\"),
-                        ClearingEvent.parent_quote_uuid_string.ilike(pattern, escape="\\"),
+                        ClearingEvent.tx_hash == normalized_search,
+                        ClearingEvent.pool_address == normalized_search,
+                        ClearingEvent.party_one == normalized_search,
+                        ClearingEvent.party_two == normalized_search,
+                        ClearingEvent.pool_uuid_string == normalized_search,
+                        ClearingEvent.rfq_uuid_string == normalized_search,
+                        ClearingEvent.parent_quote_uuid_string == normalized_search,
                         matching_party,
                     )
                 )

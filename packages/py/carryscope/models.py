@@ -832,6 +832,7 @@ class SettlementPool(AuditMixin, Base):
         UniqueConstraint("pool_address", name="uq_settlement_pool_address"),
         UniqueConstraint("pool_uuid_decimal", name="uq_settlement_pool_uuid"),
         Index("ix_settlement_pool_created_block", "created_block"),
+        Index("ix_settlement_pool_created_tx", "created_tx"),
     )
     pool_address: Mapped[str] = mapped_column(String(42), nullable=False)
     pool_uuid_decimal: Mapped[Decimal] = mapped_column(Numeric(39, 0), nullable=False)
@@ -854,6 +855,8 @@ class SettlementPoolParty(AuditMixin, Base):
     __table_args__ = (
         UniqueConstraint("pool_address", "party_address", name="uq_settlement_pool_party"),
         Index("ix_settlement_pool_party_pool", "pool_address"),
+        Index("ix_settlement_pool_party_address", "party_address"),
+        Index("ix_settlement_pool_party_first_seen_tx", "first_seen_tx"),
         Index("ix_settlement_pool_party_first_seen_block", "first_seen_block"),
     )
     pool_address: Mapped[str] = mapped_column(String(42), nullable=False)
@@ -945,6 +948,9 @@ class ClearingEvent(AuditMixin, Base):
         UniqueConstraint("chain_id", "tx_hash", "log_index", name="uq_clearing_event_log"),
         Index("ix_clearing_event_time", "event_type", "block_timestamp"),
         Index("ix_clearing_event_pool_time", "pool_address", "block_timestamp"),
+        Index("ix_clearing_event_tx_hash", "tx_hash"),
+        Index("ix_clearing_event_party_one", "party_one"),
+        Index("ix_clearing_event_party_two", "party_two"),
         Index("ix_clearing_event_block_number", "block_number"),
     )
     chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
