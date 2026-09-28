@@ -111,7 +111,7 @@ class ArbitrumOLPVaultProvider:
                         self.settings.olp_vault_read_timeout_seconds,
                         connect=self.settings.olp_vault_connect_timeout_seconds,
                     ),
-                    headers={"User-Agent": "CarryScope/0.1 (+https://varscope.xyz/methodology)"},
+                    headers={"User-Agent": "CarryScope/0.1 (+https://perpdex.io/methodology)"},
                 ) as client:
                     block_hex = self._rpc(client, "eth_blockNumber", [], 1)
                     decimals_hex = self._rpc(

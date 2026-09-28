@@ -11,7 +11,7 @@
 | Lighter | 官方 `exchangeStats` 24H 成交额；官方 L2 `recentTrades` 中协议系统账户的 LIT/USDC 买入 | 90 日回购/成交额曲线；覆盖中断日只显示已观测小计，不补零 |
 | Variational | PostgreSQL 中的统一分钟市场快照、金库日快照 | 90 日 Perp/Swap 成交额与每日正向金库余额增量实验参考 |
 
-VAR 本地快照 source 标为 `VARSCOPE_PUBLIC_API_MIRROR`，不是本轮独立 RPC 验证。生产环境运行时直接读取该环境原有每日快照表，不向 varscope.xyz 发请求。镜像原始响应在被 Git 忽略的 `local-data/var-vault.txt`、`var-volume.txt`。
+VAR 本地快照 source 标为 `VARSCOPE_PUBLIC_API_MIRROR`，不是本轮独立 RPC 验证。生产环境运行时直接读取该环境原有每日快照表，不向 perpdex.io 发请求。镜像原始响应在被 Git 忽略的 `local-data/var-vault.txt`、`var-volume.txt`。
 
 Lighter 不使用他人账户授权，也不尝试绕过接口认证。Ethereum 只锚定 Lighter 批次，无法单独证明每笔回购成交；逐笔依据是 Lighter 自身公开 L2 成交账本，L2 `tx_hash` 不标成 Ethereum 交易哈希。
 

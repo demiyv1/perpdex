@@ -109,10 +109,11 @@ secret_permissions_audit() {
 }
 
 web_audit() {
+    local audit_host=${CARRYSCOPE_AUDIT_HOST:-perpdex.io}
     section "LOCAL HTTPS HEADERS"
-    curl -ksSI --resolve varscope.xyz:443:127.0.0.1 --max-time 15 https://varscope.xyz/
+    curl -ksSI --resolve "$audit_host:443:127.0.0.1" --max-time 15 "https://$audit_host/"
     section "TLS CERTIFICATE"
-    printf '' | openssl s_client -connect 127.0.0.1:443 -servername varscope.xyz 2>/dev/null \
+    printf '' | openssl s_client -connect 127.0.0.1:443 -servername "$audit_host" 2>/dev/null \
         | openssl x509 -noout -subject -issuer -serial -dates -fingerprint -sha256
 }
 

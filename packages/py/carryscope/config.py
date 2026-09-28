@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     variational_doc_read_timeout_seconds: float = 15.0
     variational_funding_base_url: str = "https://omni.variational.io"
     variational_funding_source: Literal["http", "browser"] = "http"
-    variational_funding_user_agent: str = "CarryScope/0.1 (+https://varscope.xyz/methodology)"
+    variational_funding_user_agent: str = "CarryScope/0.1 (+https://perpdex.io/methodology)"
     variational_funding_max_attempts: int = Field(default=3, ge=1, le=4)
     variational_funding_retry_base_seconds: float = Field(default=5.0, ge=1.0, le=60.0)
     variational_funding_retry_max_seconds: float = Field(default=60.0, ge=1.0, le=300.0)

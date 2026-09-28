@@ -4,7 +4,7 @@
 
 - VPS 对公开 `/metadata/stats` 请求返回 HTTP 200，553 个 listings；US100S mark、1M quote 与双边 OI 均可解析。
 - 页面内部只读 `/api/funding/swap?underlying=US100S` 使用默认 python-httpx User-Agent 时被 Cloudflare challenge 返回 403。
-- 使用诚实标识 `CarryScope/0.1 (+https://varscope.xyz/methodology)` 请求时返回 HTTP 200 JSON，不伪装成 Chrome，也不使用挑战 Cookie。
+- 使用诚实标识 `CarryScope/0.1 (+https://perpdex.io/methodology)` 请求时返回 HTTP 200 JSON，不伪装成 Chrome，也不使用挑战 Cookie。
 - 响应包含 `latest_applied` 与 `upcoming`。当前指数/金属使用 `basis=rates` 与 `long_rate/short_rate`；原油使用 `basis=points` 与 `long_points/short_points`。已应用的原油事件带 `close_price`，当前指数/金属事件没有该字段。
 - 实测 upcoming `long_rate=-0.0462`、`short_rate=0.0262` 与页面 Long Pay 4.62% APR、Short Receive 2.62% APR 及 0.0128%/0.0073% 日显示值一致。由此验证 API 符号是持仓方现金流方向，换算为 `position_notional_usd * signed_annual_rate / 360`。
 

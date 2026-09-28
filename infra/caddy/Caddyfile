@@ -2,7 +2,11 @@
   admin off
 }
 
-http://{$CARRYSCOPE_DOMAIN} {
+http://{$CARRYSCOPE_DOMAIN}, http://www.{$CARRYSCOPE_DOMAIN} {
+  redir https://{$CARRYSCOPE_DOMAIN}{uri} 308
+}
+
+http://varscope.xyz, http://www.varscope.xyz {
   redir https://{$CARRYSCOPE_DOMAIN}{uri} 308
 }
 
@@ -11,7 +15,7 @@ http:// {
 }
 
 https://{$CARRYSCOPE_DOMAIN} {
-  tls /etc/carryscope/tls/varscope-origin.pem /etc/carryscope/tls/varscope-origin.key
+  tls /etc/carryscope/tls/perpdex-origin.pem /etc/carryscope/tls/perpdex-origin.key
   encode zstd gzip
   header {
     Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
@@ -37,7 +41,17 @@ https://{$CARRYSCOPE_DOMAIN} {
   }
 }
 
-https:// {
+https://www.{$CARRYSCOPE_DOMAIN} {
+  tls /etc/carryscope/tls/perpdex-origin.pem /etc/carryscope/tls/perpdex-origin.key
+  redir https://{$CARRYSCOPE_DOMAIN}{uri} 308
+}
+
+https://varscope.xyz, https://www.varscope.xyz {
   tls /etc/carryscope/tls/varscope-origin.pem /etc/carryscope/tls/varscope-origin.key
+  redir https://{$CARRYSCOPE_DOMAIN}{uri} 308
+}
+
+https:// {
+  tls /etc/carryscope/tls/perpdex-origin.pem /etc/carryscope/tls/perpdex-origin.key
   respond "Misdirected Request" 421
 }
