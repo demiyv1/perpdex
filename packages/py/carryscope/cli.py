@@ -4,7 +4,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import create_engine
 
@@ -17,6 +17,7 @@ from .config import Settings
 from .enums import MappingStatus
 from .mapping import apply_manual_review
 from .olp_monitor import OLPIndexer, run_olp_job
+from .olp_retention import prune_olp_core_events
 from .protocol_volume import collect_protocol_volumes
 from .providers import (
     VariationalPublicProvider,
@@ -53,6 +54,10 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "prune-buyback-raw",
         help="prune expired raw evidence and value-capture rows outside the rolling window",
+    )
+    subparsers.add_parser(
+        "prune-olp-core-events",
+        help="retain only the configured newest OLP core-ledger event rows",
     )
     collector = subparsers.add_parser("collect", help="run one idempotent collector job")
     collector.add_argument("job", choices=sorted(ALLOWED_JOBS))
@@ -112,6 +117,8 @@ def main() -> None:
             result = verify_archive(args.path, args.sha256)
         elif args.command == "prune-buyback-raw":
             result = prune_buyback_raw_evidence(settings)
+        elif args.command == "prune-olp-core-events":
+            result = prune_olp_core_events(settings)
         elif args.command == "lighter-buyback-watch":
             watch_lighter(settings)
             result = {"status": "STOPPED"}
@@ -161,6 +168,8 @@ def main() -> None:
                 )
         elif args.command == "olp":
             result = run_olp_job(settings, args.job)
+            if args.job in {"pool-created", "protocol-events"}:
+                result["retention"] = prune_olp_core_events(settings)
         elif args.command == "validate-f1":
             document = json.loads(args.manifest.read_text(encoding="utf-8"))
             gate = evaluate_f1_gate(checks_from_manifest(document))
@@ -178,14 +187,16 @@ def main() -> None:
                 args.reason,
             )
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        if args.command == "value-capture-daily" and any(
-            value["status"] in {"FAILED", "LOCKED"} for value in result["platforms"].values()
-        ):
-            raise SystemExit(1)
-        if args.command == "value-capture-daily" and any(
-            value["status"] == "FAILED" for value in result["volumes"].values()
-        ):
-            raise SystemExit(1)
+        if args.command == "value-capture-daily":
+            platform_results = cast(dict[str, dict[str, Any]], result["platforms"])
+            volume_results = cast(dict[str, dict[str, Any]], result["volumes"])
+            if any(
+                value["status"] in {"FAILED", "LOCKED"}
+                for value in platform_results.values()
+            ):
+                raise SystemExit(1)
+            if any(value["status"] == "FAILED" for value in volume_results.values()):
+                raise SystemExit(1)
         if args.command == "validate-f1" and not result["allowed_to_enter_phase_g"]:
             raise SystemExit(2)
     except Exception as error:

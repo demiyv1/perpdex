@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     olp_backfill_balance_interval_seconds: int = Field(default=3_600, ge=300, le=86_400)
     olp_pool_balance_history_enabled: bool = False
     olp_reconcile_max_events_per_run: int = Field(default=250, ge=1, le=2_000)
+    olp_core_event_retention_rows: int = Field(default=100_000, ge=10_000, le=1_000_000)
+    olp_core_event_public_rows: int = Field(default=10_000, ge=1_000, le=100_000)
     olp_rpc_batch_size: int = Field(default=48, ge=1, le=200)
     olp_timestamp_repair_batch_size: int = Field(default=1200, ge=1, le=20000)
     olp_timestamp_repair_max_batches: int = Field(default=12, ge=1, le=100)
@@ -119,6 +121,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def production_guard(self) -> "Settings":
+        if self.olp_core_event_public_rows > self.olp_core_event_retention_rows:
+            raise ValueError(
+                "OLP_CORE_EVENT_PUBLIC_ROWS cannot exceed OLP_CORE_EVENT_RETENTION_ROWS"
+            )
         if self.app_env == "production":
             missing: list[str] = []
             if self.data_mode != "live":

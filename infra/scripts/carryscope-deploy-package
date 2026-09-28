@@ -141,6 +141,7 @@ systemctl daemon-reload
 "${compose[@]}" build migrate api web collector research
 "${compose[@]}" up -d postgres
 "${compose[@]}" run --rm migrate
+"${compose[@]}" run --rm migrate carryscope prune-olp-core-events
 
 # The production origin proxy is managed on the host and already owns 80/443.
 # Starting the optional Compose Caddy service here would conflict with it.

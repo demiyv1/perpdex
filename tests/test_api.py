@@ -90,6 +90,9 @@ def test_olp_monitor_is_read_only_and_explicitly_backfilling_in_fixture_mode() -
     assert client.post("/api/v1/olp/overview").status_code == 405
     assert client.get("/api/v1/olp/settlements", params={"event_type": "pool_created"}).status_code == 200
     assert client.get("/api/v1/olp/settlements", params={"event_type": "olp_to_pool_transfer"}).status_code == 200
+    bounded = client.get("/api/v1/olp/settlements", params={"search": "0xabc"}).json()["data"]
+    assert bounded["page"]["public_window_rows"] == 10_000
+    assert bounded["page"]["retention_rows"] == 100_000
     assert client.get("/api/v1/olp/settlements", params={"event_type": "unknown"}).status_code == 422
 
 

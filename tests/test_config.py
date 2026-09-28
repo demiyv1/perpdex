@@ -9,6 +9,14 @@ def test_production_rejects_fixture_mode() -> None:
         Settings(app_env="production", data_mode="fixture")
 
 
+def test_public_olp_event_window_cannot_exceed_database_retention() -> None:
+    with pytest.raises(ValueError, match="PUBLIC_ROWS"):
+        Settings(
+            olp_core_event_retention_rows=10_000,
+            olp_core_event_public_rows=20_000,
+        )
+
+
 def test_staging_can_render_fixture_with_clear_label() -> None:
     settings = Settings(app_env="staging", data_mode="fixture")
     assert settings.data_mode == "fixture"

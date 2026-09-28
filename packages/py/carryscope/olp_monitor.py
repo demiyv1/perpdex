@@ -11,7 +11,7 @@ from typing import Any, cast
 from urllib.parse import urlparse
 
 import httpx
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import create_engine, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, object_session
 from sqlalchemy.pool import NullPool
@@ -2441,10 +2441,12 @@ class OLPReader:
         engine: Any,
         backfill_start_block: int = 300_692_000,
         data_scope: str = "core",
+        public_event_limit: int = 10_000,
     ) -> None:
         self.engine = engine
         self.backfill_start_block = backfill_start_block
         self.data_scope = data_scope
+        self.public_event_limit = public_event_limit
 
     def _required_checkpoints(
         self, checkpoints: Sequence[OLPIndexerCheckpoint]
@@ -2788,21 +2790,70 @@ class OLPReader:
         )
         return next((row for row in rows if row["pool_address"] == address), None)
 
-    def settlements(self, event_type: str | None = None) -> list[dict[str, Any]]:
+    def settlement_page(
+        self,
+        event_type: str | None = None,
+        *,
+        search: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[list[dict[str, Any]], int]:
         allowed_event_types = {"pool_created", "olp_to_pool_transfer"}
         if event_type is not None and event_type not in allowed_event_types:
             raise ValueError("unsupported core-ledger event type")
+        normalized_search = (search or "").strip().lower()
+        escaped_search = (
+            normalized_search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        pattern = f"%{escaped_search}%"
         with Session(self.engine) as session:
-            statement = select(ClearingEvent).where(
-                ClearingEvent.event_type.in_(allowed_event_types)
+            public_window = (
+                select(ClearingEvent.id)
+                .where(ClearingEvent.event_type.in_(allowed_event_types))
+                .order_by(
+                    ClearingEvent.block_number.desc(),
+                    ClearingEvent.log_index.desc(),
+                    ClearingEvent.id.desc(),
+                )
+                .limit(self.public_event_limit)
+                .subquery()
             )
+            conditions: list[Any] = []
             if event_type is not None:
-                statement = statement.where(ClearingEvent.event_type == event_type)
+                conditions.append(ClearingEvent.event_type == event_type)
+            if normalized_search:
+                conditions.append(
+                    or_(
+                        ClearingEvent.tx_hash.ilike(pattern, escape="\\"),
+                        ClearingEvent.pool_address.ilike(pattern, escape="\\"),
+                        ClearingEvent.party_one.ilike(pattern, escape="\\"),
+                        ClearingEvent.party_two.ilike(pattern, escape="\\"),
+                        ClearingEvent.pool_uuid_string.ilike(pattern, escape="\\"),
+                        ClearingEvent.rfq_uuid_string.ilike(pattern, escape="\\"),
+                        ClearingEvent.parent_quote_uuid_string.ilike(pattern, escape="\\"),
+                    )
+                )
+            statement = select(ClearingEvent).join(
+                public_window, public_window.c.id == ClearingEvent.id
+            )
+            count_statement = (
+                select(func.count())
+                .select_from(ClearingEvent)
+                .join(public_window, public_window.c.id == ClearingEvent.id)
+            )
+            if conditions:
+                statement = statement.where(*conditions)
+                count_statement = count_statement.where(*conditions)
+            total = int(session.scalar(count_statement) or 0)
             rows = list(
                 session.scalars(
                     statement.order_by(
-                        ClearingEvent.block_number.desc(), ClearingEvent.log_index.desc()
-                    ).limit(500)
+                        ClearingEvent.block_number.desc(),
+                        ClearingEvent.log_index.desc(),
+                        ClearingEvent.id.desc(),
+                    )
+                    .offset(offset)
+                    .limit(limit)
                 )
             )
             reconciliation_rows = (
@@ -2843,7 +2894,11 @@ class OLPReader:
                 "parent_quote_uuid_string": row.parent_quote_uuid_string,
             }
             for row in rows
-        ]
+        ], total
+
+    def settlements(self, event_type: str | None = None) -> list[dict[str, Any]]:
+        rows, _ = self.settlement_page(event_type, offset=0, limit=500)
+        return rows
 
     def risk_markets(self) -> list[dict[str, Any]]:
         with Session(self.engine) as session:
