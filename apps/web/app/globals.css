@@ -242,6 +242,10 @@ td strong { display: block; color: var(--text); font-size: 12px; } td small { di
 .olp-event-tabs button { padding: 10px 14px; border: 1px solid var(--line-soft); border-bottom: 0; color: var(--muted); background: rgba(5,16,25,.45); cursor: pointer; font: 10px ui-monospace, monospace; letter-spacing: .04em; }
 .olp-event-tabs button:hover, .olp-event-tabs button.active { color: var(--text); background: rgba(52,196,221,.07); box-shadow: inset 0 2px var(--cyan); }
 .olp-event-tabs button span { margin-left: 8px; color: var(--cyan); }
+.olp-ledger-table table { min-width: 1180px; }
+.olp-ledger-id-cell { min-inline-size: 250px; max-inline-size: 310px; vertical-align: top; }
+.olp-ledger-hash-cell { min-inline-size: 330px; max-inline-size: 380px; }
+.olp-ledger-uuid-cell { min-inline-size: 210px; max-inline-size: 250px; overflow-wrap: anywhere; word-break: break-all; vertical-align: top; }
 .olp-tab-body { display: grid; gap: 16px; padding-top: 16px; }
 .olp-metric-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; }
 .olp-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
