@@ -2653,25 +2653,35 @@ class OLPReader:
             filters = []
             if search:
                 normalized_search = search.casefold().strip()
-                party_search_column = (
-                    SettlementPoolParty.party_address
-                    if len(normalized_search) == 42
-                    else SettlementPoolParty.first_seen_tx
-                )
-                matching_party = select(SettlementPoolParty.id).where(
-                    SettlementPoolParty.pool_address == SettlementPool.pool_address,
-                    party_search_column == normalized_search,
-                ).exists()
-                filters.append(
-                    or_(
-                        SettlementPool.pool_address == normalized_search,
-                        SettlementPool.created_tx == normalized_search,
-                        SettlementPool.pool_uuid_string == normalized_search,
-                        SettlementPool.creation_rfq_uuid_string == normalized_search,
-                        SettlementPool.creation_parent_quote_uuid_string == normalized_search,
-                        matching_party,
+                if len(normalized_search) == 42:
+                    party_pools = select(SettlementPoolParty.pool_address).where(
+                        SettlementPoolParty.party_address == normalized_search
                     )
-                )
+                    filters.append(
+                        or_(
+                            SettlementPool.pool_address == normalized_search,
+                            SettlementPool.pool_address.in_(party_pools),
+                        )
+                    )
+                elif len(normalized_search) == 66:
+                    transaction_pools = select(SettlementPoolParty.pool_address).where(
+                        SettlementPoolParty.first_seen_tx == normalized_search
+                    )
+                    filters.append(
+                        or_(
+                            SettlementPool.created_tx == normalized_search,
+                            SettlementPool.pool_address.in_(transaction_pools),
+                        )
+                    )
+                else:
+                    filters.append(
+                        or_(
+                            SettlementPool.pool_uuid_string == normalized_search,
+                            SettlementPool.creation_rfq_uuid_string == normalized_search,
+                            SettlementPool.creation_parent_quote_uuid_string
+                            == normalized_search,
+                        )
+                    )
             total = session.scalar(select(func.count(SettlementPool.id)).where(*filters)) or 0
             statement = (
                 select(SettlementPool)
@@ -2834,22 +2844,28 @@ class OLPReader:
             if event_type is not None:
                 conditions.append(ClearingEvent.event_type == event_type)
             if normalized_search:
-                matching_party = select(SettlementPoolParty.id).where(
-                    SettlementPoolParty.pool_address == ClearingEvent.pool_address,
-                    SettlementPoolParty.party_address == normalized_search,
-                ).exists()
-                conditions.append(
-                    or_(
-                        ClearingEvent.tx_hash == normalized_search,
-                        ClearingEvent.pool_address == normalized_search,
-                        ClearingEvent.party_one == normalized_search,
-                        ClearingEvent.party_two == normalized_search,
-                        ClearingEvent.pool_uuid_string == normalized_search,
-                        ClearingEvent.rfq_uuid_string == normalized_search,
-                        ClearingEvent.parent_quote_uuid_string == normalized_search,
-                        matching_party,
+                if len(normalized_search) == 42:
+                    party_pools = select(SettlementPoolParty.pool_address).where(
+                        SettlementPoolParty.party_address == normalized_search
                     )
-                )
+                    conditions.append(
+                        or_(
+                            ClearingEvent.pool_address == normalized_search,
+                            ClearingEvent.party_one == normalized_search,
+                            ClearingEvent.party_two == normalized_search,
+                            ClearingEvent.pool_address.in_(party_pools),
+                        )
+                    )
+                elif len(normalized_search) == 66:
+                    conditions.append(ClearingEvent.tx_hash == normalized_search)
+                else:
+                    conditions.append(
+                        or_(
+                            ClearingEvent.pool_uuid_string == normalized_search,
+                            ClearingEvent.rfq_uuid_string == normalized_search,
+                            ClearingEvent.parent_quote_uuid_string == normalized_search,
+                        )
+                    )
             statement = select(ClearingEvent).join(
                 public_window, public_window.c.id == ClearingEvent.id
             )
