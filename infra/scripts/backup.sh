@@ -27,10 +27,16 @@ if [ "$retention_count" -lt 2 ]; then
   exit 64
 fi
 
-docker compose exec -T \
-  -e PGPASSWORD="$CARRYSCOPE_BACKUP_PASSWORD" \
-  postgres pg_dump --format=custom --compress=9 --no-owner \
-  --dbname="$POSTGRES_DB" --username=carryscope_backup > "$output"
+# Pass the backup credential over stdin instead of Docker Compose's command
+# line. This keeps the password out of host process listings while preserving
+# pg_dump's non-interactive authentication.
+printf '%s\n' "$CARRYSCOPE_BACKUP_PASSWORD" \
+  | docker compose exec -T postgres sh -c '
+      IFS= read -r backup_password
+      export PGPASSWORD="$backup_password"
+      exec pg_dump --format=custom --compress=9 --no-owner \
+        --dbname="$POSTGRES_DB" --username=carryscope_backup
+    ' > "$output"
 sha256sum "$output" > "$output.sha256"
 
 if [ -z "${BACKUP_BUCKET:-}" ] || [ -z "${BACKUP_ENDPOINT:-}" ]; then
