@@ -17,22 +17,68 @@ import { breadcrumbSchema, localizedMetadata, requestLocale } from "@/lib/seo";
 import { prefetchMarketPage, prefetchOlpOverview, prefetchProtocolOverview, prefetchValueCapture } from "@/lib/page-prefetch";
 
 type Props = { params: Promise<{ dex: string; section?: string[] }>; searchParams: Promise<{ view?: string }> };
+
+const variationalSeo: Record<string, {
+  zhTitle: string;
+  enTitle: string;
+  zhDescription: string;
+  enDescription: string;
+}> = {
+  "": {
+    zhTitle: "Variational 数据看板：OI、成交额、TVL、Swap 与 OLP",
+    enTitle: "Variational Data Dashboard: OI, Volume, TVL, Swaps & OLP",
+    zhDescription: "独立追踪 Variational 的用户 OI、24H 成交额、TVL、Swap 市场、OLP 链上核验与协议金库，并标注来源和更新时间。",
+    enDescription: "Independent Variational analytics for user OI, 24h volume, TVL, Swap markets, OLP on-chain verification and treasury data, with sources and timestamps.",
+  },
+  treasury: {
+    zhTitle: "Variational 协议金库：USDC 余额、日增量与成交额",
+    enTitle: "Variational Treasury: USDC Balance, Daily Change & Volume",
+    zhDescription: "追踪 Variational Arbitrum 协议金库 USDC 余额、每日正向增量、Perp 与 Swap 成交额，以及每 10 亿美元成交额对应的实验参考值。",
+    enDescription: "Track the Variational Arbitrum treasury USDC balance, positive daily changes, Perp and Swap volume, and the experimental reference per USD 1B traded.",
+  },
+  markets: {
+    zhTitle: "Variational 市场数据：资金费率、Long/Short OI 与 Swap 状态",
+    enTitle: "Variational Markets: Funding Rates, Long/Short OI & Swap Status",
+    zhDescription: "查看 Variational 全部市场的 Long/Short OI、净敞口方向、24H 成交额、资金或融资费率，以及 Swap 开闭市和报价状态。",
+    enDescription: "Explore Variational Long/Short OI, net exposure direction, 24h volume, funding or financing rates, and Swap trading and quote status across all markets.",
+  },
+  listings: {
+    zhTitle: "Variational 新资产、市场变更与上市发现追踪",
+    enTitle: "Variational New Markets, Listing Discovery & Changes",
+    zhDescription: "持续记录 Variational 新资产首次发现、首次有效报价、移除与重新出现事件；系统发现时间不等于官方上市时间。",
+    enDescription: "Track first discovery, first valid quote, removal and reappearance events for Variational markets. System observation time is not an official listing timestamp.",
+  },
+  olp: {
+    zhTitle: "Variational OLP 链上核验：Settlement Pools、TVL 与资金流",
+    enTitle: "Variational OLP On-chain Verification: Pools, TVL & Capital Flows",
+    zhDescription: "通过 Arbitrum 独立核验 Variational Settlement Pools、官方 TVL、OLP 资金注入与回流，并推导用户 OI 失衡对应的 Implied OLP Exposure。",
+    enDescription: "Independently verify Variational Settlement Pools, official TVL and OLP capital flows on Arbitrum, and derive Implied OLP Exposure from user OI imbalance.",
+  },
+  "data-health": {
+    zhTitle: "Variational 数据质量、采集状态与链路健康",
+    enTitle: "Variational Data Quality, Collection Status & Pipeline Health",
+    zhDescription: "查看 Variational 市场、Swap 时段、费率、链上回填与长期实验的数据新鲜度、Schema 状态、告警和验证进度。",
+    enDescription: "Monitor freshness, schema status, alerts and validation progress for Variational markets, Swap schedules, rates, on-chain backfills and long-hold research.",
+  },
+};
+
 export async function generateMetadata({ params }: Props) {
   const { dex: id, section } = await params;
   const dex = dexes.find(item => item.id === id);
   const current = section?.[0] ?? "";
   const tab = dex ? dexSections(dex.id).find(item => item.slug === current) : undefined;
   const canonical = dex ? `/dex/${dex.id}${current ? `/${current}` : ""}` : "/";
+  const specific = dex?.id === "variational" ? variationalSeo[current] : undefined;
   return localizedMetadata({
     path: canonical,
-    zhTitle: dex ? `${dex.name} ${tab?.zh ?? "协议数据"}` : "永续合约协议数据",
-    enTitle: dex ? `${dex.name} ${tab?.en ?? "Protocol Data"}` : "Perpetual DEX Data",
-    zhDescription: dex
+    zhTitle: specific?.zhTitle ?? (dex ? `${dex.name} ${tab?.zh ?? "协议数据"}` : "永续合约协议数据"),
+    enTitle: specific?.enTitle ?? (dex ? `${dex.name} ${tab?.en ?? "Protocol Data"}` : "Perpetual DEX Data"),
+    zhDescription: specific?.zhDescription ?? (dex
       ? `${dex.name} ${tab?.zh ?? "协议"}数据与独立研究，明确标注来源、时间、计算口径和验证状态。`
-      : "独立的永续合约协议数据与研究。",
-    enDescription: dex
+      : "独立的永续合约协议数据与研究。"),
+    enDescription: specific?.enDescription ?? (dex
       ? `${dex.name} ${tab?.en ?? "protocol"} data and independent research with explicit sources, timestamps, definitions and validation status.`
-      : "Independent perpetual DEX data and research.",
+      : "Independent perpetual DEX data and research."),
   });
 }
 export default async function DexPage({ params, searchParams }: Props) {

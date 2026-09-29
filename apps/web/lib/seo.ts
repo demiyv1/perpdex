@@ -26,6 +26,7 @@ type LocalizedMetadataInput = {
   zhDescription: string;
   enDescription: string;
   noindex?: boolean;
+  absoluteTitle?: boolean;
 };
 
 export async function localizedMetadata({
@@ -35,6 +36,7 @@ export async function localizedMetadata({
   zhDescription,
   enDescription,
   noindex = false,
+  absoluteTitle = false,
 }: LocalizedMetadataInput): Promise<Metadata> {
   const locale = await requestLocale();
   const title = locale === "zh" ? zhTitle : enTitle;
@@ -47,7 +49,7 @@ export async function localizedMetadata({
   };
 
   return {
-    title,
+    title: absoluteTitle ? { absolute: title } : title,
     description,
     alternates: { canonical, languages },
     robots: noindex ? { index: false, follow: false } : undefined,

@@ -70,13 +70,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           ? pick("当前公开方法版本已包含 Swap rates / points 结算、正负现金流、不可变修正血缘、融资曲线与 CSV 审计口径", "The current public method covers Swap rates / points settlement, cashflow signs, immutable correction lineage, funding curves and CSV audit semantics")
       : pick("冻结匿名 fixture · 非真实市场状态或研究结论 · 生产发布保持阻断", "Frozen anonymized fixture · not live market status or research conclusions · production publication remains blocked");
   const bannerStatus = dexPage ? (dex?.id === "variational" ? "LIVE / MIXED CADENCE" : "LIVE / DAILY MINIMAL") : buybacksIsCurrent ? "DAILY / EVIDENCE" : overviewIsLive ? "LIVE OVERVIEW" : marketsIsLive ? "LIVE DATA" : listingsIsLive ? "LIVE EVENTS" : experimentIsLive ? "LIVE EXPERIMENT" : olpIsCurrent ? "BACKFILLING / GATED" : healthIsLive ? "LIVE HEALTH" : methodologyIsCurrent ? "CURRENT" : "NOT_TESTED";
-  const statusDisclosure = <details className={`demo-banner ${livePage ? "live-banner" : ""}`}><summary><span className="source-dot" />{pick("数据状态与口径", "Data status & scope")}<strong>{bannerTitle}</strong><span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span></summary><div className="source-details" role="status">
+  const statusDisclosure = <details data-nosnippet="" className={`demo-banner ${livePage ? "live-banner" : ""}`}><summary><span className="source-dot" />{pick("数据状态与口径", "Data status & scope")}<strong>{bannerTitle}</strong><span className={`status-pill ${livePage ? "info" : "warning"}`}>{bannerStatus}</span></summary><div className="source-details" role="status">
           <strong>{bannerTitle}</strong>
           <span>{bannerText}</span>
           </div></details>;
   return (
     <div className="app-frame product-shell">
-      <aside className="product-sidebar">
+      <aside className="product-sidebar" data-nosnippet="">
         <Link className="product-brand" href="/" aria-label="perpdex.io · Perpetual DEX Data & Research"><span>perpdex.io<small>PERPETUAL DEX DATA &amp; RESEARCH</small></span></Link>
         <nav className="product-nav" aria-label={pick("主要导航", "Primary navigation")}>
           <Link href="/" aria-current={overviewIsLive ? "page" : undefined}><NavIcon mark="总" /><span>{pick("协议总览", "Overview")}</span></Link>
@@ -91,12 +91,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="product-sidebar-foot"><span>UTC / DAILY SNAPSHOTS</span><p>{pick("独立数据研究", "Independent research")}</p></div>
       </aside>
       <main className="workspace">
-        <header className="product-topbar"><div><span>Workspace</span><span>/</span><strong>{dex?.name ?? pageMode}</strong></div><div><span className="topbar-cadence">{pageStamp}</span><LanguageToggle /></div></header>
+        <header className="product-topbar" data-nosnippet=""><div><span>Workspace</span><span>/</span><strong>{dex?.name ?? pageMode}</strong></div><div><span className="topbar-cadence">{pageStamp}</span><LanguageToggle /></div></header>
         <div className="product-body">
         {!overviewIsLive && !dexPage && !legalPage && statusDisclosure}
         <div className="page-content">{children}</div>
         {dexPage && statusDisclosure}
-        <footer className="site-footer">
+        <footer className="site-footer" data-nosnippet="">
           <p className="site-footer-disclaimer">{pick("本网站仅用于独立数据研究与信息展示，不构成投资、交易、法律、税务或会计建议，也不构成任何要约、招揽或推荐。数字资产及衍生品风险极高；数据可能延迟、缺失、修正或与来源方口径不同，请勿将本网站作为任何决策的唯一依据。", "For independent research and informational use only. Nothing on this site is investment, trading, legal, tax or accounting advice, or an offer, solicitation or recommendation. Digital assets and derivatives are high risk. Data may be delayed, incomplete, corrected or differ from source-provider definitions; do not rely on this site as the sole basis for any decision.")}</p>
           <nav aria-label={pick("法律与联系", "Legal and contact")}>
             <Link href="/about">{pick("关于本站", "About")}</Link>

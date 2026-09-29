@@ -5,10 +5,11 @@ import { prefetchProtocolOverview } from "@/lib/page-prefetch";
 export function generateMetadata() {
   return localizedMetadata({
     path: "/",
-    zhTitle: "Perp DEX 数据研究：资金费率、OI 与协议收入",
-    enTitle: "Perp DEX Data Research: Funding, OI and Protocol Revenue",
-    zhDescription: "独立追踪永续合约协议的资金费率、用户 OI、协议收入、价值捕获与链上核验；统一 UTC 日界并明确标注数据来源。",
-    enDescription: "Independent perpetual DEX research covering funding, user open interest, protocol revenue, value capture and on-chain verification on a consistent UTC basis.",
+    zhTitle: "Perp DEX 数据与 Variational 研究｜perpdex.io",
+    enTitle: "Perp DEX Data & Variational Research | perpdex.io",
+    zhDescription: "独立追踪 Variational 市场、资金与融资费率、Long/Short OI、Swap 交易时段、OLP 链上核验及 Perp DEX 价值捕获。",
+    enDescription: "Independent Perp DEX research focused on Variational markets, funding and financing rates, Long/Short OI, Swap trading hours, OLP verification and value capture.",
+    absoluteTitle: true,
   });
 }
 
@@ -21,9 +22,9 @@ export default async function HomePage() {
     "@context": "https://schema.org",
     "@type": "WebSite",
     name: "perpdex.io",
-    alternateName: "永续合约协议数据与研究",
+    alternateName: "Perp DEX Data & Research",
     url: "https://perpdex.io/",
-    description: "Independent perpetual DEX data and research covering funding, open interest, value capture and on-chain verification.",
+    description: "Independent Perp DEX data and research focused on Variational markets, funding and financing rates, open interest, value capture and on-chain verification.",
     inLanguage: ["zh-CN", "en"],
     sameAs: ["https://x.com/0xkuncai"],
     creator: {
