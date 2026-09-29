@@ -11,7 +11,6 @@ export function ProtocolOverviewContent({ showHero = true }: { showHero?: boolea
   return <>
     {showHero && <section className="overview-hero">
       <div className="hero-copy"><span>{pick("CarryScope 协议研究", "CarryScope Protocol Research")}</span><h1><span>{pick("用统一口径读懂", "Understand derivatives")}</span><span>{pick("衍生品协议", "through comparable evidence")}</span></h1><p>{pick("这是一个独立研究看板：用同一 UTC 日界比较协议规模、价值捕获与资金成本，并把官方数据、链上核验和推导指标明确分开。", "An independent research dashboard that compares protocol scale, value capture and holding costs on the same UTC-day basis, while separating official data, on-chain verification and derived metrics.")}</p></div>
-      <div className="scope-field" aria-hidden="true"><div className="scope-axis" /><div className="scope-wave"><i /><i /><i /><i /><i /><i /><i /><i /></div><span>{pick("覆盖协议", "Protocols")}</span><strong>4 · {pick("统一日界", "one UTC basis")}</strong><small>UTC · evidence first</small></div>
     </section>}
     {showHero && <ProtocolOverviewCards />}
     {showHero && <header className="overview-section-heading"><span>VARIATIONAL DEEP DIVE</span><h2>{pick("Variational 深度研究", "Variational deep research")}</h2><p>{pick("市场、上市、链上核验与长期持有成本是 CarryScope 当前的主要研究范围。", "Markets, listings, on-chain verification and long-hold costs are CarryScope's primary research scope.")}</p></header>}
