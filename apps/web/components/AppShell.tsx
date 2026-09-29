@@ -17,6 +17,8 @@ const nav = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { pick } = useLanguage();
   const pathname = usePathname();
+  const legalRoutes = ["/disclaimer", "/privacy", "/terms", "/data-corrections"];
+  const legalPage = legalRoutes.includes(pathname);
   const dexPage = pathname.startsWith("/dex/");
   const dex = dexes.find(item => pathname.startsWith(`/dex/${item.id}`));
   const buybacksIsCurrent = pathname === "/buybacks";
@@ -28,8 +30,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const healthIsLive = pathname === "/data-health";
   const methodologyIsCurrent = pathname === "/methodology";
   const livePage = dexPage || buybacksIsCurrent || overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
-  const pageMode = dexPage ? pick("DEX 独立板块", "DEX workspace") : buybacksIsCurrent ? pick("每日价值捕获", "Daily value capture") : overviewIsLive ? pick("每日总览", "Daily overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
-  const pageStamp = overviewIsLive ? pick("滚动 90 天", "Rolling 90 days") : dexPage ? pick("UTC · 按指标更新", "UTC · per-metric cadence") : buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-27" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
+  const pageMode = legalPage ? pick("法律与数据治理", "Legal & data governance") : dexPage ? pick("DEX 独立板块", "DEX workspace") : buybacksIsCurrent ? pick("每日价值捕获", "Daily value capture") : overviewIsLive ? pick("每日总览", "Daily overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
+  const pageStamp = legalPage ? "LEGAL v1.0" : overviewIsLive ? pick("滚动 90 天", "Rolling 90 days") : dexPage ? pick("UTC · 按指标更新", "UTC · per-metric cadence") : buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-27" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
   const bannerTitle = dexPage ? `${dex?.name ?? "DEX"} · ${pick("独立数据工作区", "data workspace")}` : buybacksIsCurrent ? pick("回购与协议金库", "Buybacks & protocol treasury") : overviewIsLive
     ? pick("研究总览已接入", "Research overview connected")
     : marketsIsLive
@@ -88,10 +90,21 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main className="workspace">
         <header className="product-topbar"><div><span>Workspace</span><span>/</span><strong>{dex?.name ?? pageMode}</strong></div><div><span className="topbar-cadence">{pageStamp}</span><LanguageToggle /></div></header>
         <div className="product-body">
-        {!overviewIsLive && !dexPage && statusDisclosure}
+        {!overviewIsLive && !dexPage && !legalPage && statusDisclosure}
         <div className="page-content">{children}</div>
         {dexPage && statusDisclosure}
-        <footer>{pick("CarryScope 是独立研究项目，与页面所列协议均无隶属关系。所有时间均为 UTC。", "CarryScope is an independent research project and is not affiliated with any protocol shown. All timestamps are UTC.")}</footer>
+        <footer className="site-footer">
+          <p className="site-footer-disclaimer">{pick("本网站仅用于独立数据研究与信息展示，不构成投资、交易、法律、税务或会计建议，也不构成任何要约、招揽或推荐。数字资产及衍生品风险极高；数据可能延迟、缺失、修正或与来源方口径不同，请勿将本网站作为任何决策的唯一依据。", "For independent research and informational use only. Nothing on this site is investment, trading, legal, tax or accounting advice, or an offer, solicitation or recommendation. Digital assets and derivatives are high risk. Data may be delayed, incomplete, corrected or differ from source-provider definitions; do not rely on this site as the sole basis for any decision.")}</p>
+          <nav aria-label={pick("法律与联系", "Legal and contact")}>
+            <Link href="/disclaimer">{pick("研究免责声明", "Research Disclaimer")}</Link>
+            <Link href="/privacy">{pick("隐私政策", "Privacy")}</Link>
+            <Link href="/terms">{pick("使用条款", "Terms")}</Link>
+            <Link href="/data-corrections">{pick("数据纠错", "Data Corrections")}</Link>
+            <Link href="/methodology">{pick("研究方法", "Methodology")}</Link>
+            <a href="https://t.me/demiyv1" target="_blank" rel="noopener noreferrer">Telegram · @demiyv1 ↗</a>
+          </nav>
+          <p className="site-footer-meta">{pick("CarryScope 是独立研究项目，与页面所列协议均无隶属关系。除非另有标注，所有时间均为 UTC。第三方名称与商标归各自权利人所有。", "CarryScope is an independent research project and is not affiliated with any protocol shown. Unless noted otherwise, all timestamps are UTC. Third-party names and marks belong to their respective owners.")}</p>
+        </footer>
         </div>
       </main>
     </div>

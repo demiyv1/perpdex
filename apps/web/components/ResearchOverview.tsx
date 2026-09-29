@@ -311,10 +311,10 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
         </> : <div className="empty-state"><strong>{pick("等待首个 UTC 日快照", "Waiting for the first UTC daily snapshot")}</strong><p>NO_DAILY_PLATFORM_SNAPSHOT</p></div>}
       </Panel>
 
-      <Panel title={pick("协议金库收入", "Protocol treasury income")} sub={pick("每日正向 USDC 余额增量 · UTC 0 点日界", "Positive daily USDC balance change · UTC day boundary")} className="protocol-vault-panel">
+      <Panel title={pick("协议金库正向余额增量（实验参考）", "Positive treasury balance change (experimental)")} sub={pick("每日正向 USDC 余额变化 · UTC 0 点日界 · 非经审计收入", "Positive daily USDC balance change · UTC day boundary · not audited revenue")} className="protocol-vault-panel">
         {snapshot?.protocolVault.series.length ? <>
           <ProtocolTreasuryIncomeChart points={snapshot.protocolVault.series} />
-          <p className="protocol-vault-disclaimer">{pick("实验口径：每日收入 = max(当日金库余额 − 前一日金库余额, 0)。充值、调拨等同样会增加余额，因此该指标不是经审计的会计收入。", "Experimental basis: daily income = max(current treasury balance − prior-day balance, 0). Deposits and transfers can also increase the balance, so this is not audited accounting revenue.")}</p>
+          <p className="protocol-vault-disclaimer">{pick("实验口径：正向余额增量 = max(当日金库余额 − 前一日金库余额, 0)。充值、调拨等同样会增加余额，因此该指标不是经审计的会计收入。", "Experimental basis: positive balance change = max(current treasury balance − prior-day balance, 0). Deposits and transfers can also increase the balance, so this is not audited accounting revenue.")}</p>
         </> : <div className="empty-state"><strong>{pick("等待首个 UTC 日快照", "Waiting for the first UTC daily snapshot")}</strong><p>NO_DAILY_SNAPSHOT</p></div>}
       </Panel>
 

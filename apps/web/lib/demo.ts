@@ -67,8 +67,8 @@ export const methodology = [
     ],
   },
   {
-    title: "协议金库收入口径",
-    body: "CarryScope 在每日 UTC 0 点日界后读取 0x5e91…d645 的 Arbitrum 原生 USDC 余额，并写入 PostgreSQL 日快照。“协议金库收入”按 max(当日余额 − 前一日余额, 0) 计算，是用于趋势观察的实验口径；充值、运营拨款和其他调拨同样可能形成正向余额变化，因此不是经审计的会计收入。价值捕获页面展示 90 日，相关日快照保留 92 日循环窗口。",
+    title: "协议金库正向余额增量口径",
+    body: "CarryScope 在每日 UTC 0 点日界后读取 0x5e91…d645 的 Arbitrum 原生 USDC 余额，并写入 PostgreSQL 日快照。“协议金库正向余额增量（实验参考）”按 max(当日余额 − 前一日余额, 0) 计算；充值、运营拨款和其他调拨同样可能形成正向余额变化，因此不是经审计的会计收入。价值捕获页面展示 90 日，相关日快照保留 92 日循环窗口。",
     formula: "experimental_treasury_income = max(balance_today - balance_previous_day, 0)",
     tags: ["UTC DAY BOUNDARY", "92D ROLLING RETENTION", "EXPERIMENTAL", "NOT AUDITED REVENUE"],
     sources: [
@@ -78,7 +78,7 @@ export const methodology = [
   },
   {
     title: "Variational 价值捕获口径",
-    body: "Variational 最新公开说法是：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细执行规则将在 TGE 前公布。CarryScope 使用与平台总览“协议金库收入”完全相同的 UTC 日快照实验口径。金库增量可能来自充值、调拨或其他资金流，因此不等于经审计收入或已执行回购。7D/30D 年化参考额只在对应连续窗口完整时计算；每 1B 成交额收入使用同日 Perp 与 Swap 成交额之和作为分母；页面只展示最近 90 日。",
+    body: "Variational 最新公开说法是：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细执行规则将在 TGE 前公布。CarryScope 使用与平台总览“协议金库正向余额增量（实验参考）”完全相同的 UTC 日快照。余额增量可能来自充值、调拨或其他资金流，因此不等于经审计收入或已执行回购。7D/30D 年化参考额只在对应连续窗口完整时计算；每 1B 成交额余额增量使用同日 Perp 与 Swap 成交额之和作为分母；页面只展示最近 90 日。",
     formula: "experimental_reference = max(daily_treasury_balance_change, 0) × 100%",
     tags: ["EXPERIMENTAL", "SAME DAILY VAULT SNAPSHOT", "NOT REVENUE", "NOT EXECUTED BUYBACK"],
     sources: [
@@ -156,5 +156,11 @@ export const methodology = [
     body: "Advantage = TradeXYZ cost − Variational cost，正数表示 Variational 成本更低。统计只使用重叠且完整的日期；少于 30 个完整日不输出初步线性结论，少于 90 日或覆盖率低于 95% 不输出平台稳定性比较。",
     formula: "advantage_usd = TradeXYZ cost_usd − Variational cost_usd",
     tags: ["30D PRELIMINARY", "90D COMPARISON", "COVERAGE ≥ 95%"],
+  },
+  {
+    title: "研究使用边界与数据纠错",
+    body: "CarryScope 仅用于独立研究与信息展示，不构成投资、交易、法律、税务或会计建议。官方来源标签只表示数据来源，不代表来源方背书 CarryScope 的计算。数据可能延迟、缺失或修正；关键决策必须独立核验。数据、地址标签或口径问题可通过 Telegram @demiyv1 提交公开证据进行纠错。",
+    tags: ["RESEARCH ONLY", "NO ENDORSEMENT", "VERIFY INDEPENDENTLY", "CORRECTION CHANNEL"],
+    sources: [{ label: "CarryScope · 研究免责声明", href: "/disclaimer" }],
   },
 ];

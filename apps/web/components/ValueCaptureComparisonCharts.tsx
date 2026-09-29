@@ -143,8 +143,8 @@ export function VariationalBusinessTrend({ data }: { data: VariationalBusinessDa
   const series = [
     { key: "perp-volume", label: pick("Perp 成交额 · USD", "Perp volume · USD"), values: perpVolume, color: "#77a8ff", y: yVolume, dash: undefined },
     { key: "swap-volume", label: pick("Swap 成交额 · USD", "Swap volume · USD"), values: swapVolume, color: "#58cfc1", y: yVolume, dash: undefined },
-    { key: "treasury-income", label: pick("金库新增收入 · USDC", "Treasury income · USDC"), values: treasuryIncome, color: "#d58fff", y: yIncome, dash: "7 5" },
-    { key: "income-per-billion", label: pick("每 1B 成交额收入 · USDC", "Income per USD 1B traded · USDC"), values: incomePerBillion, color: "#f4bc69", y: yNormalized, dash: "2 5" },
+    { key: "treasury-income", label: pick("金库正向余额增量（实验）· USDC", "Positive treasury balance change (experimental) · USDC"), values: treasuryIncome, color: "#d58fff", y: yIncome, dash: "7 5" },
+    { key: "income-per-billion", label: pick("每 1B 成交额余额增量 · USDC", "Balance change per USD 1B traded · USDC"), values: incomePerBillion, color: "#f4bc69", y: yNormalized, dash: "2 5" },
   ];
   return <div ref={ref} className="value-comparison-chart">
     <div className="value-comparison-legend">{series.map(row => <span key={row.key}><i style={{ background: row.color }} />{row.label}</span>)}</div>
@@ -154,7 +154,7 @@ export function VariationalBusinessTrend({ data }: { data: VariationalBusinessDa
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       tabIndex={points.length ? 0 : -1}
-      aria-label={pick("Variational Perp 与 Swap 成交额、协议金库新增收入和每 10 亿美元成交额收入的 90 天曲线；悬停或使用左右方向键查看当日数据", "90-day Variational Perp and Swap volume, protocol treasury income, and income per USD 1B traded; hover or use the arrow keys to inspect daily data")}
+      aria-label={pick("Variational Perp 与 Swap 成交额、金库正向余额增量和每 10 亿美元成交额余额增量的 90 天曲线；悬停或使用左右方向键查看当日数据", "90-day Variational Perp and Swap volume, positive treasury balance change, and balance change per USD 1B traded; hover or use the arrow keys to inspect daily data")}
       onPointerMove={(event) => setActiveIndex(chartPointerIndex(event, width, left, right, points.length))}
       onPointerLeave={() => setActiveIndex(null)}
       onPointerDown={(event) => setActiveIndex(chartPointerIndex(event, width, left, right, points.length))}
@@ -167,7 +167,7 @@ export function VariationalBusinessTrend({ data }: { data: VariationalBusinessDa
       }}
     >
       <text x={left} y={14} fill="#77a8ff" fontSize="9">{pick("左轴：成交额 USD", "Left: volume USD")}</text>
-      <text x={right} y={14} textAnchor="end" fill="#d58fff" fontSize="9">{pick("右轴：收入 USDC", "Right: income USDC")}</text>
+      <text x={right} y={14} textAnchor="end" fill="#d58fff" fontSize="9">{pick("右轴：余额增量 USDC", "Right: balance change USDC")}</text>
       <text x={width - 4} y={14} textAnchor="end" fill="#f4bc69" fontSize="9">{pick("外轴：USDC / 1B", "Outer: USDC / 1B")}</text>
       {[0, .5, 1].map(step => <g key={step}><line x1={left} x2={right} y1={bottom - step * (bottom - top)} y2={bottom - step * (bottom - top)} stroke="#343944" strokeDasharray="3 6" /><text x={left - 8} y={bottom - step * (bottom - top) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(maxVolume * step)}</text><text x={right + 7} y={bottom - step * (bottom - top) + 4} textAnchor="start" fill="#d58fff" fontSize="9">{compact(maxIncome * step)}</text><text x={width - 4} y={bottom - step * (bottom - top) + 4} textAnchor="end" fill="#f4bc69" fontSize="9">{compact(maxNormalized * step)}</text></g>)}
       {series.map(row => <path key={row.key} d={path(row.values, x, row.y)} fill="none" stroke={row.color} strokeWidth="2.2" strokeDasharray={row.dash} strokeLinecap="round" strokeLinejoin="round" />)}
@@ -183,8 +183,8 @@ export function VariationalBusinessTrend({ data }: { data: VariationalBusinessDa
       rows={[
         { label: pick("Perp 成交额", "Perp volume"), value: points[activeIndex].perp_volume, unit: "USD", color: "#77a8ff" },
         { label: pick("Swap 成交额", "Swap volume"), value: points[activeIndex].swap_volume, unit: "USD", color: "#58cfc1" },
-        { label: pick("金库新增收入", "Treasury income"), value: points[activeIndex].treasury_income ?? points[activeIndex].reference_buyback, unit: "USDC", color: "#d58fff" },
-        { label: pick("每 1B 成交额收入", "Income per USD 1B traded"), value: points[activeIndex].income_per_billion, unit: "USDC / 1B USD", color: "#f4bc69" },
+        { label: pick("金库正向余额增量（实验）", "Positive treasury balance change (experimental)"), value: points[activeIndex].treasury_income ?? points[activeIndex].reference_buyback, unit: "USDC", color: "#d58fff" },
+        { label: pick("每 1B 成交额余额增量", "Balance change per USD 1B traded"), value: points[activeIndex].income_per_billion, unit: "USDC / 1B USD", color: "#f4bc69" },
       ]}
     />}
     </div>

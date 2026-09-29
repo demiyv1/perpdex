@@ -33,7 +33,7 @@ export function ProtocolTreasuryIncomeChart({ points }: { points: ProtocolVaultP
           if (!point) return "";
           const balance = Number(point.balance_usdc).toLocaleString("en-US", { maximumFractionDigits: 2 });
           const income = point.change_usdc === null ? "N/A" : `${Math.max(Number(point.change_usdc), 0).toLocaleString("en-US", { maximumFractionDigits: 2 })} USDC`;
-          return `${point.snapshot_date_utc.slice(0, 10)}<br/>${pick("金库新增收入（实验口径）", "Treasury income (experimental basis)")} ${income}<br/>${pick("期末余额", "Closing balance")} ${balance} USDC<br/>${pick("抓取", "Retrieved")} ${point.retrieved_at.replace("T", " ").replace("+00:00", " UTC")}<br/>${pick("区块", "Block")} ${point.source_block_number}`;
+          return `${point.snapshot_date_utc.slice(0, 10)}<br/>${pick("金库正向余额增量（实验）", "Positive treasury balance change (experimental)")} ${income}<br/>${pick("期末余额", "Closing balance")} ${balance} USDC<br/>${pick("抓取", "Retrieved")} ${point.retrieved_at.replace("T", " ").replace("+00:00", " UTC")}<br/>${pick("区块", "Block")} ${point.source_block_number}`;
         },
       },
       xAxis: {
@@ -49,7 +49,7 @@ export function ProtocolTreasuryIncomeChart({ points }: { points: ProtocolVaultP
         splitLine: { lineStyle: { color: "#303540" } },
       },
       series: [{
-        name: pick("协议金库收入", "Protocol treasury income"),
+        name: pick("金库正向余额增量（实验）", "Positive treasury balance change (experimental)"),
         type: "bar",
         data: points.map((point) => point.change_usdc === null ? null : Math.max(Number(point.change_usdc), 0)),
         barMaxWidth: 36,
@@ -61,5 +61,5 @@ export function ProtocolTreasuryIncomeChart({ points }: { points: ProtocolVaultP
     return () => { window.removeEventListener("resize", resize); chart.dispose(); };
   }, [pick, points]);
 
-  return <div className="protocol-vault-chart" ref={ref} aria-label={pick("协议金库每日新增收入柱状图（实验口径）", "Daily protocol treasury income chart (experimental basis)")} />;
+  return <div className="protocol-vault-chart" ref={ref} aria-label={pick("协议金库每日正向余额增量柱状图（实验参考）", "Daily positive treasury balance-change chart (experimental reference)")} />;
 }
