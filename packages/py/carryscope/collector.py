@@ -701,6 +701,12 @@ def _persist_variational_rows(
     for market in existing_markets:
         if market.id in current_ids:
             continue
+        latest_event = _latest_listing_event(session, market.id)
+        if latest_event is not None and latest_event.event_type == "NO_LONGER_OBSERVED":
+            # A confirmed removal remains confirmed until a later complete market
+            # set actually contains the instrument and writes REAPPEARED.
+            market.market_status = "NO_LONGER_OBSERVED"
+            continue
         market.market_status = "MISSING_PENDING"
         missed_runs = session.scalar(
             select(func.count())
@@ -711,7 +717,6 @@ def _persist_variational_rows(
                 IngestRun.started_at > market.last_seen_at,
             )
         )
-        latest_event = _latest_listing_event(session, market.id)
         if int(missed_runs or 0) >= LISTING_MISSING_CONFIRMATIONS and (
             latest_event is None or latest_event.event_type != "NO_LONGER_OBSERVED"
         ):

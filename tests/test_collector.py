@@ -238,7 +238,16 @@ def test_listing_monitor_tracks_add_remove_and_reappearance(tmp_path: object) ->
         == "NO_MARKET_CHANGE"
     )
     assert (
-        persist_raw_capture(settings, "discovery", start + timedelta(minutes=25), added)
+        persist_raw_capture(settings, "discovery", start + timedelta(minutes=25), removed)
+        == "NO_MARKET_CHANGE"
+    )
+    with Session(engine) as session:
+        confirmed_removed = session.get(MarketRegistry, "variational:NEWS")
+        assert confirmed_removed is not None
+        assert confirmed_removed.market_status == "NO_LONGER_OBSERVED"
+
+    assert (
+        persist_raw_capture(settings, "discovery", start + timedelta(minutes=30), added)
         == "CAPTURED"
     )
 
