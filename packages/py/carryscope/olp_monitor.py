@@ -704,6 +704,7 @@ class OLPIndexer:
         "protocol-events",
         "pool-returns",
         "receipt-flows",
+        "wallet-balances",
         "balances",
         "stats",
         "listings",
@@ -734,6 +735,7 @@ class OLPIndexer:
             "pool-created",
             "protocol-events",
             "pool-returns",
+            "wallet-balances",
             "balances",
             "reconcile",
             "repair-timestamps",
@@ -752,6 +754,8 @@ class OLPIndexer:
             return self._index_pool_returns()
         if job == "receipt-flows":
             return self._index_receipt_flows()
+        if job == "wallet-balances":
+            return self._snapshot_monitored_wallets()
         if job == "balances":
             return self._snapshot_balances()
         if job == "stats":
@@ -1927,6 +1931,38 @@ class OLPIndexer:
                 )
                 written += 1
         return written
+
+    def _snapshot_monitored_wallets(self) -> dict[str, Any]:
+        """Snapshot the small monitored-wallet set independently of Pool Multicall.
+
+        A complete Settlement Pool scan currently covers roughly two hundred
+        thousand addresses and may be incomplete when a public RPC throttles a
+        later batch.  Core OLP and treasury balances must not become stale just
+        because that unrelated bulk scan failed.
+        """
+        safe_block = self.rpc.latest_block() - self.settings.arbitrum_safe_block_lag
+        block = self._block(safe_block)
+        captured = _block_time(block)
+        with Session(self.engine) as session:
+            if not self._try_job_lock(session, "wallet-balances"):
+                return {
+                    "job": "wallet-balances",
+                    "status": "LOCKED",
+                    "block_number": safe_block,
+                }
+            written = self._snapshot_wallet_balances(
+                session,
+                safe_block,
+                str(block["hash"]).lower(),
+                captured,
+            )
+            session.commit()
+        return {
+            "job": "wallet-balances",
+            "status": "COMPLETE",
+            "block_number": safe_block,
+            "wallets_written": written,
+        }
 
     def _read_pool_balance_batch(self, addresses: Sequence[str], safe_block: int) -> list[int]:
         """Read one pool batch with a cooldown after transient public-RPC failures."""

@@ -18,6 +18,8 @@ from carryscope.models import (
     OLPSnapshotRun,
     SettlementPool,
     SettlementPoolParty,
+    WalletBalanceSnapshot,
+    WalletRegistry,
 )
 from carryscope.olp_monitor import (
     BALANCE_OF_SELECTOR,
@@ -595,6 +597,65 @@ def test_pool_balance_batch_retries_with_backoff(monkeypatch: pytest.MonkeyPatch
     assert sleeps == [1, 2]
 
 
+def test_monitored_wallet_snapshot_is_independent_of_pool_multicall(tmp_path) -> None:
+    core_olp = "0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd"
+
+    class WalletOnlyRPC:
+        def latest_block(self) -> int:
+            return 120
+
+        def block(self, number: int) -> dict[str, str]:
+            assert number == 100
+            return {
+                "number": hex(number),
+                "hash": _hash("a"),
+                "timestamp": hex(int(datetime(2026, 9, 30, tzinfo=UTC).timestamp())),
+            }
+
+        def balances(self, addresses: list[str], block: int) -> list[int]:
+            assert addresses == [core_olp]
+            assert block == 100
+            return [1_234_567]
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'wallet-only.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(
+            WalletRegistry(
+                id="wallet-core",
+                address=core_olp,
+                chain="arbitrum",
+                role="core_olp",
+                label="Core OLP",
+                source="test",
+                confidence="official",
+                updated_at=datetime(2026, 9, 30, tzinfo=UTC),
+            )
+        )
+        session.commit()
+
+    indexer = object.__new__(OLPIndexer)
+    indexer.engine = engine
+    indexer.settings = Settings(arbitrum_safe_block_lag=20)
+    indexer.rpc = WalletOnlyRPC()
+    indexer._block_cache = {}
+
+    result = indexer._snapshot_monitored_wallets()
+    assert result == {
+        "job": "wallet-balances",
+        "status": "COMPLETE",
+        "block_number": 100,
+        "wallets_written": 1,
+    }
+    with Session(engine) as session:
+        row = session.scalar(select(WalletBalanceSnapshot))
+        assert row is not None
+        assert row.wallet_address == core_olp
+        assert row.amount_raw == Decimal("1234567")
+        assert row.usdc_balance.quantize(Decimal("0.000001")) == Decimal("1.234567")
+    engine.dispose()
+
+
 def test_log_block_timestamp_avoids_redundant_block_requests() -> None:
     class NoBlockFetchRPC:
         def blocks(self, numbers: object) -> object:
@@ -763,5 +824,6 @@ def test_olp_indexer_exposes_independent_backfill_jobs() -> None:
         "protocol-events",
         "pool-returns",
         "receipt-flows",
+        "wallet-balances",
         "reconcile",
     }.issubset(OLPIndexer.JOBS)
