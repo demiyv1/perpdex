@@ -3,7 +3,7 @@ import "./globals.css";
 import "./dex.css";
 import { AppShell } from "@/components/AppShell";
 import { LanguageProvider } from "@/components/Language";
-import { requestLocale } from "@/lib/seo";
+import { requestLocale, socialPreviewImage } from "@/lib/seo";
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://perpdex.io"),
@@ -31,14 +31,14 @@ export const metadata: Metadata = {
     locale: "zh_CN",
     title: "perpdex.io｜永续合约协议数据与研究",
     description: "资金费率、OI、协议收入、价值捕获与链上核验，统一口径、明确来源。",
-    images: [{ url: "/opengraph-image.png", width: 1200, height: 630, alt: "perpdex.io · Perpetual DEX Data & Independent Research" }],
+    images: [{ url: socialPreviewImage, width: 1200, height: 630, alt: "perpdex.io · Perpetual DEX Data & Independent Research" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "perpdex.io｜永续合约协议数据与研究",
     description: "资金费率、OI、协议收入、价值捕获与链上核验。",
     creator: "@0xkuncai",
-    images: ["/opengraph-image.png"],
+    images: [socialPreviewImage],
   },
   category: "finance",
   robots: {

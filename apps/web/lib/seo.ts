@@ -5,6 +5,10 @@ export type SeoLocale = "zh" | "en";
 
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://perpdex.io").replace(/\/$/, "");
 
+// Social crawlers such as X cache preview images aggressively by URL. Keep the
+// filename versioned whenever the artwork changes so a rebrand is re-fetched.
+export const socialPreviewImage = "/perpdex-data-research-og-20260930.png";
+
 export async function requestLocale(): Promise<SeoLocale> {
   return (await headers()).get("x-perpdex-locale") === "en" ? "en" : "zh";
 }
@@ -56,7 +60,7 @@ export async function localizedMetadata({
       title,
       description,
       images: [{
-        url: "/opengraph-image.png",
+        url: socialPreviewImage,
         width: 1200,
         height: 630,
         alt: locale === "zh"
@@ -69,7 +73,7 @@ export async function localizedMetadata({
       title,
       description,
       creator: "@0xkuncai",
-      images: ["/opengraph-image.png"],
+      images: [socialPreviewImage],
     },
   };
 }
@@ -89,4 +93,3 @@ export function breadcrumbSchema(
     })),
   };
 }
-
