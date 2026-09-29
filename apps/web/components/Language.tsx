@@ -1,8 +1,8 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import type { LocalizedText } from "@/lib/i18n";
+import { createContext, useContext, useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { languageToggleTarget, type LocalizedText } from "@/lib/i18n";
 
 export type Locale = "zh" | "en";
 
@@ -47,17 +47,20 @@ export function Localized({ zh, en }: { zh: string; en: string }) {
 }
 
 export function LanguageToggle() {
-  const { locale, pick } = useLanguage();
-  const pathname = usePathname();
+  const { locale, setLocale, pick } = useLanguage();
   const router = useRouter();
-  const next = locale === "zh" ? "en" : "zh";
-  const nextPath = next === "en"
-    ? pathname === "/" ? "/en" : `/en${pathname}`
-    : pathname === "/en" ? "/" : pathname.replace(/^\/en(?=\/)/, "");
+  const [isPending, startTransition] = useTransition();
   return <button
     type="button"
     className="language-toggle"
-    onClick={() => router.push(`${nextPath}${window.location.search}`)}
+    disabled={isPending}
+    aria-busy={isPending}
+    onClick={() => {
+      const target = languageToggleTarget(window.location.pathname);
+      const destination = `${target.pathname}${window.location.search}${window.location.hash}`;
+      setLocale(target.locale);
+      startTransition(() => router.push(destination));
+    }}
     aria-label={pick("Switch to English", "切换至中文")}
   >
     <span className="language-icon">文/A</span>
