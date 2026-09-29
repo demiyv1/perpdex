@@ -36,6 +36,7 @@ def test_schema_can_be_created_from_empty_database() -> None:
         "variational_listing_current",
         "variational_listing_snapshots",
         "olp_metric_snapshots",
+        "olp_settlement_daily_snapshots",
         "olp_anomalies",
     } <= tables
     engine.dispose()

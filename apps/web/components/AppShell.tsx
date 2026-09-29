@@ -77,7 +77,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <nav className="product-nav" aria-label={pick("主要导航", "Primary navigation")}>
           <Link href="/" aria-current={overviewIsLive ? "page" : undefined}><NavIcon mark="总" /><span>{pick("协议总览", "Overview")}</span></Link>
           <span className="product-nav-label">{pick("协议平台", "PROTOCOLS")}</span>
-          {dexes.map(dex => <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={pathname.startsWith(`/dex/${dex.id}`) || (dex.id === "variational" && (marketsIsLive || listingsIsLive)) ? "page" : undefined}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span>{dex.name}</span></Link>)}
+          {dexes.map(dex => <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={pathname.startsWith(`/dex/${dex.id}`) || (dex.id === "variational" && (marketsIsLive || listingsIsLive)) ? "page" : undefined}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span>{pick(dex.navZh, dex.navEn)}</span></Link>)}
           <span className="product-nav-label">{pick("研究与数据", "RESEARCH & DATA")}</span>
           {nav.map(({href,zh,en,mark,disabled}) => disabled
             ? <span key={href} className="product-nav-disabled" aria-disabled="true"><NavIcon mark={mark} /><span>{pick(zh,en)}</span><small>{pick("（待支持）", "(Pending)")}</small></span>

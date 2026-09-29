@@ -20,6 +20,7 @@ UNION ALL SELECT 'wallet_balance_snapshots', count(*) FROM wallet_balance_snapsh
 UNION ALL SELECT 'variational_stats_snapshots', count(*) FROM variational_stats_snapshots
 UNION ALL SELECT 'variational_listing_snapshots', count(*) FROM variational_listing_snapshots
 UNION ALL SELECT 'olp_metric_snapshots', count(*) FROM olp_metric_snapshots
+UNION ALL SELECT 'olp_settlement_daily_snapshots', count(*) FROM olp_settlement_daily_snapshots
 UNION ALL SELECT 'olp_anomalies', count(*) FROM olp_anomalies
 ORDER BY 1;"
 echo "Restore smoke completed in isolated database $test_db; record row counts and schema revision before marking PASS."

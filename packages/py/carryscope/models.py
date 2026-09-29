@@ -1141,6 +1141,35 @@ class OLPMetricSnapshot(AuditMixin, Base):
     evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
 
+class OLPSettlementDailySnapshot(AuditMixin, Base):
+    """Finalized activity counts for one complete UTC settlement day."""
+
+    __tablename__ = "olp_settlement_daily_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "day_utc",
+            "calculation_version",
+            name="uq_olp_settlement_daily_snapshot",
+        ),
+        Index("ix_olp_settlement_daily_day", "day_utc"),
+        CheckConstraint(
+            "completeness IN ('PASS','PARTIAL','NOT_TESTED')",
+            name="ck_olp_settlement_daily_completeness",
+        ),
+    )
+    day_utc: Mapped[str] = mapped_column(String(10), nullable=False)
+    window_start_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    window_end_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    new_pool_addresses: Mapped[int] = mapped_column(Integer, nullable=False)
+    active_pool_addresses: Mapped[int] = mapped_column(Integer, nullable=False)
+    completeness: Mapped[str] = mapped_column(String(16), nullable=False)
+    calculation_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_checkpoint_evidence: Mapped[dict[str, Any]] = mapped_column(
+        JSON, default=dict, nullable=False
+    )
+    calculated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class OLPAnomaly(AuditMixin, Base):
     __tablename__ = "olp_anomalies"
     __table_args__ = (

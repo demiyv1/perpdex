@@ -11,7 +11,7 @@ from typing import Any, cast
 from urllib.parse import urlparse
 
 import httpx
-from sqlalchemy import create_engine, func, or_, select, text
+from sqlalchemy import create_engine, delete, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, object_session
 from sqlalchemy.pool import NullPool
@@ -24,6 +24,7 @@ from .models import (
     OLPIndexerCheckpoint,
     OLPMetricSnapshot,
     OLPReconciliationResult,
+    OLPSettlementDailySnapshot,
     OLPSnapshotRun,
     PoolBalanceSnapshot,
     PoolCurrentBalance,
@@ -45,6 +46,7 @@ USDC_SCALE = Decimal(10) ** USDC_DECIMALS
 PARSER_VERSION = "olp-chain-v1"
 CORE_LEDGER_PARSER_VERSION = "olp-core-ledger-v1"
 CALCULATION_VERSION = "olp-monitor-p0-v4"
+SETTLEMENT_DAILY_CALCULATION_VERSION = "olp-settlement-daily-v1"
 RECONCILIATION_VERSION = "olp-transfer-reconciliation-v2"
 MIN_VALID_BLOCK_TIME = datetime(2020, 1, 1, tzinfo=UTC)
 
@@ -641,6 +643,58 @@ def checkpoint_covers_block(checkpoint: OLPIndexerCheckpoint | None, block_numbe
         and checkpoint.last_confirmed_block is not None
         and checkpoint.last_confirmed_block >= block_number
     )
+
+
+def previous_utc_day_window(as_of: datetime) -> tuple[datetime, datetime]:
+    """Return the previous complete UTC day as a left-closed, right-open interval."""
+
+    utc_as_of = as_of.astimezone(UTC)
+    current_day_start = datetime(
+        utc_as_of.year,
+        utc_as_of.month,
+        utc_as_of.day,
+        tzinfo=UTC,
+    )
+    return current_day_start - timedelta(days=1), current_day_start
+
+
+def settlement_daily_activity_counts(
+    session: Session,
+    window_start: datetime,
+    window_end: datetime,
+) -> tuple[int, int]:
+    """Count unique new and active Settlement Pool addresses in a UTC day."""
+
+    new_pools = int(
+        session.scalar(
+            select(func.count(func.distinct(SettlementPool.pool_address))).where(
+                SettlementPool.chain_created_at >= window_start,
+                SettlementPool.chain_created_at < window_end,
+            )
+        )
+        or 0
+    )
+    injection_pools = set(
+        session.scalars(
+            select(ClearingEvent.pool_address).where(
+                ClearingEvent.event_type == "olp_to_pool_transfer",
+                ClearingEvent.block_timestamp >= window_start,
+                ClearingEvent.block_timestamp < window_end,
+                ClearingEvent.pool_address.is_not(None),
+            )
+        )
+    )
+    return_pools = set(
+        session.scalars(
+            select(ERC20Flow.from_address).where(
+                ERC20Flow.block_timestamp >= window_start,
+                ERC20Flow.block_timestamp < window_end,
+                ERC20Flow.from_role == "settlement_pool",
+                ERC20Flow.to_role == "core_olp",
+            )
+        )
+    )
+    return new_pools, len(injection_pools | return_pools)
 
 
 class OLPIndexer:
@@ -2123,6 +2177,82 @@ class OLPIndexer:
             "source": "POSTGRES_CANONICAL_SNAPSHOT",
         }
 
+    def _finalize_settlement_daily_snapshot(
+        self,
+        session: Session,
+        *,
+        run: OLPSnapshotRun,
+        checkpoints: dict[str, OLPIndexerCheckpoint],
+        as_of: datetime,
+    ) -> dict[str, Any]:
+        window_start, window_end = previous_utc_day_window(as_of)
+        day_utc = window_start.date().isoformat()
+        required_streams = ("pool_created", "protocol_events", "pool_returns")
+        existing = session.scalar(
+            select(OLPSettlementDailySnapshot).where(
+                OLPSettlementDailySnapshot.day_utc == day_utc,
+                OLPSettlementDailySnapshot.calculation_version
+                == SETTLEMENT_DAILY_CALCULATION_VERSION,
+            )
+        )
+        if existing is not None:
+            return {"status": "EXISTS", "day_utc": day_utc}
+        streams_ready = run.captured_at >= window_end and all(
+            checkpoint_covers_block(checkpoints.get(stream), run.block_number)
+            for stream in required_streams
+        )
+        if not streams_ready:
+            return {
+                "status": "BLOCKED",
+                "day_utc": day_utc,
+                "reason": "DAILY_SNAPSHOT_INCOMPLETE",
+            }
+        new_pool_addresses, active_pool_addresses = settlement_daily_activity_counts(
+            session,
+            window_start,
+            window_end,
+        )
+        calculated_at = datetime.now(UTC)
+        session.add(
+            OLPSettlementDailySnapshot(
+                id=_id("settlement-daily", day_utc, SETTLEMENT_DAILY_CALCULATION_VERSION),
+                day_utc=day_utc,
+                window_start_utc=window_start,
+                window_end_utc=window_end,
+                new_pool_addresses=new_pool_addresses,
+                active_pool_addresses=active_pool_addresses,
+                completeness="PASS",
+                calculation_version=SETTLEMENT_DAILY_CALCULATION_VERSION,
+                source_checkpoint_evidence={
+                    "snapshot_block_number": run.block_number,
+                    "snapshot_captured_at": run.captured_at.isoformat(),
+                    "streams": {
+                        stream: {
+                            "status": checkpoints[stream].status,
+                            "last_confirmed_block": checkpoints[stream].last_confirmed_block,
+                        }
+                        for stream in required_streams
+                    },
+                },
+                calculated_at=calculated_at,
+            )
+        )
+        first_retained_day = window_start.date() - timedelta(
+            days=self.settings.olp_settlement_daily_retention_days - 1
+        )
+        session.execute(
+            delete(OLPSettlementDailySnapshot).where(
+                OLPSettlementDailySnapshot.day_utc < first_retained_day.isoformat()
+            )
+        )
+        return {
+            "status": "WRITTEN",
+            "day_utc": day_utc,
+            "new_pool_addresses": new_pool_addresses,
+            "active_pool_addresses": active_pool_addresses,
+            "retention_days": self.settings.olp_settlement_daily_retention_days,
+        }
+
     def _aggregate(self) -> dict[str, Any]:
         with Session(self.engine) as session:
             run = session.scalar(
@@ -2179,6 +2309,12 @@ class OLPIndexer:
             now = run.captured_at
             cutoff = now - timedelta(hours=24)
             checkpoints = {row.stream: row for row in session.scalars(select(OLPIndexerCheckpoint))}
+            settlement_daily = self._finalize_settlement_daily_snapshot(
+                session,
+                run=run,
+                checkpoints=checkpoints,
+                as_of=datetime.now(UTC),
+            )
             protocol_ready = checkpoint_covers_block(
                 checkpoints.get("protocol_events"), run.block_number
             )
@@ -2409,6 +2545,7 @@ class OLPIndexer:
                 "timestamp": now.isoformat(),
                 "metrics_written": len(metric_values),
                 "history_streams_ready": history_ready,
+                "settlement_daily": settlement_daily,
             }
 
 
@@ -2546,34 +2683,18 @@ class OLPReader:
                 )
             )
             pool_count = session.scalar(select(func.count(SettlementPool.id))) or 0
-            cutoff = datetime.now(UTC) - timedelta(hours=24)
-            new_pools = (
-                session.scalar(
-                    select(func.count(SettlementPool.id)).where(
-                        SettlementPool.chain_created_at >= cutoff
-                    )
+            yesterday_start, _ = previous_utc_day_window(datetime.now(UTC))
+            settlement_daily = session.scalar(
+                select(OLPSettlementDailySnapshot)
+                .where(
+                    OLPSettlementDailySnapshot.day_utc
+                    == yesterday_start.date().isoformat(),
+                    OLPSettlementDailySnapshot.calculation_version
+                    == SETTLEMENT_DAILY_CALCULATION_VERSION,
+                    OLPSettlementDailySnapshot.completeness == "PASS",
                 )
-                or 0
+                .limit(1)
             )
-            active_event_pools = set(
-                session.scalars(
-                    select(ClearingEvent.pool_address).where(
-                        ClearingEvent.block_timestamp >= cutoff,
-                        ClearingEvent.pool_address.is_not(None),
-                        ClearingEvent.event_type == "olp_to_pool_transfer",
-                    )
-                )
-            )
-            active_flow_pools = set(
-                session.scalars(
-                    select(ERC20Flow.from_address).where(
-                        ERC20Flow.block_timestamp >= cutoff,
-                        ERC20Flow.from_role == "settlement_pool",
-                        ERC20Flow.to_role == "core_olp",
-                    )
-                )
-            )
-            active_pools = len(active_event_pools | active_flow_pools)
         latest = max((row.timestamp for row in metrics.values() if row), default=None)
         data: dict[str, Any] = {
             key: decimal_string(row.value) if row else None for key, row in metrics.items()
@@ -2605,8 +2726,29 @@ class OLPReader:
                 "snapshot_block_number": latest_run.block_number
                 if latest_run is not None
                 else None,
-                "active_pools_24h": active_pools,
-                "new_pools_24h": int(new_pools),
+                "settlement_activity_day_utc": settlement_daily.day_utc
+                if settlement_daily
+                else yesterday_start.date().isoformat(),
+                "settlement_activity_basis": "PREVIOUS_COMPLETE_UTC_DAY",
+                "settlement_activity_completeness": settlement_daily.completeness
+                if settlement_daily
+                else "NOT_TESTED",
+                "settlement_activity_na_reason": None
+                if settlement_daily
+                else "DAILY_SNAPSHOT_INCOMPLETE",
+                "new_pool_addresses_yesterday": settlement_daily.new_pool_addresses
+                if settlement_daily
+                else None,
+                "active_pool_addresses_yesterday": settlement_daily.active_pool_addresses
+                if settlement_daily
+                else None,
+                # One-release compatibility aliases. Their basis is disclosed above.
+                "active_pools_24h": settlement_daily.active_pool_addresses
+                if settlement_daily
+                else None,
+                "new_pools_24h": settlement_daily.new_pool_addresses
+                if settlement_daily
+                else None,
                 "publication_status": "READY_FOR_TEST_PUBLICATION"
                 if publication_ready
                 else "BACKFILLING",
@@ -2901,7 +3043,24 @@ class OLPReader:
                 if rows
                 else []
             )
+            pool_addresses = sorted(
+                {row.pool_address for row in rows if row.pool_address is not None}
+            )
+            party_rows = (
+                list(
+                    session.scalars(
+                        select(SettlementPoolParty).where(
+                            SettlementPoolParty.pool_address.in_(pool_addresses)
+                        )
+                    )
+                )
+                if pool_addresses
+                else []
+            )
         reconciliations = {row.clearing_event_id: row for row in reconciliation_rows}
+        counterparties: dict[str, list[str]] = {}
+        for party in party_rows:
+            counterparties.setdefault(party.pool_address, []).append(party.party_address)
         return [
             {
                 "timestamp": row.block_timestamp,
@@ -2911,6 +3070,9 @@ class OLPReader:
                 "tx_hash": row.tx_hash,
                 "party_one": row.party_one,
                 "party_two": row.party_two,
+                "counterparty_addresses": sorted(
+                    set(counterparties.get(row.pool_address or "", []))
+                ),
                 "party_one_amount": decimal_string(row.party_one_amount),
                 "party_two_amount": decimal_string(row.party_two_amount),
                 "reconciled": reconciliations[row.id].status == "PASS"

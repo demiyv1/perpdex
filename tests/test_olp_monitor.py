@@ -1,14 +1,24 @@
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import httpx
 import pytest
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from carryscope.config import Settings
-from carryscope.models import ClearingEvent, OLPIndexerCheckpoint
+from carryscope.models import (
+    Base,
+    ClearingEvent,
+    ERC20Flow,
+    OLPIndexerCheckpoint,
+    OLPSettlementDailySnapshot,
+    OLPSnapshotRun,
+    SettlementPool,
+    SettlementPoolParty,
+)
 from carryscope.olp_monitor import (
     BALANCE_OF_SELECTOR,
     OLP_TO_POOL_TOPIC,
@@ -26,14 +36,20 @@ from carryscope.olp_monitor import (
     decode_try_aggregate_result,
     encode_try_aggregate_balance_calls,
     is_expected_pool_creator,
+    previous_utc_day_window,
     protocol_event_source_address,
     raw_usdc,
     reconcile_olp_transfers,
     risk_metrics,
+    settlement_daily_activity_counts,
     tvl_metrics,
     uint128_to_uuid,
     uuid_to_uint128,
 )
+
+
+def _hash(byte: str) -> str:
+    return "0x" + byte * 64
 
 
 def word(value: int) -> str:
@@ -63,6 +79,233 @@ def test_raw_usdc_never_uses_binary_float() -> None:
     assert raw_usdc(123_456_789) == Decimal("123.456789")
     with pytest.raises(ValueError):
         raw_usdc(-1)
+
+
+def test_previous_utc_day_and_activity_counts_use_closed_calendar_day(tmp_path) -> None:
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'olp-daily.db'}")
+    Base.metadata.create_all(engine)
+    window_start, window_end = previous_utc_day_window(
+        datetime(2026, 9, 29, 12, 30, tzinfo=UTC)
+    )
+    assert window_start == datetime(2026, 9, 28, tzinfo=UTC)
+    assert window_end == datetime(2026, 9, 29, tzinfo=UTC)
+    pool_one = "0x" + "11" * 20
+    pool_two = "0x" + "22" * 20
+    creator = "0x" + "33" * 20
+    with Session(engine) as session:
+        for index, (address, created_at) in enumerate(
+            ((pool_one, window_start), (pool_two, window_end)), start=1
+        ):
+            session.add(
+                SettlementPool(
+                    id=f"pool-{index}",
+                    pool_address=address,
+                    pool_uuid_decimal=Decimal(index),
+                    pool_uuid_string=f"00000000-0000-0000-0000-{index:012d}",
+                    creator_address=creator,
+                    created_block=index,
+                    created_tx=_hash(str(index)),
+                    block_hash=_hash("a"),
+                    chain_created_at=created_at,
+                    initial_other_addresses=[],
+                    creation_rfq_uuid_decimal=None,
+                    creation_rfq_uuid_string=None,
+                    creation_parent_quote_uuid_decimal=None,
+                    creation_parent_quote_uuid_string=None,
+                    active=True,
+                )
+            )
+        for index in (1, 2):
+            session.add(
+                ClearingEvent(
+                    id=f"event-{index}",
+                    chain_id=42161,
+                    block_number=index,
+                    block_hash=_hash("b"),
+                    block_timestamp=window_start + timedelta(hours=index),
+                    tx_hash=_hash(str(index + 2)),
+                    log_index=index,
+                    event_type="olp_to_pool_transfer",
+                    pool_address=pool_one,
+                    party_one=creator,
+                    party_two=None,
+                    party_one_amount_raw=Decimal(1),
+                    party_two_amount_raw=None,
+                    party_one_amount=Decimal("0.000001"),
+                    party_two_amount=None,
+                    pool_uuid_decimal=None,
+                    pool_uuid_string=None,
+                    rfq_uuid_decimal=None,
+                    rfq_uuid_string=None,
+                    parent_quote_uuid_decimal=None,
+                    parent_quote_uuid_string=None,
+                    source_address=creator,
+                    reconciled=True,
+                    reconciliation_difference_raw=Decimal(0),
+                    parser_version="test",
+                    raw_json={},
+                )
+            )
+        session.add(
+            ERC20Flow(
+                id="flow-1",
+                chain_id=42161,
+                block_number=3,
+                block_hash=_hash("c"),
+                block_timestamp=window_start + timedelta(hours=3),
+                tx_hash=_hash("6"),
+                log_index=3,
+                from_address=pool_two,
+                to_address=creator,
+                amount_raw=Decimal(1),
+                amount_usdc=Decimal("0.000001"),
+                from_role="settlement_pool",
+                to_role="core_olp",
+            )
+        )
+        session.commit()
+        assert settlement_daily_activity_counts(session, window_start, window_end) == (1, 2)
+    engine.dispose()
+
+
+def test_daily_snapshot_is_idempotent_and_keeps_thirty_days(tmp_path) -> None:
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'olp-retention.db'}")
+    Base.metadata.create_all(engine)
+    indexer = object.__new__(OLPIndexer)
+    indexer.settings = Settings(olp_settlement_daily_retention_days=30)
+    as_of = datetime(2026, 9, 29, 0, 30, tzinfo=UTC)
+    run = OLPSnapshotRun(
+        id="run",
+        snapshot_type="POOL_BALANCES",
+        captured_at=as_of,
+        block_number=100,
+        block_hash=_hash("d"),
+        expected_count=0,
+        observed_count=0,
+        changed_count=0,
+        status="COMPLETE",
+        total_usdc=Decimal(0),
+        failure_reason=None,
+    )
+    checkpoints = {
+        stream: OLPIndexerCheckpoint(
+            id=f"checkpoint-{stream}",
+            stream=stream,
+            next_block=101,
+            last_confirmed_block=100,
+            last_confirmed_block_hash=_hash("e"),
+            chunk_size=100,
+            status="CAUGHT_UP",
+            parser_version="test",
+            updated_at=as_of,
+            error=None,
+        )
+        for stream in ("pool_created", "protocol_events", "pool_returns")
+    }
+    with Session(engine) as session:
+        for offset in range(1, 32):
+            day = (as_of.date() - timedelta(days=offset)).isoformat()
+            session.add(
+                OLPSettlementDailySnapshot(
+                    id=f"old-{offset}",
+                    day_utc=day,
+                    window_start_utc=as_of - timedelta(days=offset),
+                    window_end_utc=as_of - timedelta(days=offset - 1),
+                    new_pool_addresses=0,
+                    active_pool_addresses=0,
+                    completeness="PASS",
+                    calculation_version="old-version",
+                    source_checkpoint_evidence={},
+                    calculated_at=as_of,
+                )
+            )
+        session.commit()
+        blocked = indexer._finalize_settlement_daily_snapshot(
+            session,
+            run=run,
+            checkpoints={
+                key: value for key, value in checkpoints.items() if key != "pool_returns"
+            },
+            as_of=as_of,
+        )
+        assert blocked == {
+            "status": "BLOCKED",
+            "day_utc": "2026-09-28",
+            "reason": "DAILY_SNAPSHOT_INCOMPLETE",
+        }
+        first = indexer._finalize_settlement_daily_snapshot(
+            session, run=run, checkpoints=checkpoints, as_of=as_of
+        )
+        second = indexer._finalize_settlement_daily_snapshot(
+            session, run=run, checkpoints=checkpoints, as_of=as_of
+        )
+        session.commit()
+        assert first["status"] == "WRITTEN"
+        assert second["status"] == "EXISTS"
+        assert (
+            session.scalar(
+                select(func.count(func.distinct(OLPSettlementDailySnapshot.day_utc)))
+            )
+            == 30
+        )
+    engine.dispose()
+
+
+def test_pool_created_page_returns_registered_counterparties(tmp_path) -> None:
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'olp-parties.db'}")
+    Base.metadata.create_all(engine)
+    pool = "0x" + "11" * 20
+    creator = "0x" + "22" * 20
+    counterparty = "0x" + "33" * 20
+    timestamp = datetime(2026, 9, 28, 12, tzinfo=UTC)
+    with Session(engine) as session:
+        session.add(
+            SettlementPoolParty(
+                id="party",
+                pool_address=pool,
+                party_address=counterparty,
+                source="pool_created",
+                first_seen_block=1,
+                first_seen_tx=_hash("1"),
+                first_seen_at=timestamp,
+            )
+        )
+        session.add(
+            ClearingEvent(
+                id="created-event",
+                chain_id=42161,
+                block_number=1,
+                block_hash=_hash("2"),
+                block_timestamp=timestamp,
+                tx_hash=_hash("3"),
+                log_index=0,
+                event_type="pool_created",
+                pool_address=pool,
+                party_one=creator,
+                party_two=None,
+                party_one_amount_raw=None,
+                party_two_amount_raw=None,
+                party_one_amount=None,
+                party_two_amount=None,
+                pool_uuid_decimal=Decimal(1),
+                pool_uuid_string="00000000-0000-0000-0000-000000000001",
+                rfq_uuid_decimal=None,
+                rfq_uuid_string=None,
+                parent_quote_uuid_decimal=None,
+                parent_quote_uuid_string=None,
+                source_address=creator,
+                reconciled=None,
+                reconciliation_difference_raw=None,
+                parser_version="test",
+                raw_json={},
+            )
+        )
+        session.commit()
+    rows, total = OLPReader(engine).settlement_page("pool_created")
+    assert total == 1
+    assert rows[0]["party_one"] == creator
+    assert rows[0]["counterparty_addresses"] == [counterparty]
+    engine.dispose()
 
 
 def test_protocol_events_use_oracle_address_filter_only_in_core_scope() -> None:

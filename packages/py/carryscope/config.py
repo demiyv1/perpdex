@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     olp_reconcile_max_events_per_run: int = Field(default=250, ge=1, le=2_000)
     olp_core_event_retention_rows: int = Field(default=100_000, ge=10_000, le=1_000_000)
     olp_core_event_public_rows: int = Field(default=10_000, ge=1_000, le=100_000)
+    olp_settlement_daily_retention_days: int = Field(default=30, ge=30, le=365)
     olp_rpc_batch_size: int = Field(default=48, ge=1, le=200)
     olp_timestamp_repair_batch_size: int = Field(default=1200, ge=1, le=20000)
     olp_timestamp_repair_max_batches: int = Field(default=12, ge=1, le=100)
