@@ -39,7 +39,12 @@ export type MarketPayload = { data: { items: Market[] }; meta: ApiMeta };
 export type ExperimentPayload = { data: { items: Experiment[] }; meta: ApiMeta };
 export type ListingPayload = {
   data: { items: unknown[] };
-  meta: ApiMeta & { tracked_market_count?: number; event_counts?: Record<string, number> };
+  meta: ApiMeta & {
+    current_market_count?: number;
+    historical_market_count?: number;
+    tracked_market_count?: number;
+    event_counts?: Record<string, number>;
+  };
 };
 
 type PlatformStats = {
@@ -109,7 +114,8 @@ export type ResearchSnapshot = {
   platformMeta: ApiMeta;
   dataHealth: DataHealth;
   healthMeta: ApiMeta;
-  trackedMarkets: number;
+  currentMarkets: number;
+  historicalMarkets: number;
   newListings: number;
   protocolVault: ProtocolVaultPayload["data"];
   protocolVaultMeta: ApiMeta;
@@ -200,7 +206,8 @@ export function ResearchOverview({
         platformMeta: platform.meta,
         dataHealth: health.data,
         healthMeta: health.meta,
-        trackedMarkets: listings.meta.tracked_market_count ?? 0,
+        currentMarkets: listings.meta.current_market_count ?? listings.meta.tracked_market_count ?? 0,
+        historicalMarkets: listings.meta.historical_market_count ?? listings.meta.tracked_market_count ?? 0,
         newListings: listings.meta.event_counts?.FIRST_SEEN_BY_CARRYSCOPE ?? 0,
         protocolVault: protocolVault.data,
         protocolVaultMeta: protocolVault.meta,
@@ -245,7 +252,7 @@ export function ResearchOverview({
       href: "/dex/variational/markets?view=assets",
       code: "MK",
       title: pick("市场观测", "Market Observatory"),
-      value: snapshot ? pick(`${snapshot.trackedMarkets} 个市场`, `${snapshot.trackedMarkets} markets`) : "N/A",
+      value: snapshot ? pick(`${snapshot.currentMarkets} 个市场`, `${snapshot.currentMarkets} markets`) : "N/A",
       detail: pick(`${markets.length} 个 Swap · ${openMarkets} 个标准开市`, `${markets.length} swaps · ${openMarkets} in standard open status`),
       status: snapshot?.marketMeta.validation_status ?? "LOADING",
       tone: "good" as const,
@@ -264,7 +271,7 @@ export function ResearchOverview({
       code: "LS",
       title: pick("上市追踪", "Listing Tracker"),
       value: snapshot ? pick(`${snapshot.newListings} 个新增`, `${snapshot.newListings} new`) : "N/A",
-      detail: pick(`${snapshot?.trackedMarkets ?? 0} 个市场纳入自动发现`, `${snapshot?.trackedMarkets ?? 0} markets under automatic discovery`),
+      detail: pick(`当前在架 ${snapshot?.currentMarkets ?? 0} · 历史发现 ${snapshot?.historicalMarkets ?? 0}`, `Current ${snapshot?.currentMarkets ?? 0} · historical ${snapshot?.historicalMarkets ?? 0}`),
       status: snapshot?.listingMeta.validation_status ?? "LOADING",
       tone: "info" as const,
     },

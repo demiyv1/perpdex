@@ -1001,6 +1001,48 @@ def observations(
     return paginated_response(records, cursor, limit)
 
 
+def _listing_market_scope(
+    records: list[dict[str, Any]],
+    *,
+    current_market_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    """Separate the current market set from the append-only discovery ledger."""
+    current_status_by_market: dict[str, str] = {}
+    for item in records:
+        market_id = item.get("market_id")
+        if not market_id:
+            continue
+        current_status_by_market[str(market_id)] = str(
+            item.get("market_status") or "UNKNOWN"
+        )
+
+    status_counts: dict[str, int] = {}
+    for status in current_status_by_market.values():
+        status_counts[status] = status_counts.get(status, 0) + 1
+
+    historical_market_ids = set(current_status_by_market)
+    if current_market_ids is None:
+        current_market_ids = {
+            market_id
+            for market_id, status in current_status_by_market.items()
+            if status == "OBSERVED"
+        }
+    # A brand-new market can appear in the canonical minute snapshot just before
+    # the five-minute discovery job writes its first event. It is already observed,
+    # so include it in the historical universe without inventing a listing event.
+    historical_market_ids.update(current_market_ids)
+    historical_market_count = len(historical_market_ids)
+    current_market_count = len(current_market_ids)
+    return {
+        "current_market_count": current_market_count,
+        "historical_market_count": historical_market_count,
+        "current_not_observed_market_count": len(
+            historical_market_ids - current_market_ids
+        ),
+        "market_status_counts": status_counts,
+    }
+
+
 @api_get("/api/v1/listings", tags=["research"])
 def listings(
     cursor: str | None = None,
@@ -1010,6 +1052,23 @@ def listings(
     search: str | None = Query(None, max_length=100),
 ) -> JSONResponse:
     all_records = repository.listings()
+    current_market_ids: set[str] | None = None
+    current_market_meta: dict[str, Any] | None = None
+    if settings.data_mode == "live":
+        try:
+            current_snapshot = _live_snapshot()
+            current_market_ids = {
+                f"variational:{listing.ticker}" for listing in current_snapshot.stats.listings
+            }
+            current_market_meta = snapshot_meta(current_snapshot, len(current_market_ids))
+        except HTTPException:
+            # The event registry remains a safe, explicit fallback when the canonical
+            # minute snapshot is unavailable or beyond its maximum stale window.
+            current_market_ids = None
+    market_scope = _listing_market_scope(
+        all_records,
+        current_market_ids=current_market_ids,
+    )
     event_counts: dict[str, int] = {}
     for item in all_records:
         event_name = str(item.get("event", "UNKNOWN"))
@@ -1042,11 +1101,23 @@ def listings(
         ]
         meta.update(
             {
-                "as_of": max(last_seen_values) if last_seen_values else meta["as_of"],
-                "source_timestamp": max(last_seen_values) if last_seen_values else None,
-                "retrieved_at": max(last_seen_values) if last_seen_values else meta["retrieved_at"],
+                "as_of": (
+                    current_market_meta.get("as_of")
+                    if current_market_meta
+                    else max(last_seen_values) if last_seen_values else meta["as_of"]
+                ),
+                "source_timestamp": (
+                    current_market_meta.get("source_timestamp")
+                    if current_market_meta
+                    else max(last_seen_values) if last_seen_values else None
+                ),
+                "retrieved_at": (
+                    current_market_meta.get("retrieved_at")
+                    if current_market_meta
+                    else max(last_seen_values) if last_seen_values else meta["retrieved_at"]
+                ),
                 "latest_event_at": max(detected_values) if detected_values else None,
-                "calculation_version": "listing-monitor-v1",
+                "calculation_version": "listing-monitor-v2",
                 "data_confidence": "PARTIALLY_VERIFIED",
                 "validation_status": "PARTIAL",
                 "sample_size": len(records),
@@ -1054,9 +1125,15 @@ def listings(
                 "notice": ("perpdex.io 自监测起点记录的市场变化；首次发现时间不等同于官方上市时间"),
                 "monitoring_started_at": min(coverage_values) if coverage_values else None,
                 "event_counts": event_counts,
-                "tracked_market_count": len(
-                    {str(item["market_id"]) for item in all_records if item.get("market_id")}
+                **market_scope,
+                "current_market_count_source": (
+                    "VARIATIONAL_MINUTE_SNAPSHOT"
+                    if current_market_meta
+                    else "MARKET_REGISTRY_STATUS_FALLBACK"
                 ),
+                # Backward-compatible alias. This remains the append-only historical
+                # universe; clients should use current_market_count for live totals.
+                "tracked_market_count": market_scope["historical_market_count"],
             }
         )
     return paginated_response(records, cursor, limit, cache_seconds=60, meta=meta)

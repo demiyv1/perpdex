@@ -52,8 +52,8 @@ export const health = [
 export const methodology = [
   {
     title: "上市发现口径",
-    body: "本站的上市发现从生产监测起点向前记录。BASELINE_OBSERVED 表示监测启动时已经存在；“首次发现”表示此后首次出现在完整市场集合中。两者都不是交易所官方公告时间。FIRST_VALID_TRADABLE 只在 mark 与不超过 600 秒的公开双边报价同时存在时记录。连续三个完整 discovery 快照缺失后才记录 NO_LONGER_OBSERVED，避免把单次采集失败误报为下架。",
-    formula: "first_seen_by_carryscope ≠ official_listing_time",
+    body: "本站的上市发现从生产监测起点向前记录。“当前在架市场”只统计最新状态为 OBSERVED 的市场；“历史发现总数”是不可回退的唯一市场累计数，所以下架资产会从当前数剔除，但其发现、下架和重新出现事件不会从账本删除。BASELINE_OBSERVED 表示监测启动时已经存在；“首次发现”表示此后首次出现在完整市场集合中。两者都不是交易所官方公告时间。FIRST_VALID_TRADABLE 只在 mark 与不超过 600 秒的公开双边报价同时存在时记录。连续三个完整 discovery 快照缺失后才记录 NO_LONGER_OBSERVED，避免把单次采集失败误报为下架。",
+    formula: "current_markets = count(status = OBSERVED); historical_discovered ≥ current_markets",
     tags: ["PROSPECTIVE ONLY", "3-SNAPSHOT CONFIRMATION", "RAW EVIDENCE"],
   },
   {

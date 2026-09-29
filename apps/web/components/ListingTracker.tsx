@@ -37,6 +37,10 @@ type ListingMeta = {
   na_reason?: string | null;
   calculation_version?: string;
   event_counts?: Record<string, number>;
+  current_market_count?: number;
+  historical_market_count?: number;
+  current_not_observed_market_count?: number;
+  market_status_counts?: Record<string, number>;
   tracked_market_count?: number;
   notice: string;
 };
@@ -155,14 +159,14 @@ export function ListingTracker() {
     <div className="listing-coverage">
       <div><small>{pick("监测范围", "MONITORING SCOPE")}</small><strong>{pick("自本站监测起点向前记录", "Prospective from the perpdex.io monitoring baseline")}</strong></div>
       <div><small>{pick("覆盖起点", "COVERAGE START")}</small><strong className="mono">{utc(meta?.monitoring_started_at)}</strong></div>
-      <div><small>{pick("口径说明", "INTERPRETATION")}</small><strong>{pick("首次发现 ≠ 官方上市时间", "First seen ≠ official listing time")}</strong></div>
+      <div><small>{pick("口径说明", "INTERPRETATION")}</small><strong>{pick("当前在架按最新状态；历史事件永久保留", "Current markets use latest status; historical events remain")}</strong></div>
     </div>
 
     <div className="listing-stats listing-stats-live">
-      <div><span>TRACKED MARKETS</span><strong>{meta?.tracked_market_count ?? "—"}</strong></div>
-      <div><span>NEW SINCE BASELINE</span><strong>{counts.FIRST_SEEN_BY_CARRYSCOPE ?? 0}</strong></div>
-      <div><span>VALID QUOTE MILESTONES</span><strong>{counts.FIRST_VALID_TRADABLE ?? 0}</strong></div>
-      <div><span>NO LONGER OBSERVED</span><strong>{counts.NO_LONGER_OBSERVED ?? 0}</strong></div>
+      <div><span>{pick("当前在架市场", "CURRENT LISTED MARKETS")}</span><strong>{meta?.current_market_count ?? meta?.tracked_market_count ?? "—"}</strong></div>
+      <div><span>{pick("历史发现总数", "HISTORICAL DISCOVERED")}</span><strong>{meta?.historical_market_count ?? meta?.tracked_market_count ?? "—"}</strong></div>
+      <div><span>{pick("监测起点后新增", "NEW SINCE BASELINE")}</span><strong>{counts.FIRST_SEEN_BY_CARRYSCOPE ?? 0}</strong></div>
+      <div><span>{pick("当前未观察到", "CURRENTLY NOT OBSERVED")}</span><strong>{meta?.current_not_observed_market_count ?? counts.NO_LONGER_OBSERVED ?? 0}</strong></div>
     </div>
 
     <div className="listing-toolbar">
@@ -199,7 +203,7 @@ export function ListingTracker() {
         setCursor(page?.next_cursor ?? null);
       }}>{pick("下一页", "Next")}</button>
     </div>
-    <p className="listing-disclaimer">{meta?.notice ?? pick("首次发现时间不等同于官方上市时间。", "First-seen time is not an official listing timestamp.")}</p>
+    <p className="listing-disclaimer">{pick("当前在架市场会剔除最新完整市场集合中已不再观察到的标的；下架与重新出现事件仍永久保留在账本中，历史发现总数因此不会回退。首次发现时间不等同于官方上市时间。", "Current listed markets exclude instruments no longer present in the latest complete market set. Removal and reappearance events remain in the ledger, so the historical discovered total never decreases. First-seen time is not an official listing timestamp.")}</p>
   </>;
 }
 

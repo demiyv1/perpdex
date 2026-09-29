@@ -131,6 +131,31 @@ def test_recent_listing_events_match_full_tracker_prefix() -> None:
     ]
 
 
+def test_listing_market_scope_separates_current_from_historical() -> None:
+    records = [
+        {"market_id": "variational:BTC", "market_status": "OBSERVED"},
+        {"market_id": "variational:BTC", "market_status": "OBSERVED"},
+        {"market_id": "variational:OLD", "market_status": "NO_LONGER_OBSERVED"},
+        {"market_id": "variational:PENDING", "market_status": "MISSING_PENDING"},
+    ]
+
+    scope = api_module._listing_market_scope(
+        records,
+        current_market_ids={"variational:BTC", "variational:NEW"},
+    )
+
+    assert scope == {
+        "current_market_count": 2,
+        "historical_market_count": 4,
+        "current_not_observed_market_count": 2,
+        "market_status_counts": {
+            "OBSERVED": 1,
+            "NO_LONGER_OBSERVED": 1,
+            "MISSING_PENDING": 1,
+        },
+    }
+
+
 def test_etag_returns_not_modified() -> None:
     first = client.get("/api/v1/summary")
     second = client.get("/api/v1/summary", headers={"If-None-Match": first.headers["etag"]})
