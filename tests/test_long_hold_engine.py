@@ -286,6 +286,75 @@ def _database(tmp_path: object) -> tuple[str, object]:
     return url, engine
 
 
+def test_repository_reads_only_latest_readiness_and_job_rows(tmp_path: object) -> None:
+    url, engine = _database(tmp_path)
+    with Session(engine) as session:
+        session.add_all(
+            [
+                ExperimentReadinessSnapshot(
+                    id="readiness-old",
+                    canonical_asset_id="variational:XAUS",
+                    variational_ticker="XAUS",
+                    tradexyz_market="xyz:GOLD",
+                    observed_at=NOW - timedelta(minutes=5),
+                    status="WAITING",
+                    reason="OLD_REASON",
+                    gates={},
+                    evidence={},
+                    calculation_version=EXPERIMENT_VERSION,
+                ),
+                ExperimentReadinessSnapshot(
+                    id="readiness-new",
+                    canonical_asset_id="variational:XAUS",
+                    variational_ticker="XAUS",
+                    tradexyz_market="xyz:GOLD",
+                    observed_at=NOW,
+                    status="READY",
+                    reason=None,
+                    gates={"entry_window_ready": True},
+                    evidence={"entry_execution_evidence": "PASS"},
+                    calculation_version=EXPERIMENT_VERSION,
+                ),
+                ExperimentJobRun(
+                    id="job-old",
+                    job_type="experiment-open",
+                    scheduled_at=NOW - timedelta(minutes=5),
+                    started_at=NOW - timedelta(minutes=5),
+                    finished_at=NOW - timedelta(minutes=4),
+                    status="FAILED",
+                    rows_written=0,
+                    reason="OLD_FAILURE",
+                    details={},
+                ),
+                ExperimentJobRun(
+                    id="job-new",
+                    job_type="experiment-open",
+                    scheduled_at=NOW,
+                    started_at=NOW,
+                    finished_at=NOW + timedelta(seconds=1),
+                    status="COMPLETE",
+                    rows_written=1,
+                    reason=None,
+                    details={},
+                ),
+            ]
+        )
+        session.commit()
+
+    repository = DatabaseRepository(Settings(data_mode="live", database_url=url))
+    experiments = repository.long_hold_experiments()
+    assert len(experiments) == 1
+    assert experiments[0]["status"] == "READY"
+    assert experiments[0]["experiment_na_reason"] is None
+    assert experiments[0]["gates"] == {"entry_window_ready": True}
+
+    health = repository.long_hold_health()
+    assert health["candidate_count"] == 1
+    assert health["ready_count"] == 1
+    assert health["jobs"]["experiment-open"]["status"] == "COMPLETE"
+    assert "OLD_REASON" not in health["blocked_reasons"]
+
+
 def test_prestart_capture_is_persisted_and_blocked_is_observable(tmp_path: object) -> None:
     url, engine = _database(tmp_path)
     settings = Settings(data_mode="live", database_compute_url=url)

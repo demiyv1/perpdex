@@ -83,6 +83,66 @@ def _effective_cost_events(
     return [event for event in events if event.id not in superseded_ids]
 
 
+def _latest_readiness_snapshots(session: Session) -> list[ExperimentReadinessSnapshot]:
+    """Read one latest readiness row per asset without loading the append-only history."""
+    latest_times = (
+        select(
+            ExperimentReadinessSnapshot.canonical_asset_id.label("canonical_asset_id"),
+            func.max(ExperimentReadinessSnapshot.observed_at).label("observed_at"),
+        )
+        .group_by(ExperimentReadinessSnapshot.canonical_asset_id)
+        .subquery()
+    )
+    rows = list(
+        session.scalars(
+            select(ExperimentReadinessSnapshot)
+            .join(
+                latest_times,
+                (
+                    ExperimentReadinessSnapshot.canonical_asset_id
+                    == latest_times.c.canonical_asset_id
+                )
+                & (ExperimentReadinessSnapshot.observed_at == latest_times.c.observed_at),
+            )
+            .order_by(
+                ExperimentReadinessSnapshot.canonical_asset_id,
+                ExperimentReadinessSnapshot.created_at.desc(),
+            )
+        )
+    )
+    latest: dict[str, ExperimentReadinessSnapshot] = {}
+    for row in rows:
+        latest.setdefault(row.canonical_asset_id, row)
+    return list(latest.values())
+
+
+def _latest_experiment_job_runs(session: Session) -> list[ExperimentJobRun]:
+    """Read one latest run per job type from the append-only operational ledger."""
+    latest_times = (
+        select(
+            ExperimentJobRun.job_type.label("job_type"),
+            func.max(ExperimentJobRun.scheduled_at).label("scheduled_at"),
+        )
+        .group_by(ExperimentJobRun.job_type)
+        .subquery()
+    )
+    rows = list(
+        session.scalars(
+            select(ExperimentJobRun)
+            .join(
+                latest_times,
+                (ExperimentJobRun.job_type == latest_times.c.job_type)
+                & (ExperimentJobRun.scheduled_at == latest_times.c.scheduled_at),
+            )
+            .order_by(ExperimentJobRun.job_type, ExperimentJobRun.created_at.desc())
+        )
+    )
+    latest: dict[str, ExperimentJobRun] = {}
+    for row in rows:
+        latest.setdefault(row.job_type, row)
+    return list(latest.values())
+
+
 def _variational_quote_analysis(evidence: Any) -> dict[str, str] | None:
     if not isinstance(evidence, dict):
         return None
@@ -1020,18 +1080,9 @@ class DatabaseRepository:
                 }
                 result.append(item)
                 active_items_by_asset[cohort.canonical_asset_id] = item
-            readiness_rows = list(
-                session.scalars(
-                    select(ExperimentReadinessSnapshot).order_by(
-                        ExperimentReadinessSnapshot.canonical_asset_id,
-                        ExperimentReadinessSnapshot.observed_at.desc(),
-                    )
-                )
-            )
-            latest: dict[str, ExperimentReadinessSnapshot] = {}
+            readiness_rows = _latest_readiness_snapshots(session)
             for row in readiness_rows:
-                latest.setdefault(row.canonical_asset_id, row)
-            for asset_id, row in latest.items():
+                asset_id = row.canonical_asset_id
                 if asset_id in active_asset_ids:
                     active_item = active_items_by_asset.get(asset_id)
                     if active_item is not None:
@@ -1344,23 +1395,16 @@ class DatabaseRepository:
     def long_hold_health(self) -> dict[str, Any]:
         with Session(self.engine) as session:
             latest_job = session.scalar(
-                select(ExperimentJobRun).order_by(ExperimentJobRun.scheduled_at.desc())
+                select(ExperimentJobRun)
+                .order_by(ExperimentJobRun.scheduled_at.desc())
+                .limit(1)
             )
-            latest_by_job: dict[str, ExperimentJobRun] = {}
-            for job_row in session.scalars(
-                select(ExperimentJobRun).order_by(ExperimentJobRun.scheduled_at.desc())
-            ):
-                latest_by_job.setdefault(job_row.job_type, job_row)
-            readiness = list(
-                session.scalars(
-                    select(ExperimentReadinessSnapshot).order_by(
-                        ExperimentReadinessSnapshot.observed_at.desc()
-                    )
-                )
-            )
-            latest_assets: dict[str, ExperimentReadinessSnapshot] = {}
-            for readiness_row in readiness:
-                latest_assets.setdefault(readiness_row.canonical_asset_id, readiness_row)
+            latest_by_job = {
+                row.job_type: row for row in _latest_experiment_job_runs(session)
+            }
+            latest_assets = {
+                row.canonical_asset_id: row for row in _latest_readiness_snapshots(session)
+            }
         expected_jobs = {
             "experiment-discover",
             "experiment-open",
