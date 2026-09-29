@@ -55,8 +55,8 @@ function reasonText(platform: CapturePlatform, pick: (zh: string, en: string) =>
     "Awaiting the first complete UTC day of official buyback executions.",
   );
   return pick(
-    "累计值只包含最近 90 个 UTC 日内由 CarryScope 完整采集的成交，不代表协议成立以来的终身回购。",
-    "The cumulative value includes only complete executions captured by CarryScope in the latest 90 UTC days, not protocol-lifetime buybacks.",
+    "累计值只包含最近 90 个 UTC 日内由本站完整采集的成交，不代表协议成立以来的终身回购。",
+    "The cumulative value includes only complete executions captured by perpdex.io in the latest 90 UTC days, not protocol-lifetime buybacks.",
   );
 }
 

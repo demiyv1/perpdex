@@ -5,14 +5,53 @@ import { AppShell } from "@/components/AppShell";
 import { LanguageProvider } from "@/components/Language";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
-  title: { default: "CarryScope · 跨平台衍生品研究 / Cross-Venue Derivatives Research", template: "%s · CarryScope" },
-  description: "Variational 近实时市场结构与可追溯跨平台衍生品持仓成本研究看板。Near-real-time market structure and auditable cross-venue holding-cost research.",
-  icons: {
-    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
-    shortcut: "/icon.svg",
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://perpdex.io"),
+  applicationName: "perpdex.io",
+  title: {
+    default: "资金费率、OI、协议收入与链上核验｜perpdex.io",
+    template: "%s｜perpdex.io",
   },
-  robots: { index: false, follow: false },
+  description: "独立的 Perp DEX 数据与研究平台，追踪资金费率、未平仓合约、协议收入、价值捕获及链上核验。Independent perpetual DEX data and research.",
+  keywords: ["Perp DEX", "永续合约", "资金费率", "未平仓合约", "Open Interest", "协议收入", "链上数据", "Variational", "Hyperliquid", "Aster", "Lighter"],
+  authors: [{ name: "perpdex.io", url: "https://perpdex.io" }],
+  creator: "perpdex.io",
+  publisher: "perpdex.io",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml", sizes: "any" },
+      { url: "/brand-icon-48.png", type: "image/png", sizes: "48x48" },
+      { url: "/brand-icon-192.png", type: "image/png", sizes: "192x192" },
+    ],
+    shortcut: "/brand-icon-48.png",
+    apple: [{ url: "/apple-touch-icon.png", type: "image/png", sizes: "180x180" }],
+  },
+  openGraph: {
+    type: "website",
+    siteName: "perpdex.io",
+    locale: "zh_CN",
+    title: "perpdex.io｜永续合约协议数据与研究",
+    description: "资金费率、OI、协议收入、价值捕获与链上核验，统一口径、明确来源。",
+    images: [{ url: "/opengraph-image.png", width: 1200, height: 630, alt: "perpdex.io · Perpetual DEX Data & Independent Research" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "perpdex.io｜永续合约协议数据与研究",
+    description: "资金费率、OI、协议收入、价值捕获与链上核验。",
+    creator: "@0xkuncai",
+    images: ["/opengraph-image.png"],
+  },
+  category: "finance",
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

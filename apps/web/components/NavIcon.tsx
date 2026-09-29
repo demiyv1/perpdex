@@ -9,6 +9,7 @@ const paths: Record<string, string> = {
   滚: "M20 8a9 9 0 10.5 7 M20 3v5h-5 M12 7v5l4 2",
   健: "M2 12h5l3-8 4 16 3-8h5",
   法: "M4 3h12l4 4v14H4z M15 3v5h5 M8 12h8 M8 16h6",
+  群: "M21 3L3 10l7 3 3 7 8-17z M10 13L21 3",
 };
 
 export function NavIcon({ mark }: { mark: string }) {

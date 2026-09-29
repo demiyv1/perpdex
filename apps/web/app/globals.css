@@ -321,7 +321,7 @@ td strong { display: block; color: var(--text); font-size: 12px; } td small { di
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 
-/* CarryScope Observatory — a quiet, instrument-led visual system. */
+/* perpdex.io — a quiet, instrument-led visual system. */
 :root {
   --bg: #07111a;
   --bg-soft: #0a1620;

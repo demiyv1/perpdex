@@ -148,7 +148,7 @@ export function ListingTracker() {
 
   return <>
     <div className="listing-coverage">
-      <div><small>{pick("监测范围", "MONITORING SCOPE")}</small><strong>{pick("自 CarryScope 监测起点向前记录", "Prospective from the CarryScope monitoring baseline")}</strong></div>
+      <div><small>{pick("监测范围", "MONITORING SCOPE")}</small><strong>{pick("自本站监测起点向前记录", "Prospective from the perpdex.io monitoring baseline")}</strong></div>
       <div><small>{pick("覆盖起点", "COVERAGE START")}</small><strong className="mono">{utc(meta?.monitoring_started_at)}</strong></div>
       <div><small>{pick("口径说明", "INTERPRETATION")}</small><strong>{pick("首次发现 ≠ 官方上市时间", "First seen ≠ official listing time")}</strong></div>
     </div>

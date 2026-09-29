@@ -6,14 +6,14 @@ const sections: LegalSection[] = [
   {
     titleZh: "接受与适用",
     titleEn: "Acceptance and scope",
-    paragraphsZh: ["访问或使用 CarryScope 网站、公开 API 或导出文件，即表示你同意按本条款及研究免责声明使用服务。如果不同意，请停止使用。"],
-    paragraphsEn: ["By accessing or using the CarryScope website, public API or exported files, you agree to use the service under these terms and the Research Disclaimer. If you do not agree, stop using the service."],
+    paragraphsZh: ["访问或使用 perpdex.io 网站、公开 API 或导出文件，即表示你同意按本条款及研究免责声明使用服务。如果不同意，请停止使用。"],
+    paragraphsEn: ["By accessing or using perpdex.io, its public API or exported files, you agree to use the service under these terms and the Research Disclaimer. If you do not agree, stop using the service."],
   },
   {
     titleZh: "允许用途",
     titleEn: "Permitted use",
-    paragraphsZh: ["你可以将公开页面、API 和导出数据用于个人研究、内部分析、引用和非破坏性技术验证，但应保留 CarryScope 及原始数据来源的合理署名，并自行复核关键结果。"],
-    paragraphsEn: ["You may use public pages, APIs and exports for personal research, internal analysis, citation and non-disruptive technical verification, provided reasonable attribution to CarryScope and the original source is retained and material results are independently checked."],
+    paragraphsZh: ["你可以将公开页面、API 和导出数据用于个人研究、内部分析、引用和非破坏性技术验证，但应保留 perpdex.io 及原始数据来源的合理署名，并自行复核关键结果。"],
+    paragraphsEn: ["You may use public pages, APIs and exports for personal research, internal analysis, citation and non-disruptive technical verification, provided reasonable attribution to perpdex.io and the original source is retained and material results are independently checked."],
   },
   {
     titleZh: "禁止用途",
@@ -30,20 +30,20 @@ const sections: LegalSection[] = [
   {
     titleZh: "服务变更与可用性",
     titleEn: "Changes and availability",
-    paragraphsZh: ["CarryScope 可以为安全、数据质量、成本、上游变更或维护而暂停、限制、修改或停止部分功能。历史记录可能按页面披露的循环留存策略裁剪。服务不承诺不间断运行，也不承诺永久保存任何公开接口或下载格式。"],
-    paragraphsEn: ["CarryScope may suspend, limit, change or discontinue features for security, data quality, cost, upstream changes or maintenance. Historical records may be pruned under the rolling-retention policies disclosed on the relevant page. The service does not promise uninterrupted operation or permanent preservation of any public endpoint or download format."],
+    paragraphsZh: ["perpdex.io 可以为安全、数据质量、成本、上游变更或维护而暂停、限制、修改或停止部分功能。历史记录可能按页面披露的循环留存策略裁剪。服务不承诺不间断运行，也不承诺永久保存任何公开接口或下载格式。"],
+    paragraphsEn: ["perpdex.io may suspend, limit, change or discontinue features for security, data quality, cost, upstream changes or maintenance. Historical records may be pruned under the rolling-retention policies disclosed on the relevant page. The service does not promise uninterrupted operation or permanent preservation of any public endpoint or download format."],
   },
   {
     titleZh: "用户责任",
     titleEn: "User responsibility",
-    paragraphsZh: ["你应当自行核实数据、评估风险并遵守所在地法律。任何交易或资金决策均由你独立作出；CarryScope 不托管资金、不连接用户钱包，也不代替交易平台进行风控或适当性评估。"],
-    paragraphsEn: ["You are responsible for verifying data, assessing risk and complying with applicable law. Any trading or capital decision is yours alone. CarryScope does not custody funds, connect user wallets or replace venue risk controls or suitability assessment."],
+    paragraphsZh: ["你应当自行核实数据、评估风险并遵守所在地法律。任何交易或资金决策均由你独立作出；本站不托管资金、不连接用户钱包，也不代替交易平台进行风控或适当性评估。"],
+    paragraphsEn: ["You are responsible for verifying data, assessing risk and complying with applicable law. Any trading or capital decision is yours alone. perpdex.io does not custody funds, connect user wallets or replace venue risk controls or suitability assessment."],
   },
   {
     titleZh: "免责声明与责任限制",
     titleEn: "Disclaimers and liability",
-    paragraphsZh: ["研究免责声明构成本条款的一部分。在适用法律允许的最大范围内，CarryScope 不对因数据错误、延迟、服务中断、第三方来源变化或依赖本站产生的直接或间接损失承担责任。任何不能依法排除的责任不受本条限制。"],
-    paragraphsEn: ["The Research Disclaimer forms part of these terms. To the fullest extent permitted by applicable law, CarryScope is not responsible for direct or indirect loss arising from data errors, delay, interruption, third-party source changes or reliance on the site. Nothing here excludes liability that cannot lawfully be excluded."],
+    paragraphsZh: ["研究免责声明构成本条款的一部分。在适用法律允许的最大范围内，perpdex.io 不对因数据错误、延迟、服务中断、第三方来源变化或依赖本站产生的直接或间接损失承担责任。任何不能依法排除的责任不受本条限制。"],
+    paragraphsEn: ["The Research Disclaimer forms part of these terms. To the fullest extent permitted by applicable law, perpdex.io is not responsible for direct or indirect loss arising from data errors, delay, interruption, third-party source changes or reliance on the site. Nothing here excludes liability that cannot lawfully be excluded."],
   },
   {
     titleZh: "条款更新",

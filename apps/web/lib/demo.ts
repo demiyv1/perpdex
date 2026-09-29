@@ -52,13 +52,13 @@ export const health = [
 export const methodology = [
   {
     title: "上市发现口径",
-    body: "CarryScope 的上市发现从生产监测起点向前记录。BASELINE_OBSERVED 表示监测启动时已经存在，FIRST_SEEN_BY_CARRYSCOPE 表示此后首次出现在完整市场集合中；两者都不是交易所官方公告时间。FIRST_VALID_TRADABLE 只在 mark 与不超过 600 秒的公开双边报价同时存在时记录。连续三个完整 discovery 快照缺失后才记录 NO_LONGER_OBSERVED，避免把单次采集失败误报为下架。",
+    body: "本站的上市发现从生产监测起点向前记录。BASELINE_OBSERVED 表示监测启动时已经存在；“首次发现”表示此后首次出现在完整市场集合中。两者都不是交易所官方公告时间。FIRST_VALID_TRADABLE 只在 mark 与不超过 600 秒的公开双边报价同时存在时记录。连续三个完整 discovery 快照缺失后才记录 NO_LONGER_OBSERVED，避免把单次采集失败误报为下架。",
     formula: "first_seen_by_carryscope ≠ official_listing_time",
     tags: ["PROSPECTIVE ONLY", "3-SNAPSHOT CONFIRMATION", "RAW EVIDENCE"],
   },
   {
     title: "Arbitrum OLP 金库余额口径",
-    body: "CarryScope 在同一 Arbitrum 区块对原生 USDC 合约调用 decimals() 与 balanceOf(0x74bb…f2cd)，并以 6 位精度转换为 USDC。该值仅表示指定地址当前持有的链上 USDC，注明为“Arbitrum OLP金库余额（不包含正在对冲部分）”；它不包含已经用于对冲、转移到其他地址或链外的资产，也不等同于完整 OLP Capacity。RPC 结果缓存 60 秒，失败时最多保留 900 秒陈旧值并明确标记 STALE。",
+    body: "本站在同一 Arbitrum 区块对原生 USDC 合约调用 decimals() 与 balanceOf(0x74bb…f2cd)，并以 6 位精度转换为 USDC。该值仅表示指定地址当前持有的链上 USDC，注明为“Arbitrum OLP金库余额（不包含正在对冲部分）”；它不包含已经用于对冲、转移到其他地址或链外的资产，也不等同于完整 OLP Capacity。RPC 结果缓存 60 秒，失败时最多保留 900 秒陈旧值并明确标记 STALE。",
     formula: "vault_balance_usdc = USDC.balanceOf(OLP_wallet) ÷ 10⁶",
     tags: ["ARBITRUM", "ONCHAIN BALANCEOF", "60S CACHE", "NOT TOTAL CAPACITY"],
     sources: [
@@ -68,7 +68,7 @@ export const methodology = [
   },
   {
     title: "协议金库正向余额增量口径",
-    body: "CarryScope 在每日 UTC 0 点日界后读取 0x5e91…d645 的 Arbitrum 原生 USDC 余额，并写入 PostgreSQL 日快照。“协议金库正向余额增量（实验参考）”按 max(当日余额 − 前一日余额, 0) 计算；充值、运营拨款和其他调拨同样可能形成正向余额变化，因此不是经审计的会计收入。价值捕获页面展示 90 日，相关日快照保留 92 日循环窗口。",
+    body: "本站在每日 UTC 0 点日界后读取 0x5e91…d645 的 Arbitrum 原生 USDC 余额，并写入 PostgreSQL 日快照。“协议金库正向余额增量（实验参考）”按 max(当日余额 − 前一日余额, 0) 计算；充值、运营拨款和其他调拨同样可能形成正向余额变化，因此不是经审计的会计收入。价值捕获页面展示 90 日，相关日快照保留 92 日循环窗口。",
     formula: "experimental_treasury_income = max(balance_today - balance_previous_day, 0)",
     tags: ["UTC DAY BOUNDARY", "92D ROLLING RETENTION", "EXPERIMENTAL", "NOT AUDITED REVENUE"],
     sources: [
@@ -78,7 +78,7 @@ export const methodology = [
   },
   {
     title: "Variational 价值捕获口径",
-    body: "Variational 最新公开说法是：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细执行规则将在 TGE 前公布。CarryScope 使用与平台总览“协议金库正向余额增量（实验参考）”完全相同的 UTC 日快照。余额增量可能来自充值、调拨或其他资金流，因此不等于经审计收入或已执行回购。7D/30D 年化参考额只在对应连续窗口完整时计算；每 1B 成交额余额增量使用同日 Perp 与 Swap 成交额之和作为分母；页面只展示最近 90 日。",
+    body: "Variational 最新公开说法是：TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，详细执行规则将在 TGE 前公布。本站使用与平台总览“协议金库正向余额增量（实验参考）”完全相同的 UTC 日快照。余额增量可能来自充值、调拨或其他资金流，因此不等于经审计收入或已执行回购。7D/30D 年化参考额只在对应连续窗口完整时计算；每 1B 成交额余额增量使用同日 Perp 与 Swap 成交额之和作为分母；页面只展示最近 90 日。",
     formula: "experimental_reference = max(daily_treasury_balance_change, 0) × 100%",
     tags: ["EXPERIMENTAL", "SAME DAILY VAULT SNAPSHOT", "NOT REVENUE", "NOT EXECUTED BUYBACK"],
     sources: [
@@ -108,7 +108,7 @@ export const methodology = [
   },
   {
     title: "双边融资报价分解（推导）",
-    body: "净融资现金流与隐含报价成本是两个不同指标。CarryScope 使用公开 Long/Short 双边源值推导中间 carry 与每侧半价差：Short 即使最终净收取，也可能因为收取金额低于双边中间值而承担正的隐含价差成本。该结果只作数学分解，不宣称为官方 SOFR、平台手续费或经纪商收入。",
+    body: "净融资现金流与隐含报价成本是两个不同指标。本站使用公开 Long/Short 双边源值推导中间 carry 与每侧半价差：Short 即使最终净收取，也可能因为收取金额低于双边中间值而承担正的隐含价差成本。该结果只作数学分解，不宣称为官方 SOFR、平台手续费或经纪商收入。",
     formula: "long_cost = −long_cashflow; short_cost = −short_cashflow; midpoint_carry = (long_cost − short_cost) ÷ 2; half_spread = (long_cost + short_cost) ÷ 2",
     tags: ["DERIVED_NOT_OFFICIAL_FEE", "BILATERAL MIDPOINT", "NO LEDGER REWRITE"],
     sources: [{ label: "Variational · Swap Funding", href: "https://docs.variational.io/omni/trading/swaps#swaps-funding" }],
@@ -159,8 +159,8 @@ export const methodology = [
   },
   {
     title: "研究使用边界与数据纠错",
-    body: "CarryScope 仅用于独立研究与信息展示，不构成投资、交易、法律、税务或会计建议。官方来源标签只表示数据来源，不代表来源方背书 CarryScope 的计算。数据可能延迟、缺失或修正；关键决策必须独立核验。数据、地址标签或口径问题可通过 Telegram @demiyv1 提交公开证据进行纠错。",
+    body: "perpdex.io 仅用于独立研究与信息展示，不构成投资、交易、法律、税务或会计建议。官方来源标签只表示数据来源，不代表来源方背书本站的计算。数据可能延迟、缺失或修正；关键决策必须独立核验。数据、地址标签或口径问题可通过 Telegram @demiyv1 或 X @0xkuncai 提交公开证据进行纠错。",
     tags: ["RESEARCH ONLY", "NO ENDORSEMENT", "VERIFY INDEPENDENTLY", "CORRECTION CHANNEL"],
-    sources: [{ label: "CarryScope · 研究免责声明", href: "/disclaimer" }],
+    sources: [{ label: "perpdex.io · 研究免责声明", href: "/disclaimer" }],
   },
 ];

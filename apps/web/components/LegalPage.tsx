@@ -58,8 +58,11 @@ export function LegalPage({
         <section className="legal-contact-card" id="contact">
           <span>CONTACT / CORRECTIONS</span>
           <h2>{pick("联系与数据纠错", "Contact & data corrections")}</h2>
-          <p>{pick("如需报告数据错误、地址标签问题或方法口径异议，请通过 Telegram 联系。请勿发送私钥、API Secret、身份证件或其他敏感信息。", "To report a data error, address-label issue or methodology concern, contact us on Telegram. Never send private keys, API secrets, identity documents or other sensitive information.")}</p>
-          <a href="https://t.me/demiyv1" target="_blank" rel="noopener noreferrer">Telegram · @demiyv1 ↗</a>
+          <p>{pick("如需报告数据错误、地址标签问题或方法口径异议，请通过个人 Telegram 或 X 联系。请勿发送私钥、API Secret、身份证件或其他敏感信息。", "To report a data error, address-label issue or methodology concern, contact us through the personal Telegram or X account. Never send private keys, API secrets, identity documents or other sensitive information.")}</p>
+          <div className="legal-contact-links">
+            <a href="https://t.me/demiyv1" target="_blank" rel="noopener noreferrer">Telegram · @demiyv1 ↗</a>
+            <a href="https://x.com/0xkuncai" target="_blank" rel="noopener noreferrer">X · @0xkuncai ↗</a>
+          </div>
         </section>
       </article>
     </div>

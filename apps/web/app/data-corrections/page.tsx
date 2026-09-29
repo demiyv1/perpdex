@@ -24,8 +24,8 @@ const sections: LegalSection[] = [
   {
     titleZh: "联系渠道",
     titleEn: "Contact channel",
-    paragraphsZh: ["当前数据纠错与一般联系统一通过 Telegram @demiyv1。Telegram 是第三方服务，发送消息时也适用 Telegram 自身的隐私政策和使用条款。"],
-    paragraphsEn: ["Data corrections and general contact currently use Telegram @demiyv1. Telegram is a third-party service, and messages are also subject to Telegram's own privacy policy and terms."],
+    paragraphsZh: ["数据纠错与一般联系可通过个人 Telegram @demiyv1 或 X @0xkuncai。Telegram 和 X 均为第三方服务，发送消息时也适用相应平台自身的隐私政策和使用条款。"],
+    paragraphsEn: ["Data corrections and general contact are available through the personal Telegram @demiyv1 or X @0xkuncai. Telegram and X are third-party services, and messages are also subject to each platform's privacy policy and terms."],
   },
 ];
 

@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { LanguageToggle, useLanguage } from "./Language";
 
 import { dexes } from "@/lib/dex";
+import { hasActivePartnerLinks } from "@/lib/partner-links";
 import { NavIcon } from "./NavIcon";
 
 const nav = [
@@ -17,7 +18,7 @@ const nav = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { pick } = useLanguage();
   const pathname = usePathname();
-  const legalRoutes = ["/disclaimer", "/privacy", "/terms", "/data-corrections"];
+  const legalRoutes = ["/disclaimer", "/privacy", "/terms", "/data-corrections", "/partners"];
   const legalPage = legalRoutes.includes(pathname);
   const dexPage = pathname.startsWith("/dex/");
   const dex = dexes.find(item => pathname.startsWith(`/dex/${item.id}`));
@@ -57,7 +58,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     : marketsIsLive
     ? pick("Markets 已接入 Variational 官方公开接口 · 实际模式以页面 DATA MODE 为准 · 跨平台研究结论仍受门禁约束", "Markets uses Variational's official public endpoint · DATA MODE identifies the active source · cross-venue conclusions remain gated")
     : listingsIsLive
-      ? pick("正在读取生产事件账本 · 覆盖自 CarryScope 监测起点开始 · 首次发现不等于官方上市时间", "Reading the production event ledger · coverage begins at the CarryScope monitoring baseline · first seen is not an official listing timestamp")
+      ? pick("正在读取生产事件账本 · 覆盖自本站监测起点开始 · 首次发现不等于官方上市时间", "Reading the production event ledger · coverage begins at the perpdex.io monitoring baseline · first seen is not an official listing timestamp")
     : experimentIsLive
       ? pick("正在使用服务器实时采集与持久化证据 · 已满足全部闸门的标的进入 VALIDATED_EXPERIMENT / ACTIVE · 新标的在未满足闸门时保持 PRESTART_CAPTURE", "Using live server collection and persisted evidence · fully gated assets enter VALIDATED_EXPERIMENT / ACTIVE · new assets remain PRESTART_CAPTURE until ready")
       : olpIsCurrent
@@ -75,7 +76,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="app-frame product-shell">
       <aside className="product-sidebar">
-        <Link className="product-brand" href="/" aria-label="CarryScope"><svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M25 6H13a10 10 0 000 20h12M25 12H13a4 4 0 000 8h12M23 3v26" stroke="currentColor" strokeWidth="3" /></svg><span>CarryScope<small>PROTOCOL ANALYTICS</small></span></Link>
+        <Link className="product-brand" href="/" aria-label="perpdex.io · Perpetual DEX Data & Research"><span>perpdex.io<small>PERPETUAL DEX DATA &amp; RESEARCH</small></span></Link>
         <nav className="product-nav" aria-label={pick("主要导航", "Primary navigation")}>
           <Link href="/" aria-current={overviewIsLive ? "page" : undefined}><NavIcon mark="总" /><span>{pick("协议总览", "Overview")}</span></Link>
           <span className="product-nav-label">{pick("协议平台", "PROTOCOLS")}</span>
@@ -84,6 +85,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {nav.map(({href,zh,en,mark,disabled}) => disabled
             ? <span key={href} className="product-nav-disabled" aria-disabled="true"><NavIcon mark={mark} /><span>{pick(zh,en)}</span><small>{pick("（待支持）", "(Pending)")}</small></span>
             : <Link key={href} href={href} aria-current={pathname.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} /><span>{pick(zh,en)}</span></Link>)}
+          <a className="product-community-link" href="https://t.me/+Lx7UQM3AoRBkNjA1" target="_blank" rel="noopener noreferrer"><NavIcon mark="群" /><span>{pick("加入社区讨论", "Join Community")}</span><small>Telegram ↗</small></a>
         </nav>
         <div className="product-sidebar-foot"><span>UTC / DAILY SNAPSHOTS</span><p>{pick("独立数据研究", "Independent research")}</p></div>
       </aside>
@@ -100,10 +102,13 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link href="/privacy">{pick("隐私政策", "Privacy")}</Link>
             <Link href="/terms">{pick("使用条款", "Terms")}</Link>
             <Link href="/data-corrections">{pick("数据纠错", "Data Corrections")}</Link>
+            {hasActivePartnerLinks && <Link href="/partners">{pick("合作与佣金披露", "Partners & Commission Disclosure")}</Link>}
             <Link href="/methodology">{pick("研究方法", "Methodology")}</Link>
-            <a href="https://t.me/demiyv1" target="_blank" rel="noopener noreferrer">Telegram · @demiyv1 ↗</a>
+            <a href="https://t.me/+Lx7UQM3AoRBkNjA1" target="_blank" rel="noopener noreferrer">{pick("Telegram 社区讨论 ↗", "Telegram Community ↗")}</a>
+            <a href="https://t.me/demiyv1" target="_blank" rel="noopener noreferrer">{pick("联系作者", "Contact")} · Telegram @demiyv1 ↗</a>
+            <a href="https://x.com/0xkuncai" target="_blank" rel="noopener noreferrer">X · @0xkuncai ↗</a>
           </nav>
-          <p className="site-footer-meta">{pick("CarryScope 是独立研究项目，与页面所列协议均无隶属关系。除非另有标注，所有时间均为 UTC。第三方名称与商标归各自权利人所有。", "CarryScope is an independent research project and is not affiliated with any protocol shown. Unless noted otherwise, all timestamps are UTC. Third-party names and marks belong to their respective owners.")}</p>
+          <p className="site-footer-meta">{pick("perpdex.io 是独立研究网站，与页面所列协议均无隶属关系。除非另有标注，所有时间均为 UTC。第三方名称与商标归各自权利人所有。", "perpdex.io is an independent research website and is not affiliated with any protocol shown. Unless noted otherwise, all timestamps are UTC. Third-party names and marks belong to their respective owners.")}</p>
         </footer>
         </div>
       </main>

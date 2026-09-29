@@ -10,8 +10,8 @@ export default function ListingsPage() {
       kicker="LIVE LISTING DISCOVERY"
       title={bi("上市发现追踪", "Listings Discovery Tracker")}
       description={bi(
-        "从 CarryScope 监测起点开始，持续记录市场首次发现、首次有效报价、连续缺失与重新出现；不把系统首次看到的时间冒充官方上市时间。",
-        "Prospectively record first-seen markets, first valid quotes, confirmed absence and reappearance from the CarryScope monitoring baseline—without presenting system observation time as an official listing timestamp.",
+        "从本站监测起点开始，持续记录市场首次发现、首次有效报价、连续缺失与重新出现；不把系统首次看到的时间冒充官方上市时间。",
+        "Prospectively record first-seen markets, first valid quotes, confirmed absence and reappearance from the perpdex.io monitoring baseline—without presenting system observation time as an official listing timestamp.",
       )}
     />
     <Panel

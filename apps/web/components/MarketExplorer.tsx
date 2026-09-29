@@ -340,7 +340,7 @@ export function MarketExplorer({ view, basePath = "/markets" }: { view: View; ba
       <div><small>{pick("缓存 / 上游", "CACHE / UPSTREAM")}</small><strong>{refreshing ? "REFRESHING" : meta?.cache_status ?? "—"} · {meta?.upstream_request_count ?? 0} REQ · {meta?.upstream_rate_limit_count ?? 0}×429</strong></div>
     </div>
 
-    {error && <div className="market-alert"><strong>{error}</strong><span>{rows.length ? pick("保留最近一次成功结果；下一轮将在 60 秒内自动重试。", "Showing the last successful result; the next automatic retry occurs within 60 seconds.") : pick("当前没有可安全展示的缓存，请确认 CarryScope API 正在运行。", "No safe cached result is available. Confirm that the CarryScope API is running.")}</span></div>}
+    {error && <div className="market-alert"><strong>{error}</strong><span>{rows.length ? pick("保留最近一次成功结果；下一轮将在 60 秒内自动重试。", "Showing the last successful result; the next automatic retry occurs within 60 seconds.") : pick("当前没有可安全展示的缓存，请确认本站 API 正在运行。", "No safe cached result is available. Confirm that the perpdex.io API is running.")}</span></div>}
 
     {view === "swaps" && <section className="quote-monitor" aria-label={pick("100K 成交成本监视器", "$100K Execution Cost Monitor")}>
       <div className="monitor-heading"><div><small>{pick("100K 参考报价", "100K REFERENCE QUOTE")}</small><h3>{pick("100K 成交成本监视器", "$100K Execution Cost Monitor")}</h3><p>{pick("Variational 公开指示价，仅作流动性参考；不是 1M 长期成本对照仓位，也不代表真实成交。", "Variational public indicative quotes for liquidity reference only. This is not a $1M study position or an actual fill.")}</p></div><label>Swap<select value={monitored?.symbol ?? ""} onChange={event => setSelectedSwap(event.target.value)}>{rows.map(row => <option key={row.id} value={row.symbol}>{row.symbol} · {row.name}</option>)}</select></label></div>
