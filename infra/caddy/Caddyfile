@@ -7,7 +7,7 @@ http://{$CARRYSCOPE_DOMAIN}, http://www.{$CARRYSCOPE_DOMAIN} {
 }
 
 http://varscope.xyz, http://www.varscope.xyz {
-  redir https://{$CARRYSCOPE_DOMAIN}{uri} 308
+  redir https://{$CARRYSCOPE_DOMAIN}{uri} 301
 }
 
 http:// {
@@ -49,7 +49,7 @@ https://www.{$CARRYSCOPE_DOMAIN} {
 
 https://varscope.xyz, https://www.varscope.xyz {
   tls /etc/carryscope/tls/varscope-origin.pem /etc/carryscope/tls/varscope-origin.key
-  redir https://{$CARRYSCOPE_DOMAIN}{uri} 308
+  redir https://{$CARRYSCOPE_DOMAIN}{uri} 301
 }
 
 https:// {

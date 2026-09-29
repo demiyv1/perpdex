@@ -7,7 +7,7 @@ http://perpdex.io, http://www.perpdex.io {
 }
 
 http://varscope.xyz, http://www.varscope.xyz {
-  redir https://perpdex.io{uri} 308
+  redir https://perpdex.io{uri} 301
 }
 
 http:// {
@@ -53,7 +53,7 @@ https://www.perpdex.io {
 
 https://varscope.xyz, https://www.varscope.xyz {
   tls /etc/carryscope/tls/varscope-origin.pem /etc/carryscope/tls/varscope-origin.key
-  redir https://perpdex.io{uri} 308
+  redir https://perpdex.io{uri} 301
 }
 
 https:// {
