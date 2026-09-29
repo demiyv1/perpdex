@@ -2,6 +2,7 @@
 
 import { LocalizedLink as Link } from "./LocalizedLink";
 import { useCallback, useEffect, useRef, useState } from "react";
+import Decimal from "decimal.js";
 import { StatusBadge } from "./UI";
 import { useLanguage } from "./Language";
 import { cachedApiFetch } from "@/lib/api-cache";
@@ -94,6 +95,83 @@ type MarketRow = {
 };
 
 type Quote = { bid: string; ask: string };
+type QuoteImpactKind = "COST" | "IMPROVEMENT" | "NEUTRAL";
+type QuoteImpact = { kind: QuoteImpactKind; amountUsd: string; bps: string };
+
+const REFERENCE_NOTIONAL = new Decimal("100000");
+
+function directionalQuoteImpact(
+  markValue: string | null | undefined,
+  quoteValue: string | null | undefined,
+  side: "LONG" | "SHORT",
+): QuoteImpact | null {
+  if (!markValue || !quoteValue) return null;
+  try {
+    const mark = new Decimal(markValue);
+    const quote = new Decimal(quoteValue);
+    if (!mark.isPositive() || !quote.isPositive()) return null;
+    const adversePriceDelta = side === "LONG" ? quote.minus(mark) : mark.minus(quote);
+    const amountUsd = adversePriceDelta.mul(REFERENCE_NOTIONAL.div(quote));
+    const bps = adversePriceDelta.div(mark).mul(10_000);
+    const kind: QuoteImpactKind = amountUsd.isPositive()
+      ? "COST"
+      : amountUsd.isNegative()
+        ? "IMPROVEMENT"
+        : "NEUTRAL";
+    return { kind, amountUsd: amountUsd.abs().toString(), bps: bps.abs().toString() };
+  } catch {
+    return null;
+  }
+}
+
+function roundTripQuoteCost(
+  markValue: string | null | undefined,
+  bidValue: string | null | undefined,
+  askValue: string | null | undefined,
+): QuoteImpact | null {
+  if (!markValue || !bidValue || !askValue) return null;
+  try {
+    const mark = new Decimal(markValue);
+    const bid = new Decimal(bidValue);
+    const ask = new Decimal(askValue);
+    if (!mark.isPositive() || !bid.isPositive() || !ask.isPositive() || ask.lt(bid)) return null;
+    const spread = ask.minus(bid);
+    const amountUsd = spread.mul(REFERENCE_NOTIONAL.div(ask));
+    const bps = spread.div(mark).mul(10_000);
+    return {
+      kind: amountUsd.isZero() ? "NEUTRAL" : "COST",
+      amountUsd: amountUsd.toString(),
+      bps: bps.toString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function QuoteImpactMetric({
+  impact,
+  naReason,
+}: {
+  impact: QuoteImpact | null;
+  naReason: string;
+}) {
+  const { pick } = useLanguage();
+  if (!impact) return <><strong>N/A</strong><span>{naReason}</span></>;
+  const label = impact.kind === "COST"
+    ? pick("预估成本", "Estimated cost")
+    : impact.kind === "IMPROVEMENT"
+      ? pick("价格改善", "Price improvement")
+      : pick("无价格偏差", "No price deviation");
+  const bpsLabel = impact.kind === "COST"
+    ? pick("不利滑点", "adverse slippage")
+    : impact.kind === "IMPROVEMENT"
+      ? pick("有利偏差", "favorable deviation")
+      : pick("无偏差", "no deviation");
+  return <>
+    <strong className={`quote-impact-${impact.kind.toLowerCase()}`}>{label} {compactNumber(impact.amountUsd, true)}</strong>
+    <span>{compactNumber(impact.bps)} bps · {bpsLabel}</span>
+  </>;
+}
 
 export type MarketApiPage = {
   data: {
@@ -338,11 +416,27 @@ export function MarketExplorer({
 
   const monitored = rows.find(row => row.symbol === selectedSwap) ?? rows[0];
   const reference = monitored?.quotes?.size_100k;
-  const mark = Number(monitored?.mark_price);
-  const bid = Number(reference?.bid);
-  const ask = Number(reference?.ask);
-  const longCost = Number.isFinite(mark) && Number.isFinite(ask) && ask > 0 ? (ask - mark) * (100_000 / ask) : null;
-  const shortCost = Number.isFinite(mark) && Number.isFinite(bid) && bid > 0 ? (mark - bid) * (100_000 / bid) : null;
+  const quoteReady = Boolean(
+    reference
+    && monitored?.freshness === "FRESH"
+    && monitored?.trading_status === "OPEN",
+  );
+  const quoteNaReason = !reference
+    ? "QUOTE_UNAVAILABLE"
+    : monitored?.freshness !== "FRESH"
+      ? monitored?.freshness ?? "QUOTE_UNAVAILABLE"
+      : monitored?.trading_status !== "OPEN"
+        ? `MARKET_${monitored?.trading_status ?? "UNKNOWN"}`
+        : "INVALID_QUOTE";
+  const longImpact = quoteReady
+    ? directionalQuoteImpact(monitored?.mark_price, reference?.ask, "LONG")
+    : null;
+  const shortImpact = quoteReady
+    ? directionalQuoteImpact(monitored?.mark_price, reference?.bid, "SHORT")
+    : null;
+  const roundTripCost = quoteReady
+    ? roundTripQuoteCost(monitored?.mark_price, reference?.bid, reference?.ask)
+    : null;
 
   return <>
     <div className="market-tabs" role="tablist" aria-label={pick("Markets 数据视图", "Markets data view")}>
@@ -365,13 +459,14 @@ export function MarketExplorer({
 
     {error && <div className="market-alert"><strong>{error}</strong><span>{rows.length ? pick("保留最近一次成功结果；下一轮将在 60 秒内自动重试。", "Showing the last successful result; the next automatic retry occurs within 60 seconds.") : pick("当前没有可安全展示的缓存，请确认本站 API 正在运行。", "No safe cached result is available. Confirm that the perpdex.io API is running.")}</span></div>}
 
-    {view === "swaps" && <section className="quote-monitor" aria-label={pick("100K 成交成本监视器", "$100K Execution Cost Monitor")}>
-      <div className="monitor-heading"><div><small>{pick("100K 参考报价", "100K REFERENCE QUOTE")}</small><h3>{pick("100K 成交成本监视器", "$100K Execution Cost Monitor")}</h3><p>{pick("Variational 公开指示价，仅作流动性参考；不是 1M 长期成本对照仓位，也不代表真实成交。", "Variational public indicative quotes for liquidity reference only. This is not a $1M study position or an actual fill.")}</p></div><label>Swap<select value={monitored?.symbol ?? ""} onChange={event => setSelectedSwap(event.target.value)}>{rows.map(row => <option key={row.id} value={row.symbol}>{row.symbol} · {row.name}</option>)}</select></label></div>
+    {view === "swaps" && <section className="quote-monitor" aria-label={pick("100K 指示性成交成本监视器", "$100K Indicative Execution Cost Monitor")}>
+      <div className="monitor-heading"><div><small>{pick("100K 指示性 RFQ 报价", "$100K INDICATIVE RFQ QUOTE")}</small><h3>{pick("100K 指示性成交成本监视器", "$100K Indicative Execution Cost Monitor")}</h3><p>{pick("Variational 没有公开订单簿；BID / ASK 是 OLP 按 100K 规模提供的公开指示性 RFQ 报价。价格优于 Mark 时显示“价格改善”，不再显示为负成本。", "Variational has no public order book. BID / ASK are public indicative OLP RFQ prices for $100K size. A quote better than Mark is labelled price improvement, never negative cost.")}</p></div><label>Swap<select value={monitored?.symbol ?? ""} onChange={event => setSelectedSwap(event.target.value)}>{rows.map(row => <option key={row.id} value={row.symbol}>{row.symbol} · {row.name}</option>)}</select></label></div>
       <div className="monitor-grid">
-        <div><small>{pick("标记价格", "MARK")}</small><strong>{compactNumber(monitored?.mark_price ?? null, true)}</strong></div>
-        <div><small>100K BID / ASK</small><strong>{reference ? `${compactNumber(reference.bid)} / ${compactNumber(reference.ask)}` : "N/A"}</strong><span>{reference ? monitored?.freshness : "QUOTE_UNAVAILABLE"}</span></div>
-        <div><small>{pick("模拟多单滑点", "SIMULATED LONG SLIPPAGE")}</small><strong>{longCost === null ? "N/A" : compactNumber(String(longCost), true)}</strong><span>{pick("LONG 使用 ASK", "LONG uses ASK")}</span></div>
-        <div><small>{pick("模拟空单滑点", "SIMULATED SHORT SLIPPAGE")}</small><strong>{shortCost === null ? "N/A" : compactNumber(String(shortCost), true)}</strong><span>{pick("SHORT 使用 BID", "SHORT uses BID")}</span></div>
+        <div><small>{pick("Mark 参考价", "MARK REFERENCE")}</small><strong>{compactNumber(monitored?.mark_price ?? null, true)}</strong><span>{pick("仅作价格影响基准，不是成交价", "Reference only, not an execution price")}</span></div>
+        <div><small>{pick("100K 卖出 / 买入报价", "$100K SELL / BUY QUOTE")}</small><strong>{reference ? `${compactNumber(reference.bid)} / ${compactNumber(reference.ask)}` : "N/A"}</strong><span>BID / ASK · {reference ? monitored?.freshness : "QUOTE_UNAVAILABLE"}</span></div>
+        <div className="monitor-cost-primary"><small>{pick("即时往返价差", "IMMEDIATE ROUND-TRIP SPREAD")}</small><QuoteImpactMetric impact={roundTripCost} naReason={quoteNaReason} /><span>{pick("同一数量按 ASK 买入、按 BID 卖出；交易手续费为 0", "Buy at ASK and sell the same quantity at BID; trading fee is zero")}</span></div>
+        <div><small>{pick("多单开仓价格影响", "LONG ENTRY PRICE IMPACT")}</small><QuoteImpactMetric impact={longImpact} naReason={quoteNaReason} /><span>{pick("买入采用 ASK · 相对 Mark", "Buy uses ASK · versus Mark")}</span></div>
+        <div><small>{pick("空单开仓价格影响", "SHORT ENTRY PRICE IMPACT")}</small><QuoteImpactMetric impact={shortImpact} naReason={quoteNaReason} /><span>{pick("卖出采用 BID · 相对 Mark", "Sell uses BID · versus Mark")}</span></div>
         <div><small>{pick("市场状态 / 报价时间", "MARKET / QUOTE TIME")}</small><strong>{monitored?.trading_status ?? "UNKNOWN"}</strong><span>{utc(monitored?.quote_updated_at)}</span></div>
       </div>
     </section>}

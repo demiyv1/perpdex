@@ -170,7 +170,11 @@ footer { padding: 22px 34px 30px; color: #61798b; border-top: 1px solid var(--li
 .monitor-heading small { color: var(--cyan); font: 9px ui-monospace, monospace; letter-spacing: .1em; }.monitor-heading h3 { margin: 5px 0; font-size: 18px; }.monitor-heading p { margin: 0; color: var(--muted); font-size: 10px; }
 .monitor-heading label, .experiment-toolbar label { display: flex; align-items: center; gap: 10px; color: var(--muted); font: 9px ui-monospace, monospace; }
 .monitor-heading select, .experiment-toolbar select { min-width: 220px; padding: 9px; border: 1px solid var(--line); color: var(--text); background: #081724; }
-.monitor-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }.monitor-grid > div { padding: 16px 18px; border-right: 1px solid var(--line-soft); }.monitor-grid small,.monitor-grid span { display:block;color:var(--muted);font:8px ui-monospace,monospace }.monitor-grid strong { display:block;margin:8px 0;color:var(--text);font:16px ui-monospace,monospace }
+.monitor-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }.monitor-grid > div { padding: 16px 18px; border-right: 1px solid var(--line-soft); }.monitor-grid small,.monitor-grid span { display:block;color:var(--muted);font:8px ui-monospace,monospace }.monitor-grid strong { display:block;margin:8px 0;color:var(--text);font:16px ui-monospace,monospace }
+.monitor-grid .monitor-cost-primary { background: rgba(52,196,221,.035); }
+.monitor-grid strong.quote-impact-cost { color: var(--amber); }
+.monitor-grid strong.quote-impact-improvement { color: var(--green); }
+.monitor-grid strong.quote-impact-neutral { color: var(--text); }
 .experiment-notice { padding: 15px 18px; display:flex;gap:15px;align-items:center;border-bottom:1px solid rgba(231,173,79,.25);background:rgba(231,173,79,.05);font-size:10px }.experiment-notice strong {color:var(--amber);font:9px ui-monospace,monospace}.experiment-notice span{color:#a99570}
 .experiment-toolbar{padding:14px 18px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line-soft)}.download-link{padding:9px 12px;border:1px solid #315f77;color:var(--cyan);font:9px ui-monospace,monospace}
 .download-disabled{padding:9px 12px;color:#607783;border:1px solid var(--line-soft);font:9px ui-monospace,monospace}

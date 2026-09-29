@@ -138,7 +138,7 @@ export const methodology = [
   },
   {
     title: "执行成本",
-    body: "TradeXYZ 使用同一时点 L2 逐层消费并计算固定名义金额 VWAP、最后一档部分成交、滑点和零折扣手续费；Variational 使用公开对应规模指示价。指示价不是 firm fill，深度不足或证据超时必须停止开仓。",
+    body: "TradeXYZ 使用同一时点 L2 逐层消费并计算固定名义金额 VWAP、最后一档部分成交、滑点和零折扣手续费；Variational 没有公开订单簿，使用 OLP 公开的对应规模双边指示性 RFQ 报价。100K 监视器以 Mark 为比较基准：不利偏差显示为预估成本，有利偏差显示为价格改善；即时往返价差按同一数量 ASK 买入、BID 卖出计算。指示价不是 firm fill，陈旧报价或非开市状态不输出成本估算。",
     tags: ["L2 SIMULATED FILL", "OBSERVED_INDICATIVE"],
   },
   {
