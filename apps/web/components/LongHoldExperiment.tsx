@@ -1,6 +1,6 @@
 "use client";
 
-import * as echarts from "echarts";
+import { echarts } from "@/lib/echarts";
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "./Language";
 import { StatusBadge } from "./UI";

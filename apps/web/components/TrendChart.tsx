@@ -1,6 +1,6 @@
 "use client";
 
-import * as echarts from "echarts";
+import { echarts } from "@/lib/echarts";
 import { useEffect, useRef } from "react";
 
 export function TrendChart({ values }: { values: number[] }) {
@@ -23,4 +23,3 @@ export function TrendChart({ values }: { values: number[] }) {
   }, [values]);
   return <div className="trend-chart" ref={ref} aria-label="自然净额演示趋势图" />;
 }
-

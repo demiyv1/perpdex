@@ -1,6 +1,9 @@
 import { LegalPage, type LegalSection } from "@/components/LegalPage";
+import { localizedMetadata } from "@/lib/seo";
 
-export const metadata = { title: "研究免责声明 · Research Disclaimer" };
+export function generateMetadata() {
+  return localizedMetadata({ path: "/disclaimer", zhTitle: "研究免责声明", enTitle: "Research Disclaimer", zhDescription: "perpdex.io 的研究、模拟、链上推导、数据时效与责任边界。", enDescription: "Limits for perpdex.io research, simulations, on-chain inferences, data timeliness and responsibility." });
+}
 
 const sections: LegalSection[] = [
   {

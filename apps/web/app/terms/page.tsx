@@ -1,6 +1,9 @@
 import { LegalPage, type LegalSection } from "@/components/LegalPage";
+import { localizedMetadata } from "@/lib/seo";
 
-export const metadata = { title: "使用条款 · Terms of Use" };
+export function generateMetadata() {
+  return localizedMetadata({ path: "/terms", zhTitle: "使用条款", enTitle: "Terms of Use", zhDescription: "perpdex.io 公开网站、只读 API 与数据导出的使用规则。", enDescription: "Terms for using the perpdex.io public site, read-only APIs and data exports." });
+}
 
 const sections: LegalSection[] = [
   {

@@ -5,7 +5,7 @@ import { dexes, type CapturePlatform, type DexId } from "@/lib/dex";
 import { formatDecimal } from "@/lib/formatDecimal";
 import { CaptureVolumeTrend } from "./CaptureVolumeTrend";
 import { useLanguage } from "./Language";
-import { useCaptureData } from "./useCaptureData";
+import { useCaptureData, type CaptureData } from "./useCaptureData";
 import { PerBillionComparisonTrend, VariationalBusinessTrend } from "./ValueCaptureComparisonCharts";
 import styles from "./ValueCaptureOverview.module.css";
 
@@ -60,9 +60,9 @@ function reasonText(platform: CapturePlatform, pick: (zh: string, en: string) =>
   );
 }
 
-export function ValueCaptureOverview({ platformId }: { platformId?: DexId } = {}) {
+export function ValueCaptureOverview({ platformId, initialData = null }: { platformId?: DexId; initialData?: CaptureData | null } = {}) {
   const { pick } = useLanguage();
-  const { platforms, variationalBusiness, storagePolicy, error, loading } = useCaptureData();
+  const { platforms, variationalBusiness, storagePolicy, error, loading } = useCaptureData(true, initialData);
   const expected = platformId ? dexes.filter(dex => dex.id === platformId) : dexes;
   const visible = expected.map(dex => platforms.find(platform => platform.id === dex.id) ?? emptyPlatform(dex.id));
   return <section className={styles.root}>

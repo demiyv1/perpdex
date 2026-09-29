@@ -1,6 +1,9 @@
 import { LegalPage, type LegalSection } from "@/components/LegalPage";
+import { localizedMetadata } from "@/lib/seo";
 
-export const metadata = { title: "隐私政策 · Privacy Notice" };
+export function generateMetadata() {
+  return localizedMetadata({ path: "/privacy", zhTitle: "隐私政策", enTitle: "Privacy Notice", zhDescription: "perpdex.io 运行公开研究网站时处理的最少技术信息。", enDescription: "The minimum technical information processed to operate the public perpdex.io research site." });
+}
 
 const sections: LegalSection[] = [
   {
@@ -16,10 +19,10 @@ const sections: LegalSection[] = [
     paragraphsEn: ["The site server, reverse proxy, Cloudflare or infrastructure providers may process IP addresses, request times, request paths, HTTP methods, response status, user agents, request identifiers and security events for delivery, security, rate limiting and troubleshooting. perpdex.io never asks users to submit private keys, seed phrases or trading credentials."],
   },
   {
-    titleZh: "本地偏好与 Cookie",
-    titleEn: "Local preferences and cookies",
-    paragraphsZh: ["语言选择保存在浏览器本地存储中的站点偏好键，用于在后续访问中恢复中文或英文界面。本站当前未在应用代码中部署广告、跨站画像或营销分析 Cookie。Cloudflare 的安全功能可能根据实际配置使用必要的技术 Cookie。"],
-    paragraphsEn: ["The language choice is stored as a local browser preference so the Chinese or English interface can be restored. perpdex.io currently deploys no advertising, cross-site profiling or marketing analytics cookies in application code. Cloudflare security features may use necessary technical cookies depending on the active configuration."],
+    titleZh: "语言路径与 Cookie",
+    titleEn: "Language paths and cookies",
+    paragraphsZh: ["中文和英文使用独立网址，语言切换不会在应用中写入语言 Cookie 或本地存储。本站当前未在应用代码中部署广告、跨站画像或营销分析 Cookie。Cloudflare 的安全功能可能根据实际配置使用必要的技术 Cookie。"],
+    paragraphsEn: ["Chinese and English use separate URLs. Switching language does not write an application language cookie or local-storage preference. perpdex.io currently deploys no advertising, cross-site profiling or marketing analytics cookies in application code. Cloudflare security features may use necessary technical cookies depending on the active configuration."],
   },
   {
     titleZh: "使用目的",
@@ -48,8 +51,8 @@ const sections: LegalSection[] = [
   {
     titleZh: "你的选择与请求",
     titleEn: "Your choices and requests",
-    paragraphsZh: ["你可以清除浏览器本地存储以删除语言偏好。根据适用法律，你也可能有权询问、更正或删除与自己有关的技术信息；请求时请提供足以定位记录的有限信息，不要发送敏感凭证。"],
-    paragraphsEn: ["You can clear browser local storage to remove the language preference. Depending on applicable law, you may also be able to ask about, correct or delete technical information related to you. Provide only the limited information necessary to locate a record and never send sensitive credentials."],
+    paragraphsZh: ["根据适用法律，你可能有权询问、更正或删除与自己有关的技术信息；请求时请提供足以定位记录的有限信息，不要发送敏感凭证。"],
+    paragraphsEn: ["Depending on applicable law, you may be able to ask about, correct or delete technical information related to you. Provide only the limited information necessary to locate a record and never send sensitive credentials."],
   },
 ];
 

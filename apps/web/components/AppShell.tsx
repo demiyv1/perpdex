@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { LanguageToggle, useLanguage } from "./Language";
@@ -8,6 +7,7 @@ import { LanguageToggle, useLanguage } from "./Language";
 import { dexes } from "@/lib/dex";
 import { hasActivePartnerLinks } from "@/lib/partner-links";
 import { NavIcon } from "./NavIcon";
+import { LocalizedLink as Link } from "./LocalizedLink";
 
 const nav = [
   { href: "/buybacks", zh: "价值捕获", en: "Value Capture", mark: "购", disabled: false },
@@ -18,18 +18,19 @@ const nav = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { pick } = useLanguage();
   const pathname = usePathname();
-  const legalRoutes = ["/disclaimer", "/privacy", "/terms", "/data-corrections", "/partners"];
-  const legalPage = legalRoutes.includes(pathname);
-  const dexPage = pathname.startsWith("/dex/");
-  const dex = dexes.find(item => pathname.startsWith(`/dex/${item.id}`));
-  const buybacksIsCurrent = pathname === "/buybacks";
-  const marketsIsLive = pathname === "/markets";
-  const overviewIsLive = pathname === "/";
-  const listingsIsLive = pathname === "/listings";
-  const experimentIsLive = pathname.startsWith("/experiments/long-hold");
-  const olpIsCurrent = pathname.startsWith("/olp");
-  const healthIsLive = pathname === "/data-health";
-  const methodologyIsCurrent = pathname === "/methodology";
+  const logicalPath = pathname.replace(/^\/en(?=\/|$)/, "") || "/";
+  const legalRoutes = ["/about", "/disclaimer", "/privacy", "/terms", "/data-corrections", "/partners"];
+  const legalPage = legalRoutes.includes(logicalPath);
+  const dexPage = logicalPath.startsWith("/dex/");
+  const dex = dexes.find(item => logicalPath.startsWith(`/dex/${item.id}`));
+  const buybacksIsCurrent = logicalPath === "/buybacks";
+  const marketsIsLive = logicalPath === "/markets";
+  const overviewIsLive = logicalPath === "/";
+  const listingsIsLive = logicalPath === "/listings";
+  const experimentIsLive = logicalPath.startsWith("/experiments/long-hold");
+  const olpIsCurrent = logicalPath.startsWith("/olp");
+  const healthIsLive = logicalPath === "/data-health";
+  const methodologyIsCurrent = logicalPath === "/methodology";
   const livePage = dexPage || buybacksIsCurrent || overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
   const pageMode = legalPage ? pick("法律与数据治理", "Legal & data governance") : dexPage ? pick("DEX 独立板块", "DEX workspace") : buybacksIsCurrent ? pick("每日价值捕获", "Daily value capture") : overviewIsLive ? pick("每日总览", "Daily overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
   const pageStamp = legalPage ? "LEGAL v1.0" : overviewIsLive ? pick("滚动 90 天", "Rolling 90 days") : dexPage ? pick("UTC · 按指标更新", "UTC · per-metric cadence") : buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-27" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
@@ -80,11 +81,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <nav className="product-nav" aria-label={pick("主要导航", "Primary navigation")}>
           <Link href="/" aria-current={overviewIsLive ? "page" : undefined}><NavIcon mark="总" /><span>{pick("协议总览", "Overview")}</span></Link>
           <span className="product-nav-label">{pick("协议平台", "PROTOCOLS")}</span>
-          {dexes.map(dex => <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={pathname.startsWith(`/dex/${dex.id}`) || (dex.id === "variational" && (marketsIsLive || listingsIsLive)) ? "page" : undefined}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span>{pick(dex.navZh, dex.navEn)}</span></Link>)}
+          {dexes.map(dex => <Link key={dex.id} href={`/dex/${dex.id}`} aria-current={logicalPath.startsWith(`/dex/${dex.id}`) || (dex.id === "variational" && (marketsIsLive || listingsIsLive)) ? "page" : undefined}><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><span>{pick(dex.navZh, dex.navEn)}</span></Link>)}
           <span className="product-nav-label">{pick("研究与数据", "RESEARCH & DATA")}</span>
           {nav.map(({href,zh,en,mark,disabled}) => disabled
             ? <span key={href} className="product-nav-disabled" aria-disabled="true"><NavIcon mark={mark} /><span>{pick(zh,en)}</span><small>{pick("（待支持）", "(Pending)")}</small></span>
-            : <Link key={href} href={href} aria-current={pathname.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} /><span>{pick(zh,en)}</span></Link>)}
+            : <Link key={href} href={href} aria-current={logicalPath.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} /><span>{pick(zh,en)}</span></Link>)}
           <a className="product-community-link" href="https://t.me/+Lx7UQM3AoRBkNjA1" target="_blank" rel="noopener noreferrer"><NavIcon mark="群" /><span>{pick("加入社区讨论", "Join Community")}</span><small>Telegram ↗</small></a>
         </nav>
         <div className="product-sidebar-foot"><span>UTC / DAILY SNAPSHOTS</span><p>{pick("独立数据研究", "Independent research")}</p></div>
@@ -98,6 +99,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <footer className="site-footer">
           <p className="site-footer-disclaimer">{pick("本网站仅用于独立数据研究与信息展示，不构成投资、交易、法律、税务或会计建议，也不构成任何要约、招揽或推荐。数字资产及衍生品风险极高；数据可能延迟、缺失、修正或与来源方口径不同，请勿将本网站作为任何决策的唯一依据。", "For independent research and informational use only. Nothing on this site is investment, trading, legal, tax or accounting advice, or an offer, solicitation or recommendation. Digital assets and derivatives are high risk. Data may be delayed, incomplete, corrected or differ from source-provider definitions; do not rely on this site as the sole basis for any decision.")}</p>
           <nav aria-label={pick("法律与联系", "Legal and contact")}>
+            <Link href="/about">{pick("关于本站", "About")}</Link>
             <Link href="/disclaimer">{pick("研究免责声明", "Research Disclaimer")}</Link>
             <Link href="/privacy">{pick("隐私政策", "Privacy")}</Link>
             <Link href="/terms">{pick("使用条款", "Terms")}</Link>

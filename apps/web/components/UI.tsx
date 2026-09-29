@@ -1,14 +1,14 @@
 "use client";
 
-import Link from "next/link";
+import { LocalizedLink as Link } from "./LocalizedLink";
 import type { ReactNode } from "react";
 import type { Tone } from "@/lib/demo";
 import type { LocalizedText } from "@/lib/i18n";
 import { useLanguage } from "./Language";
 
-export function PageHeading({ kicker, title, description }: { kicker: LocalizedText; title: LocalizedText; description: LocalizedText }) {
+export function PageHeading({ kicker, title, description, level = 1 }: { kicker: LocalizedText; title: LocalizedText; description: LocalizedText; level?: 1 | 2 }) {
   const { text } = useLanguage();
-  return <div className="page-heading"><span className="eyebrow">{text(kicker)}</span><h1>{text(title)}</h1><p>{text(description)}</p></div>;
+  return <div className="page-heading"><span className="eyebrow">{text(kicker)}</span>{level === 1 ? <h1>{text(title)}</h1> : <h2>{text(title)}</h2>}<p>{text(description)}</p></div>;
 }
 
 export function StatusBadge({ children, tone }: { children: ReactNode; tone?: Tone }) {

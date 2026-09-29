@@ -1,12 +1,13 @@
 "use client";
 
-import Link from "next/link";
+import { LocalizedLink as Link } from "./LocalizedLink";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StatusBadge } from "./UI";
 import { useLanguage } from "./Language";
 import { cachedApiFetch } from "@/lib/api-cache";
+import { useVisiblePolling } from "./useVisiblePolling";
 
-type View = "assets" | "swaps";
+export type MarketView = "assets" | "swaps";
 type Sort = "symbol" | "gross_oi" | "long_oi" | "short_oi" | "net_oi" | "volume_24h" | "netting";
 type NetDirection = "LONG" | "SHORT" | "BALANCED" | "UNKNOWN";
 type TradingStatus = "OPEN" | "CLOSED" | "UNKNOWN" | "NOT_APPLICABLE";
@@ -94,7 +95,7 @@ type MarketRow = {
 
 type Quote = { bid: string; ask: string };
 
-type ApiPage = {
+export type MarketApiPage = {
   data: {
     items: MarketRow[];
     page: { limit: number; next_cursor: string | null; has_more: boolean };
@@ -221,23 +222,37 @@ function TradingStatusCell({ row }: { row: MarketRow }) {
   </div>;
 }
 
-export function MarketExplorer({ view, basePath = "/markets" }: { view: View; basePath?: string }) {
+export function MarketExplorer({
+  view,
+  basePath = "/markets",
+  initialPage = null,
+  initialEtag = null,
+  initialError = null,
+}: {
+  view: MarketView;
+  basePath?: string;
+  initialPage?: MarketApiPage | null;
+  initialEtag?: string | null;
+  initialError?: string | null;
+}) {
   const { pick } = useLanguage();
-  const [rows, setRows] = useState<MarketRow[]>([]);
-  const [meta, setMeta] = useState<PageMeta | null>(null);
-  const [pageInfo, setPageInfo] = useState<ApiPage["data"]["page"] | null>(null);
+  const [rows, setRows] = useState<MarketRow[]>(initialPage?.data.items ?? []);
+  const [meta, setMeta] = useState<PageMeta | null>(initialPage?.meta ?? null);
+  const [pageInfo, setPageInfo] = useState<MarketApiPage["data"]["page"] | null>(initialPage?.data.page ?? null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("gross_oi");
   const [order, setOrder] = useState<"asc" | "desc">("desc");
   const [cursor, setCursor] = useState<string | null>(null);
   const [cursorHistory, setCursorHistory] = useState<(string | null)[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialPage === null);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [selectedSwap, setSelectedSwap] = useState<string>("");
-  const etag = useRef<{ key: string; value: string } | null>(null);
-  const hasRows = useRef(false);
+  const initialKey = `${view}:${new URLSearchParams({ platform: "Variational", limit: String(PAGE_SIZE), sort: "gross_oi", order: "desc", ...(view === "swaps" ? { instrument_type: "SWAP" } : {}) }).toString()}`;
+  const etag = useRef<{ key: string; value: string } | null>(initialEtag ? { key: initialKey, value: initialEtag } : null);
+  const hasRows = useRef((initialPage?.data.items.length ?? 0) > 0);
+  const loadedQueryKey = useRef<string | null>(initialPage ? initialKey : null);
   const requestSequence = useRef(0);
 
   const load = useCallback(async (background = false) => {
@@ -266,13 +281,14 @@ export function MarketExplorer({ view, basePath = "/markets" }: { view: View; ba
         return;
       }
       if (!response.ok) throw new Error(`API_${response.status}`);
-      const body = await response.json() as ApiPage;
+      const body = await response.json() as MarketApiPage;
       if (requestId !== requestSequence.current) return;
       setRows(body.data.items);
       hasRows.current = body.data.items.length > 0;
       setPageInfo(body.data.page);
       setMeta(body.meta);
       setError(null);
+      loadedQueryKey.current = key;
       const responseEtag = response.headers.get("ETag");
       if (responseEtag) etag.current = { key, value: responseEtag };
     } catch {
@@ -287,14 +303,21 @@ export function MarketExplorer({ view, basePath = "/markets" }: { view: View; ba
     }
   }, [cursor, order, search, sort, view]);
 
+  const currentQueryKey = (() => {
+    const params = new URLSearchParams({ platform: "Variational", limit: String(PAGE_SIZE), sort, order });
+    if (view === "swaps") params.set("instrument_type", "SWAP");
+    if (search.trim()) params.set("search", search.trim());
+    if (cursor) params.set("cursor", cursor);
+    return `${view}:${params.toString()}`;
+  })();
+
   useEffect(() => {
-    const initial = window.setTimeout(() => void load(false), 0);
-    const timer = window.setInterval(() => void load(true), 60_000);
-    return () => {
-      window.clearTimeout(initial);
-      window.clearInterval(timer);
-    };
-  }, [load]);
+    if (loadedQueryKey.current === currentQueryKey) return;
+    void load(false);
+  }, [currentQueryKey, load]);
+  // Query changes (including a missing SSR payload) are loaded by the effect
+  // above; this hook is only the 60-second visible-page refresh loop.
+  useVisiblePolling(() => load(true), true);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

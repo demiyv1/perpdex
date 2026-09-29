@@ -28,6 +28,7 @@ https://perpdex.io {
 
   @api path /api/* /health/* /docs* /openapi.json
   handle @api {
+    header X-Robots-Tag "noindex, nofollow"
     reverse_proxy 127.0.0.1:8000
   }
 

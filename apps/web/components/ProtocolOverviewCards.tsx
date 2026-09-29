@@ -1,16 +1,16 @@
 "use client";
 
-import Link from "next/link";
+import { LocalizedLink as Link } from "./LocalizedLink";
 import type { CSSProperties } from "react";
 import { dexes } from "@/lib/dex";
 import { formatDecimal } from "@/lib/formatDecimal";
 import { useLanguage } from "./Language";
-import { useCaptureData } from "./useCaptureData";
+import { useCaptureData, type CaptureData } from "./useCaptureData";
 import styles from "./ProtocolOverviewCards.module.css";
 
-export function ProtocolOverviewCards() {
+export function ProtocolOverviewCards({ initialData = null }: { initialData?: CaptureData | null } = {}) {
   const { pick } = useLanguage();
-  const { platforms, loading, error } = useCaptureData();
+  const { platforms, loading, error } = useCaptureData(true, initialData);
   return <section className={styles.root} aria-label={pick("协议数据概览", "Protocol data overview")}>
     <header className={styles.heading}>
       <div><span>PROTOCOL COVERAGE</span><h2>{pick("四个协议，一套可比较的日度口径", "Four protocols, one comparable daily basis")}</h2></div>

@@ -2756,6 +2756,29 @@ class OLPReader:
         )
         return data
 
+    def latest_wallet_balance(self, address: str) -> dict[str, Any] | None:
+        """Return the newest persisted chain snapshot for one monitored wallet."""
+        normalized = address.casefold().strip()
+        with Session(self.engine) as session:
+            row = session.scalar(
+                select(WalletBalanceSnapshot)
+                .where(WalletBalanceSnapshot.wallet_address == normalized)
+                .order_by(
+                    WalletBalanceSnapshot.timestamp.desc(),
+                    WalletBalanceSnapshot.block_number.desc(),
+                )
+                .limit(1)
+            )
+        if row is None:
+            return None
+        return {
+            "balance_usdc": row.usdc_balance,
+            "block_number": row.block_number,
+            "retrieved_at": row.timestamp,
+            "wallet_address": row.wallet_address,
+            "source": "ARBITRUM_RPC_PERSISTED_SNAPSHOT",
+        }
+
     def metric_history(self, keys: Sequence[str], days: int) -> list[dict[str, Any]]:
         cutoff = datetime.now(UTC) - timedelta(days=days)
         with Session(self.engine) as session:

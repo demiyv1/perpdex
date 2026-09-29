@@ -1,11 +1,10 @@
 import { LegalPage, type LegalSection } from "@/components/LegalPage";
 import { hasActivePartnerLinks } from "@/lib/partner-links";
+import { localizedMetadata } from "@/lib/seo";
 
-export const metadata = {
-  title: "合作链接与佣金披露 · Commission Disclosure",
-  description: "perpdex.io 的合作链接、佣金关系、研究独立性与外部平台访问规则。",
-  robots: { index: hasActivePartnerLinks, follow: true },
-};
+export function generateMetadata() {
+  return localizedMetadata({ path: "/partners", zhTitle: "合作链接与佣金披露", enTitle: "Partner Links & Commission Disclosure", zhDescription: "perpdex.io 的合作链接、佣金关系、研究独立性与外部平台访问规则。", enDescription: "Partner links, compensation, research independence and external venue access on perpdex.io.", noindex: !hasActivePartnerLinks });
+}
 
 const sections: LegalSection[] = [
   {

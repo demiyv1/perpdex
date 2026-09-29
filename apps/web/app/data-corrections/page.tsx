@@ -1,6 +1,9 @@
 import { LegalPage, type LegalSection } from "@/components/LegalPage";
+import { localizedMetadata } from "@/lib/seo";
 
-export const metadata = { title: "数据纠错 · Data Corrections" };
+export function generateMetadata() {
+  return localizedMetadata({ path: "/data-corrections", zhTitle: "数据纠错", enTitle: "Data Corrections", zhDescription: "报告 perpdex.io 的数据、标签、时间戳、来源或表述问题。", enDescription: "Report data, label, timestamp, source or wording issues on perpdex.io." });
+}
 
 const sections: LegalSection[] = [
   {

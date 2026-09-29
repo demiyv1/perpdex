@@ -1,16 +1,17 @@
 "use client";
 
 import Decimal from "decimal.js";
-import * as echarts from "echarts";
+import { echarts } from "@/lib/echarts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "./Language";
 import { EmptyState, MetricCard, Panel, StatusBadge } from "./UI";
 import { cachedApiFetch } from "@/lib/api-cache";
+import { useVisiblePolling } from "./useVisiblePolling";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").replace(/\/$/, "");
 
 type Envelope<T> = { data: T; meta: Record<string, unknown> };
-type Overview = {
+export type OlpOverview = {
   timestamp: string | null;
   publication_status: string;
   data_scope?: string;
@@ -37,7 +38,7 @@ type Overview = {
   new_pool_addresses_yesterday?: number | null;
   expected_pool_creator_address?: string;
 };
-type MetricPoint = { timestamp: string; metric_key: string; value: string | null; source_classification: string; completeness: string };
+export type OlpMetricPoint = { timestamp: string; metric_key: string; value: string | null; source_classification: string; completeness: string };
 type Pool = { pool_address: string; pool_uuid_string: string; created_at: string; creator_address: string; created_tx: string; counterparties: string[]; current_usdc: string | null; inflow_24h: string; outflow_24h: string; net_flow_24h: string; last_activity: string | null; active: boolean; creation_rfq_uuid_string: string | null; creation_parent_quote_uuid_string: string | null };
 type Settlement = { timestamp: string; event_type: string; pool_address: string | null; tx_hash: string; party_one: string | null; party_two: string | null; counterparty_addresses?: string[]; party_one_amount: string | null; party_two_amount: string | null; reconciled: boolean | null; pool_uuid_string: string | null; rfq_uuid_string: string | null };
 type RiskMarket = { ticker: string; name: string; long_oi: string; short_oi: string; net_user_exposure: string; implied_olp_exposure: string; imbalance_ratio: string | null; funding_rate_raw: string | null; funding_interval_s: number | null; funding_rate_annualized: string | null; funding_annualized_label: string | null };
@@ -87,7 +88,7 @@ function CopyableAuditId({ value, label }: { value: string; label: string }) {
   return <span className="olp-copy-value"><span>{value}</span><button type="button" title={label} aria-label={label} onClick={() => { void navigator.clipboard.writeText(value).catch(() => undefined); }}>{label}</button></span>;
 }
 
-function OlpChart({ points, keys, labels }: { points: MetricPoint[]; keys: string[]; labels: Record<string, string> }) {
+function OlpChart({ points, keys, labels }: { points: OlpMetricPoint[]; keys: string[]; labels: Record<string, string> }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ref.current) return;
@@ -118,13 +119,20 @@ async function read<T>(path: string, preferCache: boolean): Promise<T> {
   return (await response.json() as Envelope<T>).data;
 }
 
-export function OlpMonitor() {
+export type OlpOverviewInitialData = {
+  overview: OlpOverview;
+  tvl: OlpMetricPoint[];
+  flows: OlpMetricPoint[];
+  riskHistory: OlpMetricPoint[];
+};
+
+export function OlpMonitor({ initialData = null, initialError = null }: { initialData?: OlpOverviewInitialData | null; initialError?: string | null } = {}) {
   const { pick } = useLanguage();
   const [tab, setTab] = useState<"overview" | "settlement" | "risk" | "methodology">("overview");
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [tvl, setTvl] = useState<MetricPoint[]>([]);
-  const [flows, setFlows] = useState<MetricPoint[]>([]);
-  const [riskHistory, setRiskHistory] = useState<MetricPoint[]>([]);
+  const [overview, setOverview] = useState<OlpOverview | null>(initialData?.overview ?? null);
+  const [tvl, setTvl] = useState<OlpMetricPoint[]>(initialData?.tvl ?? []);
+  const [flows, setFlows] = useState<OlpMetricPoint[]>(initialData?.flows ?? []);
+  const [riskHistory, setRiskHistory] = useState<OlpMetricPoint[]>(initialData?.riskHistory ?? []);
   const [pools, setPools] = useState<Pool[]>([]);
   const [poolSearchDraft, setPoolSearchDraft] = useState("");
   const [poolSearch, setPoolSearch] = useState("");
@@ -145,29 +153,73 @@ export function OlpMonitor() {
   const [settlementView, setSettlementView] = useState<"pools" | "transfers" | "pool_created">("pools");
   const [risk, setRisk] = useState<Risk | null>(null);
   const [markets, setMarkets] = useState<RiskMarket[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
+  const loadedKeys = useRef(new Set(initialData ? ["overview"] : []));
 
-  const refresh = useCallback(async (preferCache = true) => {
+  const refreshOverview = useCallback(async (preferCache = true) => {
+    const [o, t, f, rh] = await Promise.all([
+      read<OlpOverview>("/api/v1/olp/overview", preferCache),
+      read<OlpMetricPoint[]>("/api/v1/olp/tvl/history?days=30", preferCache),
+      read<OlpMetricPoint[]>("/api/v1/olp/flows?days=30", preferCache),
+      read<OlpMetricPoint[]>("/api/v1/olp/risk/history?days=30", preferCache),
+    ]);
+    setOverview(o); setTvl(t); setFlows(f); setRiskHistory(rh);
+  }, []);
+
+  const refreshSettlement = useCallback(async (preferCache = true) => {
+    const o = await read<OlpOverview>("/api/v1/olp/overview", preferCache);
+    setOverview(o);
+    if (settlementView === "pools") {
+      const params = new URLSearchParams({ limit: "50", sort: poolSort });
+      if (poolSearch.trim()) params.set("search", poolSearch.trim());
+      if (poolCursor) params.set("cursor", poolCursor);
+      const page = await read<CursorPage<Pool>>(`/api/v1/olp/pools?${params}`, preferCache);
+      setPools(page.items); setPoolPage(page.page);
+      return;
+    }
+    const eventType = settlementView === "transfers" ? "olp_to_pool_transfer" : "pool_created";
+    const params = new URLSearchParams({ event_type: eventType, limit: "50" });
+    if (ledgerSearch) params.set("search", ledgerSearch);
+    const activeCursor = settlementView === "transfers" ? transferCursor : poolCreatedCursor;
+    if (activeCursor) params.set("cursor", activeCursor);
+    const page = await read<CursorPage<Settlement>>(`/api/v1/olp/settlements?${params}`, preferCache);
+    if (settlementView === "transfers") {
+      setTransferEvents(page.items); setTransferPage(page.page);
+    } else {
+      setPoolCreatedEvents(page.items); setPoolCreatedPage(page.page);
+    }
+  }, [ledgerSearch, poolCreatedCursor, poolCursor, poolSearch, poolSort, settlementView, transferCursor]);
+
+  const refreshRisk = useCallback(async (preferCache = true) => {
+    const [o, r, m] = await Promise.all([
+      read<OlpOverview>("/api/v1/olp/overview", preferCache),
+      read<Risk>("/api/v1/olp/risk", preferCache),
+      read<CursorPage<RiskMarket>>("/api/v1/olp/risk/markets?limit=50", preferCache),
+    ]);
+    setOverview(o); setRisk(r); setMarkets(m.items);
+  }, []);
+
+  const activeKey = tab === "settlement"
+    ? `settlement:${settlementView}:${poolSort}:${poolSearch}:${poolCursor ?? ""}:${ledgerSearch}:${transferCursor ?? ""}:${poolCreatedCursor ?? ""}`
+    : tab;
+  const refreshActive = useCallback(async (preferCache = false) => {
+    if (tab === "methodology") return;
     try {
-      const poolParams = new URLSearchParams({ limit: "50", sort: poolSort });
-      if (poolSearch.trim()) poolParams.set("search", poolSearch.trim());
-      if (poolCursor) poolParams.set("cursor", poolCursor);
-      const transferParams = new URLSearchParams({ event_type: "olp_to_pool_transfer", limit: "50" });
-      const createdParams = new URLSearchParams({ event_type: "pool_created", limit: "50" });
-      if (ledgerSearch) { transferParams.set("search", ledgerSearch); createdParams.set("search", ledgerSearch); }
-      if (transferCursor) transferParams.set("cursor", transferCursor);
-      if (poolCreatedCursor) createdParams.set("cursor", poolCreatedCursor);
-      const [o, t, f, rh, p, transfers, created, r, m] = await Promise.all([
-        read<Overview>("/api/v1/olp/overview", preferCache), read<MetricPoint[]>("/api/v1/olp/tvl/history?days=30", preferCache), read<MetricPoint[]>("/api/v1/olp/flows?days=30", preferCache), read<MetricPoint[]>("/api/v1/olp/risk/history?days=30", preferCache), read<CursorPage<Pool>>(`/api/v1/olp/pools?${poolParams}`, preferCache), read<CursorPage<Settlement>>(`/api/v1/olp/settlements?${transferParams}`, preferCache), read<CursorPage<Settlement>>(`/api/v1/olp/settlements?${createdParams}`, preferCache), read<Risk>("/api/v1/olp/risk", preferCache), read<CursorPage<RiskMarket>>("/api/v1/olp/risk/markets?limit=50", preferCache),
-      ]);
-      setOverview(o); setTvl(t); setFlows(f); setRiskHistory(rh); setPools(p.items); setPoolPage(p.page); setTransferEvents(transfers.items); setTransferPage(transfers.page); setPoolCreatedEvents(created.items); setPoolCreatedPage(created.page); setRisk(r); setMarkets(m.items); setError(null);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "UNKNOWN"); }
-  }, [ledgerSearch, poolCreatedCursor, poolCursor, poolSearch, poolSort, transferCursor]);
+      if (tab === "overview") await refreshOverview(preferCache);
+      else if (tab === "settlement") await refreshSettlement(preferCache);
+      else await refreshRisk(preferCache);
+      loadedKeys.current.add(activeKey);
+      setError(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "UNKNOWN");
+    }
+  }, [activeKey, refreshOverview, refreshRisk, refreshSettlement, tab]);
+
   useEffect(() => {
-    const initial = window.setTimeout(() => void refresh(true), 0);
-    const timer = window.setInterval(() => void refresh(false), 60_000);
-    return () => { window.clearTimeout(initial); window.clearInterval(timer); };
-  }, [refresh]);
+    if (tab === "methodology" || loadedKeys.current.has(activeKey)) return;
+    void refreshActive(true);
+  }, [activeKey, refreshActive, tab]);
+  useVisiblePolling(() => refreshActive(false), true);
 
   const status = overview?.publication_status ?? "BACKFILLING";
   const eventPage = settlementView === "transfers" ? transferPage : poolCreatedPage;

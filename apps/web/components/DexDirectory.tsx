@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import { LocalizedLink as Link } from "./LocalizedLink";
 import { useState } from "react";
 import { dexes, type CapturePoint } from "@/lib/dex";
 import { formatDecimal } from "@/lib/formatDecimal";
@@ -33,7 +33,7 @@ export function DexDirectory() {
       return `"${safe.replace(/"/g,'""')}"`;
     }).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob(["\uFEFF",csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = "carryscope-daily-90d.csv"; link.click();
+    const link = document.createElement("a"); link.href = url; link.download = "perpdex-daily-90d.csv"; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url),1000);
   }
   return <div className="product-overview">

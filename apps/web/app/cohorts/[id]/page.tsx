@@ -3,8 +3,16 @@ import { cohorts } from "@/lib/demo";
 import { MetricCard, PageHeading, Panel, StatusBadge } from "@/components/UI";
 import { Localized } from "@/components/Language";
 import { bi } from "@/lib/i18n";
+import { localizedMetadata } from "@/lib/seo";
 
 export function generateStaticParams() { return [...cohorts.map(item => ({ id: item.id })), { id: "listing-brent" }]; }
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const cohort = cohorts.find(item => item.id === id);
+  const label = cohort ? `${cohort.asset} ${cohort.type}` : id;
+  return localizedMetadata({ path: `/cohorts/${id}`, zhTitle: `${label}（演示）`, enTitle: `${label} (Demo)`, zhDescription: "未上线 Cohort 的固定模拟证据详情。", enDescription: "Fixed demonstration evidence for an unpublished cohort.", noindex: true });
+}
 
 export default async function CohortDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

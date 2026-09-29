@@ -1,7 +1,7 @@
-import { redirect } from "next/navigation";
+import { permanentRedirect } from "next/navigation";
+import { localizedPath, requestLocale } from "@/lib/seo";
 
-export const metadata = { title: "Data Health" };
-
-export default function DataHealthPage() {
-  redirect("/dex/variational/data-health");
+export default async function DataHealthPage() {
+  const locale = await requestLocale();
+  permanentRedirect(localizedPath("/dex/variational/data-health", locale));
 }

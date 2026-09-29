@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { LocalizedLink as Link } from "./LocalizedLink";
 import { dexes, type DexId } from "@/lib/dex";
 import { getProtocolPartnerLink } from "@/lib/partner-links";
 import { useLanguage } from "./Language";

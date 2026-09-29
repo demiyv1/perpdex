@@ -81,7 +81,7 @@ export function BuybackDashboard() {
 
   return <div className={styles.root}>
     <header className={styles.heading}>
-      <div><span className={styles.eyebrow}>VALUE CAPTURE / 01</span><h1>{pick("回购，回到每一笔成交。", "Buybacks, traced to each fill.")}</h1><p>{pick("从实际买入开始，观察平台价值如何回流。按日记录，逐笔可查。", "Follow actual purchases to see where value flows. Daily records, with execution evidence.")}</p></div>
+      <div><span className={styles.eyebrow}>VALUE CAPTURE / 01</span><h2>{pick("回购，回到每一笔成交。", "Buybacks, traced to each fill.")}</h2><p>{pick("从实际买入开始，观察平台价值如何回流。按日记录，逐笔可查。", "Follow actual purchases to see where value flows. Daily records, with execution evidence.")}</p></div>
       <span className={styles.daily}>{pick("计划更新时点", "PLANNED CADENCE")}<b>00:10 UTC</b></span>
     </header>
 

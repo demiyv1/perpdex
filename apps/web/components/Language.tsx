@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import type { LocalizedText } from "@/lib/i18n";
 
 export type Locale = "zh" | "en";
@@ -14,15 +15,8 @@ type LanguageContextValue = {
 
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
-export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>("zh");
-
-  useEffect(() => {
-    const saved = window.localStorage.getItem("carryscope-language");
-    if (saved !== "en") return;
-    const restore = window.setTimeout(() => setLocaleState("en"), 0);
-    return () => window.clearTimeout(restore);
-  }, []);
+export function LanguageProvider({ children, initialLocale = "zh" }: { children: ReactNode; initialLocale?: Locale }) {
+  const [locale, setLocaleState] = useState<Locale>(initialLocale);
 
   useEffect(() => {
     document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
@@ -33,7 +27,6 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     locale,
     setLocale: (next) => {
       setLocaleState(next);
-      window.localStorage.setItem("carryscope-language", next);
     },
     pick: (zh, en) => locale === "zh" ? zh : en,
     text: (input) => typeof input === "string" ? input : input[locale],
@@ -54,12 +47,17 @@ export function Localized({ zh, en }: { zh: string; en: string }) {
 }
 
 export function LanguageToggle() {
-  const { locale, setLocale, pick } = useLanguage();
+  const { locale, pick } = useLanguage();
+  const pathname = usePathname();
+  const router = useRouter();
   const next = locale === "zh" ? "en" : "zh";
+  const nextPath = next === "en"
+    ? pathname === "/" ? "/en" : `/en${pathname}`
+    : pathname === "/en" ? "/" : pathname.replace(/^\/en(?=\/)/, "");
   return <button
     type="button"
     className="language-toggle"
-    onClick={() => setLocale(next)}
+    onClick={() => router.push(`${nextPath}${window.location.search}`)}
     aria-label={pick("Switch to English", "切换至中文")}
   >
     <span className="language-icon">文/A</span>

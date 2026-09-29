@@ -1,8 +1,11 @@
 import { CohortExplorer } from "@/components/CohortExplorer";
 import { MetricCard, PageHeading, Panel } from "@/components/UI";
 import { bi } from "@/lib/i18n";
+import { localizedMetadata } from "@/lib/seo";
 
-export const metadata = { title: "Cohorts" };
+export function generateMetadata() {
+  return localizedMetadata({ path: "/cohorts", zhTitle: "Cohort 队列（演示）", enTitle: "Cohort Registry (Demo)", zhDescription: "尚未公开上线的 Cohort 研究演示页。", enDescription: "An unpublished demonstration of the cohort research registry.", noindex: true });
+}
 
 export default function CohortsPage() {
   return <><PageHeading kicker="COHORT LEDGER" title={bi("Listing 与 Rolling Cohorts", "Listing & Rolling Cohorts")} description={bi("Listing 和 Rolling population 严格隔离；失败样本、运行类别、四腿状态与不合格原因全部可见。", "Listing and Rolling populations are strictly separated; failed samples, run classes, four-leg states and ineligibility reasons remain visible.")} />

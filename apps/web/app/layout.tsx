@@ -3,16 +3,16 @@ import "./globals.css";
 import "./dex.css";
 import { AppShell } from "@/components/AppShell";
 import { LanguageProvider } from "@/components/Language";
+import { requestLocale } from "@/lib/seo";
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://perpdex.io"),
   applicationName: "perpdex.io",
   title: {
-    default: "资金费率、OI、协议收入与链上核验｜perpdex.io",
+    default: "Perp DEX 数据研究：资金费率、OI 与协议收入｜perpdex.io",
     template: "%s｜perpdex.io",
   },
   description: "独立的 Perp DEX 数据与研究平台，追踪资金费率、未平仓合约、协议收入、价值捕获及链上核验。Independent perpetual DEX data and research.",
-  keywords: ["Perp DEX", "永续合约", "资金费率", "未平仓合约", "Open Interest", "协议收入", "链上数据", "Variational", "Hyperliquid", "Aster", "Lighter"],
   authors: [{ name: "perpdex.io", url: "https://perpdex.io" }],
   creator: "perpdex.io",
   publisher: "perpdex.io",
@@ -54,6 +54,7 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="zh-CN"><body><LanguageProvider><AppShell>{children}</AppShell></LanguageProvider></body></html>;
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const locale = await requestLocale();
+  return <html lang={locale === "zh" ? "zh-CN" : "en"}><body><LanguageProvider key={locale} initialLocale={locale}><AppShell>{children}</AppShell></LanguageProvider></body></html>;
 }

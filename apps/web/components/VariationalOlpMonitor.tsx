@@ -1,11 +1,12 @@
 import { bi } from "@/lib/i18n";
 import { Localized } from "./Language";
-import { OlpMonitor } from "./OlpMonitor";
+import { OlpMonitor, type OlpOverviewInitialData } from "./OlpMonitor";
 import { PageHeading } from "./UI";
 
-export function VariationalOlpMonitor() {
+export function VariationalOlpMonitor({ initialData = null, initialError = null }: { initialData?: OlpOverviewInitialData | null; initialError?: string | null } = {}) {
   return <>
     <PageHeading
+      level={2}
       kicker="INDEPENDENT ON-CHAIN VERIFICATION"
       title={bi("链上核验数据", "On-chain Verification Data")}
       description={bi(
@@ -17,6 +18,6 @@ export function VariationalOlpMonitor() {
       <strong>SNAPSHOT TIMING</strong>
       <Localized zh="链上快照时间可能会导致数据有一定的偏差。" en="Differences in on-chain snapshot timing may cause minor data discrepancies." />
     </div>
-    <OlpMonitor />
+    <OlpMonitor initialData={initialData} initialError={initialError} />
   </>;
 }

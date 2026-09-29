@@ -1,10 +1,11 @@
 "use client";
 
-import Link from "next/link";
+import { LocalizedLink as Link } from "./LocalizedLink";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLanguage } from "./Language";
 import { EmptyState, StatusBadge } from "./UI";
 import { cachedApiFetch } from "@/lib/api-cache";
+import { useVisiblePolling } from "./useVisiblePolling";
 
 type ListingEvent = {
   id: string;
@@ -28,15 +29,19 @@ type ListingEvent = {
 
 type ListingMeta = {
   as_of: string | null;
+  retrieved_at?: string | null;
   monitoring_started_at?: string | null;
   validation_status: string;
+  data_mode: string;
+  sample_size: number;
+  na_reason?: string | null;
   calculation_version?: string;
   event_counts?: Record<string, number>;
   tracked_market_count?: number;
   notice: string;
 };
 
-type ListingPage = {
+export type ListingPage = {
   data: {
     items: ListingEvent[];
     page: { limit: number; next_cursor: string | null; has_more: boolean };
@@ -198,44 +203,41 @@ export function ListingTracker() {
   </>;
 }
 
-export function RecentListingEvents() {
+export function RecentListingEvents({ initialPage = null }: { initialPage?: ListingPage | null } = {}) {
   const { pick } = useLanguage();
-  const [rows, setRows] = useState<ListingEvent[]>([]);
+  const [rows, setRows] = useState<ListingEvent[]>(initialPage?.data.items ?? []);
+  const [hasLoaded, setHasLoaded] = useState(initialPage !== null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     const controller = new AbortController();
-    const load = async (background: boolean) => {
-      if (background) setRefreshing(true);
-      try {
-        const response = await cachedApiFetch(
-          `${API_BASE}/api/v1/listings?platform=Variational&limit=5`,
-          { signal: controller.signal },
-          // This compact view must use the same fresh ledger window as the full
-          // tracker. Cache Storage remains a failure fallback inside the helper.
-          { preferCache: false },
-        );
-        if (!response.ok) throw new Error(`API_${response.status}`);
-        const body = await response.json() as ListingPage;
-        setRows(body.data.items);
-        setFailed(false);
-      } catch (error: unknown) {
-        if (!(error instanceof DOMException && error.name === "AbortError")) setFailed(true);
-      } finally {
-        if (!controller.signal.aborted) setRefreshing(false);
-      }
-    };
-    void load(false);
-    const timer = window.setInterval(() => void load(true), 60_000);
-    return () => {
-      window.clearInterval(timer);
-      controller.abort();
-    };
+    setRefreshing(true);
+    try {
+      const response = await cachedApiFetch(
+        `${API_BASE}/api/v1/listings?platform=Variational&limit=5`,
+        { signal: controller.signal },
+        // This compact view must use the same fresh ledger window as the full
+        // tracker. Cache Storage remains a failure fallback inside the helper.
+        { preferCache: false },
+      );
+      if (!response.ok) throw new Error(`API_${response.status}`);
+      const body = await response.json() as ListingPage;
+      setRows(body.data.items);
+      setHasLoaded(true);
+      setFailed(false);
+    } catch (error: unknown) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) setFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
   }, []);
+  useVisiblePolling(load, initialPage !== null);
 
   if (failed && rows.length === 0) return <div className="event-list-empty">{pick("上市事件暂不可用", "Listing events unavailable")}</div>;
-  if (rows.length === 0) return <div className="event-list-empty">{pick("正在读取真实事件账本…", "Loading the live event ledger…")}</div>;
+  if (rows.length === 0) return <div className="event-list-empty">{hasLoaded
+    ? pick("暂无近期上市事件", "No recent listing events")
+    : pick("正在读取真实事件账本…", "Loading the live event ledger…")}</div>;
   return <>
     {failed && <div className="market-alert critical"><strong>REFRESH_FAILED</strong><span>{pick("保留最后一次成功的上市事件。", "Showing the last successful listing events.")}</span></div>}
     <div className="event-list">{rows.map((item) => <div key={item.id}>
@@ -248,6 +250,6 @@ export function RecentListingEvents() {
       </small>
       <StatusBadge tone={eventTone(item.event)}>{item.market_status}</StatusBadge>
     </div>)}</div>
-    <Link className="listing-home-link" href="/listings">{refreshing ? pick("正在同步事件…", "Syncing events…") : pick("查看完整上市追踪", "Open full listings tracker")} →</Link>
+    <Link className="listing-home-link" href="/dex/variational/listings">{refreshing ? pick("正在同步事件…", "Syncing events…") : pick("查看完整上市追踪", "Open full listings tracker")} →</Link>
   </>;
 }

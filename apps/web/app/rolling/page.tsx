@@ -1,8 +1,11 @@
 import { EmptyState, MetricCard, PageHeading, Panel, StatusBadge } from "@/components/UI";
 import { Localized } from "@/components/Language";
 import { bi } from "@/lib/i18n";
+import { localizedMetadata } from "@/lib/seo";
 
-export const metadata = { title: "Rolling 30D Research" };
+export function generateMetadata() {
+  return localizedMetadata({ path: "/rolling", zhTitle: "Rolling 30D 研究（演示）", enTitle: "Rolling 30D Research (Demo)", zhDescription: "尚未公开上线的 Rolling 30D 研究演示页。", enDescription: "An unpublished demonstration of the Rolling 30D research workflow.", noindex: true });
+}
 
 export default function RollingPage() {
   return <><PageHeading kicker="ROLLING RESEARCH" title="Rolling 30D" description={bi("每天建立一笔 30D 虚拟持仓；当前只有 TEST fixture，production 机会和正式分母均为零。", "Create one 30-day simulated position daily. Only TEST fixtures exist today; production opportunities and denominators remain zero.")} />

@@ -1,12 +1,13 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { LocalizedLink as Link } from "./LocalizedLink";
+import { useCallback, useRef, useState } from "react";
 import { useLanguage } from "./Language";
 import { MetricCard, Panel, StatusBadge } from "./UI";
 import { ProtocolTreasuryIncomeChart, type ProtocolVaultPoint } from "./ProtocolVaultChart";
 import { PlatformMetricCharts, type PlatformMetricPoint } from "./PlatformMetricCharts";
 import { cachedApiFetch } from "@/lib/api-cache";
+import { useVisiblePolling } from "./useVisiblePolling";
 
 type Market = {
   symbol: string;
@@ -34,9 +35,9 @@ type ApiMeta = {
   na_reason?: string | null;
 };
 
-type MarketPayload = { data: { items: Market[] }; meta: ApiMeta };
-type ExperimentPayload = { data: { items: Experiment[] }; meta: ApiMeta };
-type ListingPayload = {
+export type MarketPayload = { data: { items: Market[] }; meta: ApiMeta };
+export type ExperimentPayload = { data: { items: Experiment[] }; meta: ApiMeta };
+export type ListingPayload = {
   data: { items: unknown[] };
   meta: ApiMeta & { tracked_market_count?: number; event_counts?: Record<string, number> };
 };
@@ -73,9 +74,9 @@ type DataHealth = {
   long_hold_experiment?: { overall?: string };
 };
 
-type PlatformStatsPayload = { data: PlatformStats; meta: ApiMeta };
-type DataHealthPayload = { data: DataHealth; meta: ApiMeta };
-type ProtocolVaultPayload = {
+export type PlatformStatsPayload = { data: PlatformStats; meta: ApiMeta };
+export type DataHealthPayload = { data: DataHealth; meta: ApiMeta };
+export type ProtocolVaultPayload = {
   data: {
     latest: ProtocolVaultPoint | null;
     series: ProtocolVaultPoint[];
@@ -84,11 +85,11 @@ type ProtocolVaultPayload = {
   };
   meta: ApiMeta;
 };
-type PlatformHistoryPayload = {
+export type PlatformHistoryPayload = {
   data: { series: PlatformMetricPoint[]; window_days: number; update_schedule: string };
   meta: ApiMeta;
 };
-type OlpOverviewPayload = {
+export type OlpOverviewPayload = {
   data: {
     onchain_verified_tvl: string | null;
     tvl_difference_pct: string | null;
@@ -98,7 +99,7 @@ type OlpOverviewPayload = {
   meta: ApiMeta;
 };
 
-type Snapshot = {
+export type ResearchSnapshot = {
   markets: Market[];
   experiments: Experiment[];
   marketMeta: ApiMeta;
@@ -148,13 +149,21 @@ function utc(value: string | null | undefined) {
   return Number.isNaN(date.valueOf()) ? "N/A" : `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
-export function ResearchOverview({ showModules = true }: { showModules?: boolean } = {}) {
+export function ResearchOverview({
+  showModules = true,
+  initialSnapshot = null,
+  initialError = null,
+}: {
+  showModules?: boolean;
+  initialSnapshot?: ResearchSnapshot | null;
+  initialError?: string | null;
+} = {}) {
   const { pick } = useLanguage();
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [snapshot, setSnapshot] = useState<ResearchSnapshot | null>(initialSnapshot);
+  const [loading, setLoading] = useState(initialSnapshot === null);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const hasSnapshot = useRef(false);
+  const [error, setError] = useState<string | null>(initialError);
+  const hasSnapshot = useRef(initialSnapshot !== null);
 
   const load = useCallback(async (background = false) => {
     if (background) setRefreshing(true);
@@ -163,7 +172,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
       const [marketsResponse, experimentsResponse, listingsResponse, platformResponse, healthResponse, protocolVaultResponse, platformHistoryResponse, olpOverviewResponse] = await Promise.all([
         cachedApiFetch(`${API_BASE}/api/v1/markets?platform=Variational&instrument_type=SWAP&limit=100`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold?limit=50`, {}, { preferCache: !background }),
-        cachedApiFetch(`${API_BASE}/api/v1/listings?platform=Variational&limit=1`, {}, { preferCache: !background }),
+        cachedApiFetch(`${API_BASE}/api/v1/listings?platform=Variational&limit=5`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/platform-stats`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/data-health`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/protocol-vault?days=30`, {}, { preferCache: !background }),
@@ -210,14 +219,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
     }
   }, []);
 
-  useEffect(() => {
-    const initial = window.setTimeout(() => void load(false), 0);
-    const timer = window.setInterval(() => void load(true), 60_000);
-    return () => {
-      window.clearTimeout(initial);
-      window.clearInterval(timer);
-    };
-  }, [load]);
+  useVisiblePolling(() => load(hasSnapshot.current), initialSnapshot !== null);
 
   const markets = snapshot?.markets ?? [];
   const experiments = snapshot?.experiments ?? [];
@@ -233,10 +235,14 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
   const platformAsOf = snapshot?.platformMeta.as_of ?? snapshot?.platformMeta.retrieved_at;
   const platformLiveMeta = `LIVE · ${utc(platformAsOf)} · n=${snapshot?.platformMeta.sample_size ?? 0} · ${snapshot?.platformMeta.validation_status ?? "LOADING"}`;
   const alertCount = snapshot?.dataHealth.open_alerts?.length ?? 0;
+  const settlementPoolCount = snapshot?.olpOverview.total_pools;
+  const settlementPoolLabel = settlementPoolCount === undefined || settlementPoolCount === null
+    ? "N/A"
+    : String(settlementPoolCount);
 
   const modules = [
     {
-      href: "/markets?view=assets",
+      href: "/dex/variational/markets?view=assets",
       code: "MK",
       title: pick("市场观测", "Market Observatory"),
       value: snapshot ? pick(`${snapshot.trackedMarkets} 个市场`, `${snapshot.trackedMarkets} markets`) : "N/A",
@@ -254,7 +260,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
       tone: "good" as const,
     },
     {
-      href: "/listings",
+      href: "/dex/variational/listings",
       code: "LS",
       title: pick("上市追踪", "Listing Tracker"),
       value: snapshot ? pick(`${snapshot.newListings} 个新增`, `${snapshot.newListings} new`) : "N/A",
@@ -267,7 +273,7 @@ export function ResearchOverview({ showModules = true }: { showModules?: boolean
       code: "OC",
       title: pick("链上核验", "On-chain Verification"),
       value: compactUsd(snapshot?.olpOverview.onchain_verified_tvl),
-      detail: snapshot ? pick(`${snapshot.olpOverview.total_pools} 个 Settlement Pools · TVL 差异 ${snapshot.olpOverview.tvl_difference_pct ?? "N/A"}%`, `${snapshot.olpOverview.total_pools} Settlement Pools · TVL difference ${snapshot.olpOverview.tvl_difference_pct ?? "N/A"}%`) : pick("等待链上数据", "Awaiting on-chain data"),
+      detail: snapshot ? pick(`${settlementPoolLabel} 个 Settlement Pools · TVL 差异 ${snapshot.olpOverview.tvl_difference_pct ?? "N/A"}%`, `${settlementPoolLabel} Settlement Pools · TVL difference ${snapshot.olpOverview.tvl_difference_pct ?? "N/A"}%`) : pick("等待链上数据", "Awaiting on-chain data"),
       status: snapshot?.olpOverview.publication_status ?? "LOADING",
       tone: snapshot?.olpOverview.publication_status === "READY_FOR_TEST_PUBLICATION" ? "good" as const : "warning" as const,
     },

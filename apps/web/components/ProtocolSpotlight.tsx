@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import { LocalizedLink as Link } from "./LocalizedLink";
 import { useState } from "react";
 import { dexes, type CapturePlatform, type DexId } from "@/lib/dex";
 import { formatDecimal } from "@/lib/formatDecimal";

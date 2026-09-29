@@ -28,6 +28,7 @@ https://{$CARRYSCOPE_DOMAIN} {
 
   @api path /api/* /health/* /docs* /openapi.json
   handle @api {
+    header X-Robots-Tag "noindex, nofollow"
     reverse_proxy api:8000
   }
 

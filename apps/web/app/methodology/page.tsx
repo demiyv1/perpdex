@@ -2,12 +2,17 @@ import { methodology } from "@/lib/demo";
 import { PageHeading } from "@/components/UI";
 import { bi } from "@/lib/i18n";
 import { ProtocolMethodologyTabs } from "@/components/ProtocolMethodologyTabs";
+import { breadcrumbSchema, localizedMetadata, requestLocale } from "@/lib/seo";
 
-export const metadata = {
-  title: "指标与研究方法",
-  description: "查看各协议数据来源、UTC 日界、计算公式、验证状态、留存窗口与停止规则。",
-  alternates: { canonical: "/methodology" },
-};
+export function generateMetadata() {
+  return localizedMetadata({
+    path: "/methodology",
+    zhTitle: "Perp DEX 指标、数据来源与研究方法",
+    enTitle: "Perp DEX Metrics, Data Sources and Methodology",
+    zhDescription: "查看资金费率、OI、价值捕获、链上核验和长期成本实验的数据来源、UTC 日界、公式、验证状态与停止规则。",
+    enDescription: "Sources, UTC boundaries, formulas, validation states and fail-closed rules for funding, OI, value capture, on-chain verification and cost studies.",
+  });
+}
 
 const methodEnglish = [
   { title: "Listing Discovery Semantics", body: "perpdex.io records listing discovery prospectively from the production monitoring baseline. BASELINE_OBSERVED means a market already existed when monitoring began; a first-seen event means it first appeared in a later complete market set. Neither is an official exchange listing timestamp. FIRST_VALID_TRADABLE requires a mark and a public two-sided quote no older than 600 seconds. NO_LONGER_OBSERVED requires absence from three consecutive complete discovery snapshots, preventing a single collection failure from being reported as a delisting." },
@@ -29,8 +34,13 @@ const methodEnglish = [
   { title: "Research-use Boundary and Corrections", body: "perpdex.io is for independent research and information only, not investment, trading, legal, tax or accounting advice. An official-source label identifies provenance and does not imply endorsement of perpdex.io calculations. Data may be delayed, missing or corrected, and material decisions require independent verification. Data, address-label or methodology issues can be reported with public evidence through Telegram @demiyv1 or X @0xkuncai." },
 ];
 
-export default function MethodologyPage() {
-  return <><PageHeading kicker="RESEARCH METHOD · 2026-09-27" title={bi("指标与方法", "Metrics & Methodology")} description={bi("按协议说明数据来源、UTC 日界、价值捕获口径、留存窗口与无法验证时的停止规则。", "Protocol-specific sources, UTC boundaries, value-capture definitions, retention windows and fail-closed rules.")} />
+export default async function MethodologyPage() {
+  const locale = await requestLocale();
+  const breadcrumbs = breadcrumbSchema([
+    { name: locale === "zh" ? "协议总览" : "Overview", path: "/" },
+    { name: locale === "zh" ? "指标与方法" : "Metrics & Methodology", path: "/methodology" },
+  ], locale);
+  return <><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }} /><PageHeading kicker="RESEARCH METHOD · 2026-09-27" title={bi("指标与方法", "Metrics & Methodology")} description={bi("按协议说明数据来源、UTC 日界、价值捕获口径、留存窗口与无法验证时的停止规则。", "Protocol-specific sources, UTC boundaries, value-capture definitions, retention windows and fail-closed rules.")} />
     <ProtocolMethodologyTabs variationalZh={methodology} variationalEn={methodEnglish} />
   </>;
 }

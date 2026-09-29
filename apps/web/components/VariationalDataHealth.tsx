@@ -6,6 +6,7 @@ import { PageHeading } from "./UI";
 export function VariationalDataHealth() {
   return <>
     <PageHeading
+      level={2}
       kicker="DATA OPERATIONS"
       title={bi("Data Health 与 Audit", "Data Health & Audit")}
       description={bi(

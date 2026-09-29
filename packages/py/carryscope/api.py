@@ -23,7 +23,6 @@ from .long_hold import EXPERIMENT_VERSION, TRADE_XYZ_MAPPINGS, cost_events_csv
 from .market_data import assets_from_snapshot, markets_from_snapshot, snapshot_meta
 from .olp_monitor import CALCULATION_VERSION as OLP_CALCULATION_VERSION
 from .olp_monitor import OLPReader
-from .olp_vault import ArbitrumOLPVaultProvider
 from .providers import ProviderSnapshot, ProviderUnavailable, VariationalPublicProvider
 from .repository import DatabaseRepository, paginate, repository_for
 from .security import redact
@@ -35,11 +34,13 @@ repository = repository_for(settings)
 # Test-only injection seam. Production API reads the canonical PostgreSQL snapshot and
 # never contacts Variational directly.
 live_market_provider: VariationalPublicProvider | None = None
-olp_vault_provider = ArbitrumOLPVaultProvider(settings) if settings.data_mode == "live" else None
 app = FastAPI(
-    title="CarryScope Public Read-Only API",
+    title="perpdex.io Public Read-Only API",
     version="0.1.0",
-    description="Fixture-first research API. Production launch remains blocked until live evidence passes.",
+    description=(
+        "Public read-only API for perpetual DEX market data, research, value capture "
+        "and independent on-chain verification."
+    ),
 )
 
 
@@ -54,6 +55,29 @@ def _olp_reader() -> OLPReader | None:
         if isinstance(repository, DatabaseRepository)
         else None
     )
+
+
+def _persisted_olp_vault_snapshot() -> dict[str, Any] | None:
+    reader = _olp_reader()
+    if reader is None:
+        return None
+    snapshot = reader.latest_wallet_balance(settings.olp_vault_address)
+    if snapshot is None:
+        return None
+    retrieved_at = snapshot["retrieved_at"]
+    if retrieved_at.tzinfo is None:
+        retrieved_at = retrieved_at.replace(tzinfo=UTC)
+    age_seconds = max(0.0, (datetime.now(UTC) - retrieved_at).total_seconds())
+    if age_seconds > settings.olp_vault_stale_max_seconds:
+        return None
+    snapshot["retrieved_at"] = retrieved_at
+    snapshot["cache_status"] = (
+        "FRESH" if age_seconds <= settings.olp_vault_cache_seconds else "STALE"
+    )
+    snapshot["stale_reason"] = (
+        None if snapshot["cache_status"] == "FRESH" else "OLP_VAULT_SNAPSHOT_STALE"
+    )
+    return snapshot
 
 
 def _olp_meta(data: Any, *, sample_size: int = 0) -> dict[str, Any]:
@@ -374,7 +398,7 @@ def platform_stats() -> JSONResponse:
                 "olp_usdc_contract": settings.olp_usdc_contract.lower(),
                 "olp_vault_block_number": None,
                 "olp_vault_retrieved_at": None,
-                "olp_vault_source": "ARBITRUM_RPC_ETH_CALL",
+                "olp_vault_source": "ARBITRUM_RPC_PERSISTED_SNAPSHOT",
                 "olp_vault_data_status": "NOT_TESTED",
                 "olp_vault_na_reason": "FIXTURE_MODE",
             },
@@ -392,22 +416,15 @@ def platform_stats() -> JSONResponse:
     )
     reported_total_open_interest = snapshot.stats.open_interest
     residual_counterparty_open_interest = reported_total_open_interest - user_open_interest
-    vault_snapshot = None
-    vault_na_reason = None
-    if olp_vault_provider is None:
-        vault_na_reason = "OLP_VAULT_PROVIDER_UNAVAILABLE"
-    else:
-        try:
-            vault_snapshot = olp_vault_provider.snapshot()
-        except ProviderUnavailable as error:
-            vault_na_reason = str(error)
+    vault_snapshot = _persisted_olp_vault_snapshot()
+    vault_na_reason = None if vault_snapshot is not None else "OLP_VAULT_SNAPSHOT_UNAVAILABLE"
     meta = snapshot_meta(snapshot, len(snapshot.stats.listings))
     meta.update(
         {
             "calculation_version": "variational-platform-stats-v2",
             "olp_vault_validation_status": (
                 "PASS"
-                if vault_snapshot is not None and vault_snapshot.cache_status == "FRESH"
+                if vault_snapshot is not None and vault_snapshot["cache_status"] == "FRESH"
                 else "PARTIAL"
                 if vault_snapshot is not None
                 else "NOT_TESTED"
@@ -436,7 +453,7 @@ def platform_stats() -> JSONResponse:
             "olp_capacity_status": "NOT_AVAILABLE",
             "olp_capacity_na_reason": "OFFICIAL_PUBLIC_API_FIELD_UNAVAILABLE",
             "olp_vault_balance_usdc": (
-                str(vault_snapshot.balance_usdc) if vault_snapshot is not None else None
+                str(vault_snapshot["balance_usdc"]) if vault_snapshot is not None else None
             ),
             "olp_vault_balance_label": "Arbitrum OLP金库余额（不包含正在对冲部分）",
             "olp_vault_balance_scope": "ONCHAIN_WALLET_USDC_ONLY",
@@ -444,19 +461,19 @@ def platform_stats() -> JSONResponse:
             "olp_vault_address": settings.olp_vault_address.lower(),
             "olp_usdc_contract": settings.olp_usdc_contract.lower(),
             "olp_vault_block_number": (
-                vault_snapshot.block_number if vault_snapshot is not None else None
+                vault_snapshot["block_number"] if vault_snapshot is not None else None
             ),
             "olp_vault_retrieved_at": (
-                vault_snapshot.retrieved_at.isoformat().replace("+00:00", "Z")
+                vault_snapshot["retrieved_at"].isoformat().replace("+00:00", "Z")
                 if vault_snapshot is not None
                 else None
             ),
-            "olp_vault_source": "ARBITRUM_RPC_ETH_CALL",
+            "olp_vault_source": "ARBITRUM_RPC_PERSISTED_SNAPSHOT",
             "olp_vault_data_status": (
-                vault_snapshot.cache_status if vault_snapshot is not None else "UNAVAILABLE"
+                vault_snapshot["cache_status"] if vault_snapshot is not None else "UNAVAILABLE"
             ),
             "olp_vault_na_reason": (
-                vault_snapshot.stale_reason if vault_snapshot is not None else vault_na_reason
+                vault_snapshot["stale_reason"] if vault_snapshot is not None else vault_na_reason
             ),
         },
         sample_size=len(snapshot.stats.listings),
@@ -963,7 +980,7 @@ def long_hold_cost_events_download(experiment_id: str) -> PlainTextResponse:
         content,
         media_type="text/csv; charset=utf-8",
         headers={
-            "Content-Disposition": f'attachment; filename="carryscope-{experiment_id}-cost-events.csv"',
+            "Content-Disposition": f'attachment; filename="perpdex-{experiment_id}-cost-events.csv"',
             "Cache-Control": "public, max-age=60",
         },
     )
@@ -1034,7 +1051,7 @@ def listings(
                 "validation_status": "PARTIAL",
                 "sample_size": len(records),
                 "na_reason": "OFFICIAL_LISTING_TIME_UNAVAILABLE",
-                "notice": ("CarryScope 自监测起点记录的市场变化；首次发现时间不等同于官方上市时间"),
+                "notice": ("perpdex.io 自监测起点记录的市场变化；首次发现时间不等同于官方上市时间"),
                 "monitoring_started_at": min(coverage_values) if coverage_values else None,
                 "event_counts": event_counts,
                 "tracked_market_count": len(
@@ -1321,7 +1338,7 @@ def olp_anomalies(cursor: str | None = None, limit: int = Query(50, ge=1, le=100
 
 @api_get("/api/v1/olp/methodology", tags=["olp"])
 def olp_methodology() -> JSONResponse:
-    return api_response({"version": OLP_CALCULATION_VERSION, "data_scope": "OLP_CORE_LEDGER" if settings.olp_data_scope == "core" else "FULL_SETTLEMENT", "event_retention": {"database_rows": settings.olp_core_event_retention_rows, "public_search_rows": settings.olp_core_event_public_rows, "scope": "LATEST_COMBINED_POOL_CREATED_AND_OLP_TRANSFER_EVENTS"}, "retained_chain_data": ["PoolCreated registry", "latest bounded PoolCreated and OLPToPoolTransfer event ledger", "Pool to Core OLP USDC returns", "retained-event reconciliation evidence", "current wallet and pool balances", "aggregate metric history", "verified compressed cold archives"], "excluded_chain_data": ["core-ledger event rows older than the configured 100,000-row rolling window", "DepositedAtomic", "BatchDepositedAtomic", "ordinary Deposited and Withdrawn", "OtherPartyAdded event history", "counterparty receipt-flow history", "per-pool balance change history after aggregate-only retention activation"], "source_classes": {"ONCHAIN_VERIFIED": "Direct Arbitrum balances, confirmed OLP events and native USDC transfers.", "OFFICIAL_API": "Variational public metadata statistics.", "DERIVED": "Deterministic CarryScope calculation from verified chain or official API inputs.", "EXPERIMENTAL": "Research context that cannot yet be independently and completely verified."}, "formulas": {"verified_tvl": "settlement_pool_tvl", "core_olp_vault": "reported_separately_and_excluded_from_verified_tvl", "net_pool_deployment": "core_olp_to_pools - pools_to_core_olp", "net_user_exposure": "long_oi - short_oi", "implied_olp_exposure": "short_oi - long_oi", "gross_implied_olp_exposure": "sum(abs(long_oi - short_oi))"}, "address_and_position_visibility": {"counterparty_address_basis": "PoolCreated.otherAddresses", "confirmed_user_eoa": False, "instrument_side_quantity_visible_onchain": False, "required_for_position_resolution": "authorized Quote/RFQ UUID-to-market data"}, "prohibited_inferences": ["A Pool counterparty address is not a confirmed user EOA.", "Public chain events do not currently reveal a verifiable instrument, side, quantity or entry price for a user.", "Pool balance is not OLP equity.", "Implied OLP exposure is not an observed external hedge position.", "Hedging wallet balance is not hedge notional.", "Vault divided by exposure is not a solvency ratio."]}, sample_size=0, cache_seconds=3600)
+    return api_response({"version": OLP_CALCULATION_VERSION, "data_scope": "OLP_CORE_LEDGER" if settings.olp_data_scope == "core" else "FULL_SETTLEMENT", "event_retention": {"database_rows": settings.olp_core_event_retention_rows, "public_search_rows": settings.olp_core_event_public_rows, "scope": "LATEST_COMBINED_POOL_CREATED_AND_OLP_TRANSFER_EVENTS"}, "retained_chain_data": ["PoolCreated registry", "latest bounded PoolCreated and OLPToPoolTransfer event ledger", "Pool to Core OLP USDC returns", "retained-event reconciliation evidence", "current wallet and pool balances", "aggregate metric history", "verified compressed cold archives"], "excluded_chain_data": ["core-ledger event rows older than the configured 100,000-row rolling window", "DepositedAtomic", "BatchDepositedAtomic", "ordinary Deposited and Withdrawn", "OtherPartyAdded event history", "counterparty receipt-flow history", "per-pool balance change history after aggregate-only retention activation"], "source_classes": {"ONCHAIN_VERIFIED": "Direct Arbitrum balances, confirmed OLP events and native USDC transfers.", "OFFICIAL_API": "Variational public metadata statistics.", "DERIVED": "Deterministic perpdex.io calculation from verified chain or official API inputs.", "EXPERIMENTAL": "Research context that cannot yet be independently and completely verified."}, "formulas": {"verified_tvl": "settlement_pool_tvl", "core_olp_vault": "reported_separately_and_excluded_from_verified_tvl", "net_pool_deployment": "core_olp_to_pools - pools_to_core_olp", "net_user_exposure": "long_oi - short_oi", "implied_olp_exposure": "short_oi - long_oi", "gross_implied_olp_exposure": "sum(abs(long_oi - short_oi))"}, "address_and_position_visibility": {"counterparty_address_basis": "PoolCreated.otherAddresses", "confirmed_user_eoa": False, "instrument_side_quantity_visible_onchain": False, "required_for_position_resolution": "authorized Quote/RFQ UUID-to-market data"}, "prohibited_inferences": ["A Pool counterparty address is not a confirmed user EOA.", "Public chain events do not currently reveal a verifiable instrument, side, quantity or entry price for a user.", "Pool balance is not OLP equity.", "Implied OLP exposure is not an observed external hedge position.", "Hedging wallet balance is not hedge notional.", "Vault divided by exposure is not a solvency ratio."]}, sample_size=0, cache_seconds=3600)
 
 
 @api_get("/api/v1/data-health", tags=["operations"])
@@ -1385,7 +1402,7 @@ def data_health() -> JSONResponse:
 def methodology() -> JSONResponse:
     return api_response(
         {
-            "title": "CarryScope 数据方法论",
+            "title": "perpdex.io 数据方法论",
             "olp_vault_balance": {
                 "chain": "arbitrum",
                 "wallet_address": settings.olp_vault_address.lower(),
@@ -1411,7 +1428,7 @@ def methodology() -> JSONResponse:
                 "liquidation_policy": "反事实永不清算；负权益不代表真实可执行仓位",
                 "scope": "融资、执行、手续费及有机器可读证据的 cash adjustment",
             },
-            "independence": "CarryScope 是独立研究项目，与 Variational 或 Hyperliquid 无隶属关系",
+            "independence": "perpdex.io 是独立研究项目，与 Variational 或 Hyperliquid 无隶属关系",
             "limitations": [
                 "fixture-only" if settings.data_mode == "fixture" else "live validation incomplete",
                 "live provider NOT_TESTED",

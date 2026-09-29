@@ -28,7 +28,7 @@ const protocolMethods: Record<Exclude<ProtocolId, "variational">, LocalMethod[]>
 };
 
 export function ProtocolMethodologyTabs({ variationalZh, variationalEn }: { variationalZh: Method[]; variationalEn: Method[] }) {
-  const { pick } = useLanguage();
+  const { locale, pick } = useLanguage();
   const [active, setActive] = useState<ProtocolId>("variational");
   const protocols: Array<{ id: ProtocolId; label: string }> = [
     { id:"variational", label:"Variational" }, { id:"hyperliquid", label:"Hyperliquid" },
@@ -44,7 +44,11 @@ export function ProtocolMethodologyTabs({ variationalZh, variationalEn }: { vari
     <section id={`methodology-${active}`} role="tabpanel" aria-label={protocols.find(item => item.id === active)?.label}>
       <div className="method-layout">
         <aside className="method-nav">{methods.map((item,index) => <a key={item.zh} href={`#method-${active}-${index}`}>{String(index + 1).padStart(2,"0")} · {pick(item.zh,item.en)}</a>)}</aside>
-        <div className="method-content">{methods.map((item,index) => <Panel key={item.zh} title={pick(item.zh,item.en)} sub={`${protocols.find(protocol => protocol.id === active)?.label.toUpperCase()} · METHOD ${String(index + 1).padStart(2,"0")}`}><div id={`method-${active}-${index}`} className="method-copy"><p>{pick(item.bodyZh,item.bodyEn)}</p>{item.formula && <code className="method-formula">{item.formula}</code>}{item.sources && <div className="method-sources">{item.sources.map(source => <a key={source.href} href={source.href} target="_blank" rel="noreferrer">{source.label} ↗</a>)}</div>}</div>{item.tags.length > 0 && <div className="schema-row">{item.tags.map(tag => <StatusBadge key={tag}>{tag}</StatusBadge>)}</div>}</Panel>)}</div>
+        <div className="method-content">{methods.map((item,index) => <Panel key={item.zh} title={pick(item.zh,item.en)} sub={`${protocols.find(protocol => protocol.id === active)?.label.toUpperCase()} · METHOD ${String(index + 1).padStart(2,"0")}`}><div id={`method-${active}-${index}`} className="method-copy"><p>{pick(item.bodyZh,item.bodyEn)}</p>{item.formula && <code className="method-formula">{item.formula}</code>}{item.sources && <div className="method-sources">{item.sources.map(source => {
+          const href = locale === "en" && source.href.startsWith("/") ? `/en${source.href}` : source.href;
+          const external = !source.href.startsWith("/");
+          return <a key={source.href} href={href} target={external ? "_blank" : undefined} rel={external ? "noreferrer" : undefined}>{source.label} ↗</a>;
+        })}</div>}</div>{item.tags.length > 0 && <div className="schema-row">{item.tags.map(tag => <StatusBadge key={tag}>{tag}</StatusBadge>)}</div>}</Panel>)}</div>
       </div>
     </section>
   </>;

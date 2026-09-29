@@ -1,7 +1,7 @@
-import { redirect } from "next/navigation";
+import { permanentRedirect } from "next/navigation";
+import { localizedPath, requestLocale } from "@/lib/seo";
 
-export const metadata = { title: "On-chain Verification Data" };
-
-export default function OlpPage() {
-  redirect("/dex/variational/olp");
+export default async function OlpPage() {
+  const locale = await requestLocale();
+  permanentRedirect(localizedPath("/dex/variational/olp", locale));
 }

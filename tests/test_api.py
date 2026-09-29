@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 import carryscope.api as api_module
 from carryscope.api import app
 from carryscope.config import Settings
-from carryscope.olp_vault import OLPVaultSnapshot
 from carryscope.providers import VariationalPublicProvider
 
 client = TestClient(app)
@@ -191,18 +190,19 @@ def test_live_market_routes_support_aggregate_and_strict_swap_views(
     monkeypatch.setattr(api_module, "settings", settings)
     monkeypatch.setattr(api_module, "live_market_provider", provider)
 
-    class VaultProvider:
-        def snapshot(self) -> OLPVaultSnapshot:
-            return OLPVaultSnapshot(
-                balance_usdc=Decimal("12223955.135637"),
-                block_number=506_098_837,
-                retrieved_at=datetime(2026, 9, 12, 0, 16, tzinfo=UTC),
-                wallet_address="0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd",
-                token_address="0xaf88d065e77c8cc2239327c5edb3a432268e5831",
-                token_decimals=6,
-            )
-
-    monkeypatch.setattr(api_module, "olp_vault_provider", VaultProvider())
+    monkeypatch.setattr(
+        api_module,
+        "_persisted_olp_vault_snapshot",
+        lambda: {
+            "balance_usdc": Decimal("12223955.135637"),
+            "block_number": 506_098_837,
+            "retrieved_at": datetime(2026, 9, 12, 0, 16, tzinfo=UTC),
+            "wallet_address": "0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd",
+            "source": "ARBITRUM_RPC_PERSISTED_SNAPSHOT",
+            "cache_status": "FRESH",
+            "stale_reason": None,
+        },
+    )
 
     platform_response = client.get("/api/v1/platform-stats")
     assert platform_response.status_code == 200
@@ -219,6 +219,7 @@ def test_live_market_routes_support_aggregate_and_strict_swap_views(
     assert platform["olp_vault_balance_label"] == "Arbitrum OLP金库余额（不包含正在对冲部分）"
     assert platform["olp_vault_block_number"] == 506_098_837
     assert platform["olp_vault_data_status"] == "FRESH"
+    assert platform["olp_vault_source"] == "ARBITRUM_RPC_PERSISTED_SNAPSHOT"
 
     assets_response = client.get(
         "/api/v1/assets",
