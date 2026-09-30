@@ -12,6 +12,7 @@ import { LocalizedLink as Link } from "./LocalizedLink";
 const nav = [
   { href: "/buybacks", zh: "价值捕获", en: "Value Capture", mark: "购", disabled: false },
   { href: "/experiments/long-hold", zh: "长期成本对照", en: "Long-Hold Study", mark: "验", disabled: false },
+  { href: "/research", zh: "独立研究", en: "Research", mark: "研", disabled: false },
   { href: "/methodology", zh: "指标与方法", en: "Methodology", mark: "法", disabled: false },
 ];
 
@@ -21,6 +22,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const logicalPath = pathname.replace(/^\/en(?=\/|$)/, "") || "/";
   const legalRoutes = ["/about", "/disclaimer", "/privacy", "/terms", "/data-corrections", "/partners"];
   const legalPage = legalRoutes.includes(logicalPath);
+  const researchPage = logicalPath === "/research" || logicalPath.startsWith("/research/") || logicalPath.startsWith("/author/");
+  const editorialPage = legalPage || researchPage;
   const dexPage = logicalPath.startsWith("/dex/");
   const dex = dexes.find(item => logicalPath.startsWith(`/dex/${item.id}`));
   const buybacksIsCurrent = logicalPath === "/buybacks";
@@ -32,8 +35,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const healthIsLive = logicalPath === "/data-health";
   const methodologyIsCurrent = logicalPath === "/methodology";
   const livePage = dexPage || buybacksIsCurrent || overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
-  const pageMode = legalPage ? pick("法律与数据治理", "Legal & data governance") : dexPage ? pick("DEX 独立板块", "DEX workspace") : buybacksIsCurrent ? pick("每日价值捕获", "Daily value capture") : overviewIsLive ? pick("每日总览", "Daily overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
-  const pageStamp = legalPage ? "LEGAL v1.0" : overviewIsLive ? pick("滚动 90 天", "Rolling 90 days") : dexPage ? pick("UTC · 按指标更新", "UTC · per-metric cadence") : buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-27" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
+  const pageMode = researchPage ? pick("独立研究", "Independent research") : legalPage ? pick("法律与数据治理", "Legal & data governance") : dexPage ? pick("DEX 独立板块", "DEX workspace") : buybacksIsCurrent ? pick("每日价值捕获", "Daily value capture") : overviewIsLive ? pick("每日总览", "Daily overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
+  const pageStamp = researchPage ? "STATIC · EDITORIAL" : legalPage ? "LEGAL v1.0" : overviewIsLive ? pick("滚动 90 天", "Rolling 90 days") : dexPage ? pick("UTC · 按指标更新", "UTC · per-metric cadence") : buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-27" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
   const bannerTitle = dexPage ? `${dex?.name ?? "DEX"} · ${pick("独立数据工作区", "data workspace")}` : buybacksIsCurrent ? pick("回购与协议金库", "Buybacks & protocol treasury") : overviewIsLive
     ? pick("研究总览已接入", "Research overview connected")
     : marketsIsLive
@@ -85,7 +88,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="product-nav-label">{pick("研究与数据", "RESEARCH & DATA")}</span>
           {nav.map(({href,zh,en,mark,disabled}) => disabled
             ? <span key={href} className="product-nav-disabled" aria-disabled="true"><NavIcon mark={mark} /><span>{pick(zh,en)}</span><small>{pick("（待支持）", "(Pending)")}</small></span>
-            : <Link key={href} href={href} aria-current={logicalPath.startsWith(href) ? "page" : undefined}><NavIcon mark={mark} /><span>{pick(zh,en)}</span></Link>)}
+            : <Link key={href} href={href} aria-current={(href === "/research" ? researchPage : logicalPath.startsWith(href)) ? "page" : undefined}><NavIcon mark={mark} /><span>{pick(zh,en)}</span></Link>)}
           <a className="product-community-link" href="https://t.me/+Lx7UQM3AoRBkNjA1" target="_blank" rel="noopener noreferrer"><NavIcon mark="群" /><span>{pick("加入社区讨论", "Join Community")}</span><small>Telegram ↗</small></a>
         </nav>
         <div className="product-sidebar-foot"><span>UTC / DAILY SNAPSHOTS</span><p>{pick("独立数据研究", "Independent research")}</p></div>
@@ -93,7 +96,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main className="workspace">
         <header className="product-topbar" data-nosnippet=""><div><span>Workspace</span><span>/</span><strong>{dex?.name ?? pageMode}</strong></div><div><span className="topbar-cadence">{pageStamp}</span><LanguageToggle /></div></header>
         <div className="product-body">
-        {!overviewIsLive && !dexPage && !legalPage && statusDisclosure}
+        {!overviewIsLive && !dexPage && !editorialPage && statusDisclosure}
         <div className="page-content">{children}</div>
         {dexPage && statusDisclosure}
         <footer className="site-footer" data-nosnippet="">

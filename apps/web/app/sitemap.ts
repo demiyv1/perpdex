@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { hasActivePartnerLinks } from "@/lib/partner-links";
 import { localizedPath } from "@/lib/seo";
+import { getResearchArticles } from "@/lib/research";
 
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://perpdex.io").replace(/\/$/, "");
 
@@ -22,6 +23,8 @@ const routes = [
   "/dex/lighter",
   "/experiments/long-hold",
   "/methodology",
+  "/research",
+  "/author/0xkuncai",
   "/disclaimer",
   "/privacy",
   "/terms",
@@ -54,7 +57,7 @@ function utcDayStart(): Date {
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const liveLastModified = utcDayStart();
-  return routes.flatMap(path => (["zh", "en"] as const).map(locale => ({
+  const staticRoutes = routes.flatMap(path => (["zh", "en"] as const).map(locale => ({
     url: `${siteUrl}${localizedPath(path, locale)}`,
     lastModified: liveRoutes.has(path) ? liveLastModified : staticLastModified,
     alternates: {
@@ -65,4 +68,15 @@ export default function sitemap(): MetadataRoute.Sitemap {
       },
     },
   })));
+  const articles = getResearchArticles().map(article => ({
+    url: `${siteUrl}/research/${article.slug}`,
+    lastModified: new Date(`${article.updated}T00:00:00.000Z`),
+    alternates: {
+      languages: {
+        "zh-CN": `${siteUrl}/research/${article.slug}`,
+        "x-default": `${siteUrl}/research/${article.slug}`,
+      },
+    },
+  }));
+  return [...staticRoutes, ...articles];
 }

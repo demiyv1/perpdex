@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./dex.css";
+import "./research.css";
 import { AppShell } from "@/components/AppShell";
 import { LanguageProvider } from "@/components/Language";
 import { requestLocale, socialPreviewImage } from "@/lib/seo";
