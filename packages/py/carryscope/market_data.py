@@ -12,6 +12,8 @@ from .providers import (
 from .trading_hours import SwapSchedule, evaluate_trading_status
 
 QUOTE_FRESHNESS_SECONDS = 600
+INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD = Decimal("100000")
+INDICATIVE_EXECUTION_CALCULATION_VERSION = "variational-indicative-execution-v1"
 
 
 def _decimal(value: Decimal | None) -> str | None:
@@ -28,6 +30,64 @@ def _quote(value: Any) -> dict[str, str] | None:
     if value is None:
         return None
     return {"bid": str(value.bid), "ask": str(value.ask)}
+
+
+def _positive_decimal(value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        result = Decimal(str(value))
+    except (ArithmeticError, ValueError):
+        return None
+    return result if result.is_finite() and result > 0 else None
+
+
+def _quote_impact(amount_usd: Decimal, bps: Decimal) -> dict[str, str]:
+    kind = "COST" if amount_usd > 0 else "IMPROVEMENT" if amount_usd < 0 else "NEUTRAL"
+    return {
+        "kind": kind,
+        "amount_usd": str(abs(amount_usd)),
+        "bps": str(abs(bps)),
+    }
+
+
+def indicative_execution_metrics_100k(
+    mark_value: Any,
+    bid_value: Any,
+    ask_value: Any,
+) -> dict[str, Any] | None:
+    """Calculate server-authoritative price impact for the public 100K indicative RFQ.
+
+    The quote remains indicative rather than an executable fill. A price better than mark is
+    represented as ``IMPROVEMENT`` instead of a negative cost.
+    """
+    mark = _positive_decimal(mark_value)
+    bid = _positive_decimal(bid_value)
+    ask = _positive_decimal(ask_value)
+    if mark is None or bid is None or ask is None or ask < bid:
+        return None
+
+    notional = INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD
+    long_delta = ask - mark
+    short_delta = mark - bid
+    spread = ask - bid
+    return {
+        "reference_notional_usd": str(notional),
+        "long_entry": _quote_impact(
+            long_delta * (notional / ask),
+            (long_delta / mark) * Decimal("10000"),
+        ),
+        "short_entry": _quote_impact(
+            short_delta * (notional / bid),
+            (short_delta / mark) * Decimal("10000"),
+        ),
+        "immediate_round_trip": _quote_impact(
+            spread * (notional / ask),
+            (spread / mark) * Decimal("10000"),
+        ),
+        "price_basis": "MARK_AND_SIZE_100K_INDICATIVE_RFQ",
+        "calculation_version": INDICATIVE_EXECUTION_CALCULATION_VERSION,
+    }
 
 
 def quote_status(listing: VariationalListing, now: datetime) -> tuple[str, str | None]:

@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -8,7 +9,11 @@ import pytest
 from pydantic import ValidationError
 
 from carryscope.config import Settings
-from carryscope.market_data import assets_from_snapshot, markets_from_snapshot
+from carryscope.market_data import (
+    assets_from_snapshot,
+    indicative_execution_metrics_100k,
+    markets_from_snapshot,
+)
 from carryscope.providers import (
     ProviderUnavailable,
     VariationalPublicProvider,
@@ -87,6 +92,28 @@ def test_market_projection_preserves_missing_quote_and_ambiguous_funding() -> No
     assert balanced["net_open_interest_ratio"] is None
     assert len([item for item in markets if item["instrument_type"] == "SWAP"]) == 1
     assert len(assets_from_snapshot(snapshot, now)) == 4
+
+
+def test_backend_calculates_100k_indicative_execution_metrics_with_decimal() -> None:
+    result = indicative_execution_metrics_100k("100", "99", "101")
+    assert result is not None
+    assert result["reference_notional_usd"] == "100000"
+    assert result["long_entry"]["kind"] == "COST"
+    assert Decimal(result["long_entry"]["amount_usd"]) == Decimal("100000") / Decimal("101")
+    assert result["short_entry"]["kind"] == "COST"
+    assert Decimal(result["short_entry"]["amount_usd"]) == Decimal("100000") / Decimal("99")
+    assert result["immediate_round_trip"]["kind"] == "COST"
+    assert Decimal(result["immediate_round_trip"]["bps"]) == Decimal("200")
+    assert result["calculation_version"] == "variational-indicative-execution-v1"
+
+
+def test_backend_labels_price_improvement_and_rejects_invalid_quotes() -> None:
+    result = indicative_execution_metrics_100k("100", "98", "99")
+    assert result is not None
+    assert result["long_entry"]["kind"] == "IMPROVEMENT"
+    assert result["short_entry"]["kind"] == "COST"
+    assert indicative_execution_metrics_100k("100", "101", "99") is None
+    assert indicative_execution_metrics_100k("100", None, "101") is None
 
 
 def test_provider_caches_for_sixty_seconds_and_redacts_headers() -> None:

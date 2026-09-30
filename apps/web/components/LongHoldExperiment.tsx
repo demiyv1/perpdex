@@ -40,12 +40,25 @@ type FundingQuoteAnalysis = {
   calculation_version: string; source_event_stage: string; trade_date: string; apply_time: string;
 };
 
+type VenueCostTotal = {
+  venue: string; leg_count: number; sides: string[];
+  cumulative_entry_slippage_usd: string | null;
+  cumulative_trading_fee_usd: string | null;
+  cumulative_funding_cost_usd: string | null;
+  cumulative_execution_cost_usd: string | null;
+  total_cost_usd: string | null;
+  completeness: "PASS" | "PARTIAL";
+  na_reason: string | null;
+  calculation_version: string;
+};
+
 type Experiment = {
   id: string; asset: string; tradexyz_market?: string | null; status: string;
   phase?: "PRESTART_CAPTURE" | "VALIDATED_EXPERIMENT"; opened_at: string | null;
   experiment_na_reason: string | null; notice: string; sample_size: number;
   conclusion_allowed: boolean; comparison_allowed?: boolean; readiness_observed_at?: string;
   gates?: Record<string, boolean>; legs?: Leg[]; series?: SeriesPoint[];
+  venue_cost_totals?: VenueCostTotal[];
   variational_funding_quote_analysis?: FundingQuoteAnalysis | null;
   evidence?: {
     status_evaluated_at_utc?: string | null; status_evaluated_at_et?: string | null;
@@ -152,19 +165,11 @@ function FundingQuoteDecomposition({ analysis }: { analysis: FundingQuoteAnalysi
   </section>;
 }
 
-function PairCostSummary({ legs }: { legs: Leg[] }) {
+function PairCostSummary({ totals }: { totals: VenueCostTotal[] }) {
   const { pick } = useLanguage();
-  const venues = [...new Set(legs.map((leg) => leg.venue))];
-  if (venues.length === 0) return null;
-  const sum = (venue: string, field: keyof Leg) => legs
-    .filter((leg) => leg.venue === venue)
-    .reduce((total, leg) => total + (decimal(leg[field] as string | null | undefined) ?? 0), 0);
-  return <section className="pair-cost-summary"><header><div><small>LONG + SHORT · VENUE NET</small><strong>{pick("平台多空合计", "Venue long + short total")}</strong></div><span>{pick("单腿负滑点仅表示相对开仓参考价改善；平台合计才适合比较实际建仓成本。", "Negative slippage on one leg only means improvement versus its entry reference; compare venue totals for actual establishment cost.")}</span></header><div>{venues.map((venue) => {
-    const slippage = sum(venue, "cumulative_entry_slippage_usd");
-    const fees = sum(venue, "cumulative_trading_fee_usd");
-    const funding = sum(venue, "cumulative_funding_cost_usd");
-    const total = sum(venue, "total_cost_usd");
-    return <article key={venue}><h3>{venue}</h3><dl><div><dt>{pick("多空净滑点", "Net long/short slippage")}</dt><dd><CostValue value={String(slippage)} kind="execution" /></dd></div><div><dt>{pick("手续费合计", "Total trading fees")}</dt><dd><CostValue value={String(fees)} kind="fee" /></dd></div><div><dt>{pick("融资净现金流", "Net financing cashflow")}</dt><dd><CostValue value={String(funding)} kind="funding" /></dd></div><div><dt>{pick("累计净成本", "Cumulative net cost")}</dt><dd><CostValue value={String(total)} kind="total" /></dd></div></dl></article>;
+  if (totals.length === 0) return null;
+  return <section className="pair-cost-summary"><header><div><small>LONG + SHORT · VENUE NET</small><strong>{pick("平台多空合计", "Venue long + short total")}</strong></div><span>{pick("由后端按 Decimal 汇总同平台 Long + Short；任一腿或成本字段缺失时不以零补齐。", "Server-side Decimal aggregation of venue Long + Short; missing legs or cost fields are never replaced with zero.")}</span></header><div>{totals.map((total) => {
+    return <article key={total.venue}><h3>{total.venue}</h3><dl><div><dt>{pick("多空净滑点", "Net long/short slippage")}</dt><dd><CostValue value={total.cumulative_entry_slippage_usd} kind="execution" /></dd></div><div><dt>{pick("手续费合计", "Total trading fees")}</dt><dd><CostValue value={total.cumulative_trading_fee_usd} kind="fee" /></dd></div><div><dt>{pick("融资净现金流", "Net financing cashflow")}</dt><dd><CostValue value={total.cumulative_funding_cost_usd} kind="funding" /></dd></div><div><dt>{pick("累计净成本", "Cumulative net cost")}</dt><dd><CostValue value={total.total_cost_usd} kind="total" /></dd></div></dl><small>{total.completeness} · {total.calculation_version}</small></article>;
   })}</div></section>;
 }
 
@@ -312,7 +317,7 @@ export function LongHoldExperiment() {
       <div className="experiment-summary"><div><small>ASSET / PAIR</small><strong>{experiment.asset}</strong><span>{experiment.tradexyz_market ?? "TradeXYZ mapping pending"}</span></div><div><small>EXPERIMENT PHASE</small><StatusBadge tone={isPrestart ? "warning" : "good"}>{experiment.phase ?? experiment.status}</StatusBadge><span>{experiment.experiment_na_reason ?? pick("所有启动条件满足", "All entry gates satisfied")}</span></div><div><small>OPENED AT</small><strong>{displayStamp(experiment.opened_at)}</strong><span>{isPrestart ? `${pick("最近核验", "Last verified")} ${displayStamp(experiment.readiness_observed_at, "N/A")}` : pick("四腿同窗原子化", "Atomic four-leg same-window entry")}</span></div><div><small>STABILITY SAMPLE</small><strong>{experiment.sample_size ?? 0} OBS</strong><span>{experiment.comparison_allowed ? pick("达到长期比较门槛", "Long-run comparison threshold met") : experiment.conclusion_allowed ? pick("仅可展示初步统计", "Preliminary statistics only") : pick("样本不足，不输出结论", "Insufficient sample; no conclusion")}</span></div></div>
       {isPrestart && experiment.evidence && <section className="experiment-market-state"><div><small>VARIATIONAL</small><StatusBadge tone={experiment.evidence.variational_market_status === "OPEN" ? "good" : "warning"}>{experiment.evidence.variational_market_status ?? "UNKNOWN"}</StatusBadge><span>{experiment.evidence.variational_status_reason ?? "NO_STATUS_EVIDENCE"}</span></div><div><small>TRADEXYZ</small><StatusBadge tone={experiment.evidence.tradexyz_market_status === "AVAILABLE" ? "good" : "warning"}>{experiment.evidence.tradexyz_market_status ?? "UNKNOWN"}</StatusBadge><span>Context {displayStamp(experiment.evidence.tradexyz_context_retrieved_at, "N/A")}</span></div><div><small>STATUS CLOCK</small><strong>{displayStamp(experiment.evidence.status_evaluated_at_utc, "N/A")}</strong><span>ET {experiment.evidence.status_evaluated_at_et?.replace("T", " ") ?? "N/A"}</span></div><div><small>VAR FINANCING SYNC</small><strong>17:05 ET · M–F</strong><span>Next {displayStamp(experiment.evidence.variational_funding_next_sync_at, "N/A")}</span></div><div><small>ENTRY EVIDENCE</small><StatusBadge tone={experiment.evidence.entry_execution_evidence === "PASS" ? "good" : "warning"}>{experiment.evidence.entry_execution_evidence ?? "NOT_TESTED"}</StatusBadge><span>{pick("报价年龄", "Quote age")} {experiment.evidence.variational_quote_age_seconds == null ? "N/A" : `${Math.round(experiment.evidence.variational_quote_age_seconds)}s`} · Δ {experiment.evidence.source_time_difference_seconds == null ? "N/A" : `${Math.round(experiment.evidence.source_time_difference_seconds)}s`}</span></div></section>}
       {isPrestart && experiment.gates && <section className="experiment-gates"><header><strong>{pick("启动闸门", "Entry gates")}</strong><span>{pick("所有项目通过后才会在同一事务创建四腿持仓", "All gates must pass before four positions are created in one transaction")}</span></header><div>{Object.entries(experiment.gates).map(([key, passed]) => <article key={key}><span>{GATE_LABELS[key] ? GATE_LABELS[key][locale === "zh" ? 0 : 1] : key}</span><StatusBadge tone={passed ? "good" : "warning"}>{passed ? "PASS" : "WAITING"}</StatusBadge></article>)}</div></section>}
-      {!isPrestart && <PairCostSummary legs={experiment.legs ?? []} />}
+      {!isPrestart && <PairCostSummary totals={experiment.venue_cost_totals ?? []} />}
       <div className="position-grid">{(experiment.legs ?? []).map((leg) => <article key={leg.id}><header><div><small>{leg.venue}</small><h3>{leg.side}</h3><span>{leg.market ?? experiment.asset}</span></div><StatusBadge tone={leg.status === "ACTIVE" ? "good" : "warning"}>{leg.status}</StatusBadge></header><dl><div><dt>{pick("开仓时间", "Opened at")}</dt><dd>{displayStamp(leg.opened_at)}</dd></div><div><dt>{pick("初始资金 / 保证金", "Initial cash / margin")}</dt><dd>{money(leg.initial_cash_usd)} / {money(leg.initial_margin_usd)}</dd></div><div><dt>{pick("目标敞口 / 固定数量", "Target exposure / fixed quantity")}</dt><dd>{money(leg.target_notional_usd)} / {leg.position_quantity ?? "N/A"}</dd></div><div><dt>{pick("实际 / 上限杠杆", "Actual / leverage limit")}</dt><dd>{leg.actual_leverage ?? "1"}x / {leg.configured_leverage_limit ?? "2"}x</dd></div><div><dt>Reference / VWAP</dt><dd>{leg.entry_reference_price ?? "N/A"} / {leg.entry_vwap ?? "N/A"}</dd></div><div><dt>{pick("最近融资事件 / 周期", "Latest financing event / interval")}</dt><dd>{leg.current_funding_cashflow_direction ?? "UNKNOWN"} · {leg.current_funding_rate ?? "N/A"} / {leg.funding_period ? `${leg.funding_period}s` : "N/A"}<small className="funding-last-event">{pick("本期净现金流", "Event net cashflow")} {money(leg.current_funding_cashflow_usd)} · {pick("成本口径", "cost basis")} {money(leg.current_funding_cost_usd)}</small></dd></div><div><dt>{pick("开仓滑点", "Entry slippage")}</dt><dd><CostValue value={leg.cumulative_entry_slippage_usd} kind="execution" /></dd></div><div><dt>{pick("交易手续费", "Trading fees")}</dt><dd><CostValue value={leg.cumulative_trading_fee_usd} kind="fee" /></dd></div><div><dt>{pick("累计净融资现金流（成本口径）", "Cumulative net financing cashflow (cost basis)")}</dt><dd><CostValue value={leg.cumulative_funding_cost_usd} kind="funding" /></dd></div><div><dt>{pick("执行合计（滑点 + 手续费）", "Execution total (slippage + fees)")}</dt><dd><CostValue value={leg.cumulative_execution_cost_usd} kind="execution" /></dd></div><div><dt>{pick("累计净成本", "Cumulative net cost")}</dt><dd><CostValue value={leg.total_cost_usd} kind="total" /></dd></div><div><dt>{pick("模拟权益", "Simulated equity")}</dt><dd>{money(leg.simulated_equity_usd)}</dd></div></dl>{leg.hypothetical_negative_equity && <p className="negative-equity">COUNTERFACTUAL_NEGATIVE_EQUITY</p>}<footer>{leg.venue === "Variational" ? "OBSERVED_INDICATIVE" : "L2 SIMULATED FILL"} · {leg.evidence_status}</footer></article>)}</div>
       <p>{pick("历史曲线按当前有效账本重算；后补或修订事件会更新历史成本，原始估值快照保留供审计。", "History is restated from the current effective ledger. Backfills and corrections update historical costs; recorded valuations remain available for audit.")}</p>
       {(experiment.series?.length ?? 0) > 0 ? <CostSeries points={experiment.series ?? []} /> : <div className="experiment-chart-placeholder"><strong>{pick("融资 / 资金费率长期对比曲线", "Long-run financing / funding cost chart")}</strong><span>{isPrestart ? pick("当前只保存启动条件和源数据证据，不创建虚构历史。", "Only entry conditions and source evidence are stored at this stage; no fabricated history is created.") : pick("等待小时估值和重叠完整日样本形成曲线。", "Waiting for hourly valuations and overlapping complete-day samples.")}</span></div>}

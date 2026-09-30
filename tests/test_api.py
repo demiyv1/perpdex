@@ -187,6 +187,9 @@ def test_long_hold_fixture_is_explicitly_waiting_and_csv_is_downloadable() -> No
     assert all(leg["opened_at"] is None for leg in detail["legs"])
     assert all("cumulative_entry_slippage_usd" in leg for leg in detail["legs"])
     assert all("cumulative_trading_fee_usd" in leg for leg in detail["legs"])
+    assert len(detail["venue_cost_totals"]) == 2
+    assert all(item["completeness"] == "PARTIAL" for item in detail["venue_cost_totals"])
+    assert all(item["total_cost_usd"] is None for item in detail["venue_cost_totals"])
     csv_response = client.get("/api/v1/experiments/long-hold/long-hold-xaus/cost-events.csv")
     assert csv_response.status_code == 200
     assert csv_response.headers["content-type"].startswith("text/csv")
@@ -301,6 +304,10 @@ def test_live_market_routes_support_aggregate_and_strict_swap_views(
     assert perp["rate_period_label"] == "1h interval · NOT_ANNUALIZED"
     assert perp["long_rate"] is None
     assert perp["rate_na_reason"] == "FUNDING_DIRECTION_UNVERIFIED"
+    execution = perp["indicative_execution_100k"]
+    assert execution["reference_notional_usd"] == "100000"
+    assert execution["calculation_version"] == "variational-indicative-execution-v1"
+    assert execution["immediate_round_trip"]["kind"] == "COST"
 
     unknown_status = client.get(
         "/api/v1/markets",

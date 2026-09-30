@@ -595,12 +595,17 @@ class DatabaseRepository:
         previous: Decimal | None = None
         for row in rows:
             change = row.balance_usdc - previous if previous is not None else None
+            positive_change = max(change, Decimal("0")) if change is not None else None
             result.append(
                 {
                     "snapshot_date_utc": _scalar(row.snapshot_date_utc),
                     "retrieved_at": _scalar(row.retrieved_at),
                     "balance_usdc": _scalar(row.balance_usdc),
                     "change_usdc": _scalar(change),
+                    "positive_change_usdc": _scalar(positive_change),
+                    "positive_change_calculation_version": (
+                        "protocol-vault-positive-change-v1"
+                    ),
                     "source_block_number": row.source_block_number,
                     "wallet_address": row.wallet_address,
                     "token_contract": row.token_contract,

@@ -20,7 +20,12 @@ from .config import get_settings
 from .fixtures import meta as fixture_meta
 from .formulas import netting_metrics
 from .long_hold import EXPERIMENT_VERSION, TRADE_XYZ_MAPPINGS, cost_events_csv
-from .market_data import assets_from_snapshot, markets_from_snapshot, snapshot_meta
+from .market_data import (
+    assets_from_snapshot,
+    indicative_execution_metrics_100k,
+    markets_from_snapshot,
+    snapshot_meta,
+)
 from .olp_monitor import CALCULATION_VERSION as OLP_CALCULATION_VERSION
 from .olp_monitor import OLPReader
 from .providers import ProviderSnapshot, ProviderUnavailable, VariationalPublicProvider
@@ -492,7 +497,7 @@ def protocol_vault(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
             "as_of": latest["retrieved_at"] if latest else None,
             "source_timestamp": latest["retrieved_at"] if latest else None,
             "retrieved_at": latest["retrieved_at"] if latest else None,
-            "calculation_version": "protocol-vault-balance-v1",
+            "calculation_version": "protocol-vault-balance-and-positive-change-v2",
             "validation_status": latest["data_quality"] if latest else "NOT_TESTED",
             "na_reason": None if latest else "NO_DAILY_SNAPSHOT",
         }
@@ -506,6 +511,7 @@ def protocol_vault(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
         {
             "label": "协议金库余额",
             "metric_definition": "ARBITRUM_NATIVE_USDC_WALLET_BALANCE",
+            "positive_change_definition": "MAX(DAILY_BALANCE_CHANGE_USDC, 0)",
             "accounting_income": False,
             "scope_notice": (
                 "钱包 USDC 余额存量，不等同于会计净收入；充值、转出及资金调拨均会影响余额"
@@ -711,12 +717,33 @@ def _attach_holding_rates(records: list[dict[str, Any]]) -> list[dict[str, Any]]
     return records
 
 
+def _attach_indicative_execution_metrics(
+    records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    for item in records:
+        quotes = item.get("quotes")
+        reference = quotes.get("size_100k") if isinstance(quotes, dict) else None
+        item["indicative_execution_100k"] = indicative_execution_metrics_100k(
+            item.get("mark_price"),
+            reference.get("bid") if isinstance(reference, dict) else None,
+            reference.get("ask") if isinstance(reference, dict) else None,
+        )
+    return records
+
+
+def _finalize_market_records(
+    records: list[dict[str, Any]], kind: Literal["assets", "markets"]
+) -> list[dict[str, Any]]:
+    enriched = _attach_holding_rates(records)
+    return _attach_indicative_execution_metrics(enriched) if kind == "markets" else enriched
+
+
 def _market_source(
     kind: Literal["assets", "markets"],
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     if settings.data_mode != "live":
         records = repository.assets() if kind == "assets" else repository.markets()
-        return _attach_holding_rates(records), None
+        return _finalize_market_records(records, kind), None
     try:
         snapshot = _live_snapshot()
         try:
@@ -728,7 +755,7 @@ def _market_source(
             if kind == "assets"
             else markets_from_snapshot(snapshot, schedules=schedules)
         )
-        return _attach_holding_rates(records), snapshot_meta(snapshot, len(records))
+        return _finalize_market_records(records, kind), snapshot_meta(snapshot, len(records))
     except HTTPException as upstream_error:
         if not isinstance(repository, DatabaseRepository):
             raise
@@ -755,7 +782,7 @@ def _market_source(
                 "notice": "Variational 上游不可用；当前展示最近一份持久化观察",
             }
         )
-        return _attach_holding_rates(records), fallback_meta
+        return _finalize_market_records(records, kind), fallback_meta
 
 
 def _search(records: list[dict[str, Any]], search: str | None) -> list[dict[str, Any]]:
@@ -932,11 +959,67 @@ def long_hold_health() -> JSONResponse:
     return api_response(data, cache_seconds=30, meta=meta)
 
 
+_VENUE_COST_FIELDS = (
+    "cumulative_entry_slippage_usd",
+    "cumulative_trading_fee_usd",
+    "cumulative_funding_cost_usd",
+    "cumulative_execution_cost_usd",
+    "total_cost_usd",
+)
+
+
+def _venue_cost_totals(legs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for leg in legs:
+        venue = str(leg.get("venue") or "").strip()
+        if venue:
+            grouped.setdefault(venue, []).append(leg)
+
+    result: list[dict[str, Any]] = []
+    for venue in sorted(grouped):
+        venue_legs = grouped[venue]
+        sides = sorted({str(leg.get("side") or "").upper() for leg in venue_legs})
+        has_pair = {"LONG", "SHORT"}.issubset(sides)
+        totals: dict[str, str | None] = {}
+        for field in _VENUE_COST_FIELDS:
+            values: list[Decimal] = []
+            for leg in venue_legs:
+                raw = leg.get(field)
+                if raw is None:
+                    values = []
+                    break
+                try:
+                    value = Decimal(str(raw))
+                except (InvalidOperation, ValueError):
+                    values = []
+                    break
+                if not value.is_finite():
+                    values = []
+                    break
+                values.append(value)
+            totals[field] = str(sum(values, Decimal("0"))) if values and has_pair else None
+
+        complete = has_pair and all(totals[field] is not None for field in _VENUE_COST_FIELDS)
+        result.append(
+            {
+                "venue": venue,
+                "leg_count": len(venue_legs),
+                "sides": sides,
+                **totals,
+                "completeness": "PASS" if complete else "PARTIAL",
+                "na_reason": None if complete else "LONG_SHORT_PAIR_OR_COST_FIELD_INCOMPLETE",
+                "calculation_version": "long-hold-venue-cost-total-v1",
+            }
+        )
+    return result
+
+
 @api_get("/api/v1/experiments/long-hold/{experiment_id}", tags=["experiments"])
 def long_hold_experiment(experiment_id: str) -> JSONResponse:
     record = repository.long_hold_experiment(experiment_id)
     if record is None:
         raise HTTPException(404, "long-hold experiment not found")
+    record["venue_cost_totals"] = _venue_cost_totals(record.get("legs") or [])
     return api_response(record, sample_size=1)
 
 

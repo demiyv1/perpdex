@@ -9,6 +9,8 @@ export type ProtocolVaultPoint = {
   retrieved_at: string;
   balance_usdc: string;
   change_usdc: string | null;
+  positive_change_usdc: string | null;
+  positive_change_calculation_version: string;
   source_block_number: number;
 };
 
@@ -32,7 +34,7 @@ export function ProtocolTreasuryIncomeChart({ points }: { points: ProtocolVaultP
           const point = points[items[0]?.dataIndex ?? 0];
           if (!point) return "";
           const balance = Number(point.balance_usdc).toLocaleString("en-US", { maximumFractionDigits: 2 });
-          const income = point.change_usdc === null ? "N/A" : `${Math.max(Number(point.change_usdc), 0).toLocaleString("en-US", { maximumFractionDigits: 2 })} USDC`;
+          const income = point.positive_change_usdc === null ? "N/A" : `${Number(point.positive_change_usdc).toLocaleString("en-US", { maximumFractionDigits: 2 })} USDC`;
           return `${point.snapshot_date_utc.slice(0, 10)}<br/>${pick("金库正向余额增量（实验）", "Positive treasury balance change (experimental)")} ${income}<br/>${pick("期末余额", "Closing balance")} ${balance} USDC<br/>${pick("抓取", "Retrieved")} ${point.retrieved_at.replace("T", " ").replace("+00:00", " UTC")}<br/>${pick("区块", "Block")} ${point.source_block_number}`;
         },
       },
@@ -51,7 +53,7 @@ export function ProtocolTreasuryIncomeChart({ points }: { points: ProtocolVaultP
       series: [{
         name: pick("金库正向余额增量（实验）", "Positive treasury balance change (experimental)"),
         type: "bar",
-        data: points.map((point) => point.change_usdc === null ? null : Math.max(Number(point.change_usdc), 0)),
+        data: points.map((point) => point.positive_change_usdc === null ? null : Number(point.positive_change_usdc)),
         barMaxWidth: 36,
         itemStyle: { color: "#9472c5", borderRadius: [4, 4, 0, 0] },
       }],

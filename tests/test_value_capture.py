@@ -163,6 +163,18 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
                 market_count=1, source_content_hash="hash", source="test", data_quality="PASS",
                 calculation_version="v1"))
     repository = DatabaseRepository(Settings(database_url=url, data_mode="live"))
+    vault_history = repository.protocol_vault_history(30)
+    assert vault_history[0]["positive_change_usdc"] is None
+    assert [Decimal(point["positive_change_usdc"]) for point in vault_history[1:]] == [
+        Decimal("1000"),
+        Decimal("0"),
+        Decimal("600"),
+    ]
+    assert all(
+        point["positive_change_calculation_version"]
+        == "protocol-vault-positive-change-v1"
+        for point in vault_history
+    )
     result = overview(repository, today=date(2026, 9, 22))
     assert len(result["platforms"]) == 4
     assert result["days"] == 90

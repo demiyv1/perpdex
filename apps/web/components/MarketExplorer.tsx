@@ -2,7 +2,6 @@
 
 import { LocalizedLink as Link } from "./LocalizedLink";
 import { useCallback, useEffect, useRef, useState } from "react";
-import Decimal from "decimal.js";
 import { StatusBadge } from "./UI";
 import { useLanguage } from "./Language";
 import { cachedApiFetch } from "@/lib/api-cache";
@@ -92,61 +91,20 @@ type MarketRow = {
   experiment_status?: string;
   experiment_opened_at?: string | null;
   experiment_na_reason?: string | null;
+  indicative_execution_100k?: IndicativeExecution100k | null;
 };
 
 type Quote = { bid: string; ask: string };
 type QuoteImpactKind = "COST" | "IMPROVEMENT" | "NEUTRAL";
-type QuoteImpact = { kind: QuoteImpactKind; amountUsd: string; bps: string };
-
-const REFERENCE_NOTIONAL = new Decimal("100000");
-
-function directionalQuoteImpact(
-  markValue: string | null | undefined,
-  quoteValue: string | null | undefined,
-  side: "LONG" | "SHORT",
-): QuoteImpact | null {
-  if (!markValue || !quoteValue) return null;
-  try {
-    const mark = new Decimal(markValue);
-    const quote = new Decimal(quoteValue);
-    if (!mark.isPositive() || !quote.isPositive()) return null;
-    const adversePriceDelta = side === "LONG" ? quote.minus(mark) : mark.minus(quote);
-    const amountUsd = adversePriceDelta.mul(REFERENCE_NOTIONAL.div(quote));
-    const bps = adversePriceDelta.div(mark).mul(10_000);
-    const kind: QuoteImpactKind = amountUsd.isPositive()
-      ? "COST"
-      : amountUsd.isNegative()
-        ? "IMPROVEMENT"
-        : "NEUTRAL";
-    return { kind, amountUsd: amountUsd.abs().toString(), bps: bps.abs().toString() };
-  } catch {
-    return null;
-  }
-}
-
-function roundTripQuoteCost(
-  markValue: string | null | undefined,
-  bidValue: string | null | undefined,
-  askValue: string | null | undefined,
-): QuoteImpact | null {
-  if (!markValue || !bidValue || !askValue) return null;
-  try {
-    const mark = new Decimal(markValue);
-    const bid = new Decimal(bidValue);
-    const ask = new Decimal(askValue);
-    if (!mark.isPositive() || !bid.isPositive() || !ask.isPositive() || ask.lt(bid)) return null;
-    const spread = ask.minus(bid);
-    const amountUsd = spread.mul(REFERENCE_NOTIONAL.div(ask));
-    const bps = spread.div(mark).mul(10_000);
-    return {
-      kind: amountUsd.isZero() ? "NEUTRAL" : "COST",
-      amountUsd: amountUsd.toString(),
-      bps: bps.toString(),
-    };
-  } catch {
-    return null;
-  }
-}
+type QuoteImpact = { kind: QuoteImpactKind; amount_usd: string; bps: string };
+type IndicativeExecution100k = {
+  reference_notional_usd: string;
+  long_entry: QuoteImpact;
+  short_entry: QuoteImpact;
+  immediate_round_trip: QuoteImpact;
+  price_basis: string;
+  calculation_version: string;
+};
 
 function QuoteImpactMetric({
   impact,
@@ -168,7 +126,7 @@ function QuoteImpactMetric({
       ? pick("有利偏差", "favorable deviation")
       : pick("无偏差", "no deviation");
   return <>
-    <strong className={`quote-impact-${impact.kind.toLowerCase()}`}>{label} {compactNumber(impact.amountUsd, true)}</strong>
+    <strong className={`quote-impact-${impact.kind.toLowerCase()}`}>{label} {compactNumber(impact.amount_usd, true)}</strong>
     <span>{compactNumber(impact.bps)} bps · {bpsLabel}</span>
   </>;
 }
@@ -428,15 +386,10 @@ export function MarketExplorer({
       : monitored?.trading_status !== "OPEN"
         ? `MARKET_${monitored?.trading_status ?? "UNKNOWN"}`
         : "INVALID_QUOTE";
-  const longImpact = quoteReady
-    ? directionalQuoteImpact(monitored?.mark_price, reference?.ask, "LONG")
-    : null;
-  const shortImpact = quoteReady
-    ? directionalQuoteImpact(monitored?.mark_price, reference?.bid, "SHORT")
-    : null;
-  const roundTripCost = quoteReady
-    ? roundTripQuoteCost(monitored?.mark_price, reference?.bid, reference?.ask)
-    : null;
+  const executionMetrics = quoteReady ? monitored?.indicative_execution_100k : null;
+  const longImpact = executionMetrics?.long_entry ?? null;
+  const shortImpact = executionMetrics?.short_entry ?? null;
+  const roundTripCost = executionMetrics?.immediate_round_trip ?? null;
 
   return <>
     <div className="market-tabs" role="tablist" aria-label={pick("Markets 数据视图", "Markets data view")}>
