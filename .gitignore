@@ -8,7 +8,7 @@
 *.orig
 id_rsa*
 id_ed25519*
-.venv/
+.venv*/
 __pycache__/
 *.py[cod]
 .pytest_cache/

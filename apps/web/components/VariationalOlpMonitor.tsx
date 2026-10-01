@@ -14,8 +14,8 @@ export function VariationalOlpMonitor({ view, initialData = null, initialError =
     ),
   } : view === "olp" ? {
     kicker: "OLP CAPITAL VERIFICATION",
-    title: bi("OLP 余额、部署与回流", "OLP Balance, Deployment & Return"),
-    description: bi("独立核验可观察的 Core OLP 资金与 Settlement Pools 往来；链上余额不等于完整净资产、利润或对冲资金。", "Independently verify observable Core OLP capital flows with Settlement Pools. On-chain balances are not complete net assets, profit or hedging capital."),
+    title: bi("OLP 余额、外部注资与 Pool 资金流", "OLP Balance, External Contribution & Pool Flows"),
+    description: bi("独立核验 Core OLP 与非 Pool 地址的外部资金流，并与 Settlement Pool 注资和回流分开；地址身份与资金用途不能仅凭转账确认。", "Independently verify external Core OLP flows with non-Pool addresses, separately from Settlement Pool funding and returns; transfers alone do not prove counterparty identity or purpose."),
   } : view === "exposure" ? {
     kicker: "DERIVED EXPOSURE",
     title: bi("OI 失衡与推定 OLP 敞口", "OI Imbalance & Implied OLP Exposure"),

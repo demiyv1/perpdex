@@ -62,10 +62,10 @@ const variationalSeo: Record<string, {
     enDescription: "Compare Variational official metrics with Arbitrum Settlement Pool snapshots across verified, official, derived and experimental data layers.",
   },
   "onchain/olp": {
-    zhTitle: "Variational OLP 资金核验：余额、部署与回流",
+    zhTitle: "Variational OLP 资金核验：余额、外部净注资与 Pool 资金流",
     enTitle: "Variational OLP Capital Verification",
-    zhDescription: "独立核验可观察的 Core OLP USDC 余额、向 Settlement Pools 的部署与回流；不将链上余额描述为完整资产或利润。",
-    enDescription: "Verify observable Core OLP USDC balances, deployment to Settlement Pools and returns without treating on-chain balances as complete assets or profit.",
+    zhDescription: "独立核验 Core OLP USDC 余额、非 Pool 地址外部流入与流出，并将外部净注资和 Settlement Pool 资金流分开说明。",
+    enDescription: "Verify Core OLP USDC balances and external non-Pool inflows and outflows, with external net contribution kept separate from Settlement Pool flows.",
   },
   "onchain/exposure": {
     zhTitle: "Variational 推定 OLP 敞口与 OI 失衡",

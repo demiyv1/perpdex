@@ -877,6 +877,8 @@ class OLPIndexerCheckpoint(AuditMixin, Base):
     chunk_size: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     parser_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    coverage_start_block: Mapped[int | None] = mapped_column(BigInteger)
+    coverage_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     error: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
@@ -1000,6 +1002,34 @@ class ERC20Flow(AuditMixin, Base):
     amount_usdc: Mapped[Decimal] = mapped_column(Numeric(40, 18), nullable=False)
     from_role: Mapped[str] = mapped_column(String(32), nullable=False)
     to_role: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class CoreOLPExternalFlow(AuditMixin, Base):
+    """Compact USDC flow where exactly one endpoint is the official Core OLP Vault.
+
+    Settlement Pool counterparties are deliberately excluded so the high-volume
+    Pool ledger is not duplicated.  The transaction hash and log index remain the
+    canonical on-chain evidence; no receipt or raw log payload is retained here.
+    """
+
+    __tablename__ = "core_olp_external_flows"
+    __table_args__ = (
+        UniqueConstraint("chain_id", "tx_hash", "log_index", name="uq_core_olp_external_flow"),
+        Index("ix_core_olp_external_flow_time", "block_timestamp"),
+        Index("ix_core_olp_external_flow_counterparty", "counterparty_address"),
+        CheckConstraint("direction IN ('INFLOW','OUTFLOW')", name="ck_core_olp_external_flow_direction"),
+    )
+    chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    block_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    block_hash: Mapped[str] = mapped_column(String(66), nullable=False)
+    block_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    tx_hash: Mapped[str] = mapped_column(String(66), nullable=False)
+    log_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    direction: Mapped[str] = mapped_column(String(16), nullable=False)
+    counterparty_address: Mapped[str] = mapped_column(String(42), nullable=False)
+    counterparty_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount_raw: Mapped[Decimal] = mapped_column(Numeric(78, 0), nullable=False)
+    amount_usdc: Mapped[Decimal] = mapped_column(Numeric(40, 18), nullable=False)
 
 
 class OLPReconciliationResult(AuditMixin, Base):

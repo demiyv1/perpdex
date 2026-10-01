@@ -19,6 +19,7 @@ from sqlalchemy.pool import NullPool
 from .config import Settings
 from .models import (
     ClearingEvent,
+    CoreOLPExternalFlow,
     ERC20Flow,
     OLPAnomaly,
     OLPIndexerCheckpoint,
@@ -45,7 +46,7 @@ USDC_DECIMALS = 6
 USDC_SCALE = Decimal(10) ** USDC_DECIMALS
 PARSER_VERSION = "olp-chain-v1"
 CORE_LEDGER_PARSER_VERSION = "olp-core-ledger-v1"
-CALCULATION_VERSION = "olp-monitor-p0-v5"
+CALCULATION_VERSION = "olp-monitor-p0-v6"
 SETTLEMENT_DAILY_CALCULATION_VERSION = "olp-settlement-daily-v1"
 RECONCILIATION_VERSION = "olp-transfer-reconciliation-v2"
 MIN_VALID_BLOCK_TIME = datetime(2020, 1, 1, tzinfo=UTC)
@@ -741,6 +742,7 @@ class OLPIndexer:
         "pool-created",
         "protocol-events",
         "pool-returns",
+        "core-flows",
         "receipt-flows",
         "wallet-balances",
         "balances",
@@ -773,6 +775,7 @@ class OLPIndexer:
             "pool-created",
             "protocol-events",
             "pool-returns",
+            "core-flows",
             "wallet-balances",
             "balances",
             "reconcile",
@@ -790,6 +793,8 @@ class OLPIndexer:
             return self._index_protocol_events()
         if job == "pool-returns":
             return self._index_pool_returns()
+        if job == "core-flows":
+            return self._index_core_external_flows()
         if job == "receipt-flows":
             return self._index_receipt_flows()
         if job == "wallet-balances":
@@ -1070,7 +1075,31 @@ class OLPIndexer:
         session.flush()
         return True
 
-    def _checkpoint(self, session: Session, stream: str) -> OLPIndexerCheckpoint:
+    def _insert_core_external_flow(
+        self, session: Session, flow: CoreOLPExternalFlow
+    ) -> bool:
+        if self.engine.dialect.name == "postgresql":
+            statement = (
+                pg_insert(CoreOLPExternalFlow)
+                .values(**self._insert_values(flow))
+                .on_conflict_do_nothing(constraint="uq_core_olp_external_flow")
+                .returning(CoreOLPExternalFlow.id)
+            )
+            return session.scalar(statement) is not None
+        if session.get(CoreOLPExternalFlow, flow.id) is not None:
+            return False
+        session.add(flow)
+        session.flush()
+        return True
+
+    def _checkpoint(
+        self,
+        session: Session,
+        stream: str,
+        *,
+        start_block: int | None = None,
+        coverage_start_at: datetime | None = None,
+    ) -> OLPIndexerCheckpoint:
         row = session.scalar(
             select(OLPIndexerCheckpoint).where(OLPIndexerCheckpoint.stream == stream)
         )
@@ -1078,12 +1107,14 @@ class OLPIndexer:
             row = OLPIndexerCheckpoint(
                 id=_id("checkpoint", stream),
                 stream=stream,
-                next_block=self.settings.olp_backfill_start_block,
+                next_block=start_block or self.settings.olp_backfill_start_block,
                 last_confirmed_block=None,
                 last_confirmed_block_hash=None,
                 chunk_size=self.settings.olp_log_chunk_initial,
                 status="BACKFILLING",
                 parser_version=PARSER_VERSION,
+                coverage_start_block=start_block or self.settings.olp_backfill_start_block,
+                coverage_start_at=coverage_start_at,
                 updated_at=datetime.now(UTC),
                 error=None,
             )
@@ -1106,7 +1137,14 @@ class OLPIndexer:
         return row
 
     def _scan(
-        self, stream: str, address: str | None, topics: list[Any], process: Any
+        self,
+        stream: str,
+        address: str | None,
+        topics: list[Any],
+        process: Any,
+        *,
+        start_block: int | None = None,
+        coverage_start_at: datetime | None = None,
     ) -> dict[str, Any]:
         rows = 0
         with self.engine.connect() as connection, Session(bind=connection) as session:
@@ -1118,7 +1156,12 @@ class OLPIndexer:
                     "status": "LOCKED",
                     "chunks": 0,
                 }
-            checkpoint = self._checkpoint(session, stream)
+            checkpoint = self._checkpoint(
+                session,
+                stream,
+                start_block=start_block,
+                coverage_start_at=coverage_start_at,
+            )
             safe_head = self.rpc.latest_block() - self.settings.arbitrum_safe_block_lag
             stream_chunk_max = (
                 self.settings.olp_protocol_log_chunk_max
@@ -1680,6 +1723,83 @@ class OLPIndexer:
             [TRANSFER_TOPIC, None, core_topic],
             process,
         )
+
+    def _index_core_external_flows(self) -> dict[str, Any]:
+        """Index only non-Pool USDC flows touching the official Core OLP Vault."""
+
+        core_address = normalize_address(self.settings.olp_vault_address)
+        core_topic = "0x" + "0" * 24 + core_address[2:]
+        safe_head = self.rpc.latest_block() - self.settings.arbitrum_safe_block_lag
+        start_block = max(
+            self.settings.olp_backfill_start_block,
+            safe_head - self.settings.olp_core_flow_backfill_blocks,
+        )
+        coverage_start_at = _block_time(self._block(start_block))
+
+        def process(direction: str, session: Session, log: dict[str, Any]) -> bool:
+            decoded = decode_transfer(log)
+            if decoded["from_address"] == decoded["to_address"]:
+                return False
+            counterparty = (
+                decoded["from_address"] if direction == "INFLOW" else decoded["to_address"]
+            )
+            if (
+                session.scalar(
+                    select(SettlementPool.id).where(
+                        SettlementPool.pool_address == counterparty
+                    )
+                )
+                is not None
+            ):
+                return False
+            block_number = int(str(log["blockNumber"]), 16)
+            timestamp = _block_time(self._block(block_number))
+            tx_hash = str(log["transactionHash"]).lower()
+            log_index = int(str(log["logIndex"]), 16)
+            flow = CoreOLPExternalFlow(
+                id=_id("core-external-flow", tx_hash, log_index),
+                chain_id=self.settings.arbitrum_chain_id,
+                block_number=block_number,
+                block_hash=str(log["blockHash"]).lower(),
+                block_timestamp=timestamp,
+                tx_hash=tx_hash,
+                log_index=log_index,
+                direction=direction,
+                counterparty_address=counterparty,
+                counterparty_role=self._wallet_role(session, counterparty),
+                amount_raw=Decimal(decoded["amount_raw"]),
+                amount_usdc=decoded["amount_usdc"],
+            )
+            return self._insert_core_external_flow(session, flow)
+
+        inbound = self._scan(
+            "core_external_in",
+            self.settings.olp_usdc_contract,
+            [TRANSFER_TOPIC, None, core_topic],
+            lambda session, log: process("INFLOW", session, log),
+            start_block=start_block,
+            coverage_start_at=coverage_start_at,
+        )
+        outbound = self._scan(
+            "core_external_out",
+            self.settings.olp_usdc_contract,
+            [TRANSFER_TOPIC, core_topic, None],
+            lambda session, log: process("OUTFLOW", session, log),
+            start_block=start_block,
+            coverage_start_at=coverage_start_at,
+        )
+        status = (
+            "CAUGHT_UP"
+            if inbound.get("status") == "CAUGHT_UP" and outbound.get("status") == "CAUGHT_UP"
+            else "BACKFILLING"
+        )
+        return {
+            "job": "core-flows",
+            "status": status,
+            "coverage_start_at": coverage_start_at.isoformat(),
+            "inbound": inbound,
+            "outbound": outbound,
+        }
 
     def _receipt_checkpoint(self, session: Session) -> OLPIndexerCheckpoint:
         checkpoint = session.scalar(
@@ -2383,6 +2503,48 @@ class OLPIndexer:
             now = run.captured_at
             cutoff = now - timedelta(hours=24)
             checkpoints = {row.stream: row for row in session.scalars(select(OLPIndexerCheckpoint))}
+            external_checkpoints = [
+                checkpoints.get("core_external_in"),
+                checkpoints.get("core_external_out"),
+            ]
+            external_flows_ready = all(
+                checkpoint_covers_block(checkpoint, run.block_number)
+                and checkpoint is not None
+                and checkpoint.coverage_start_at is not None
+                and checkpoint.coverage_start_at <= cutoff
+                for checkpoint in external_checkpoints
+            )
+            external_rows = (
+                list(
+                    session.scalars(
+                        select(CoreOLPExternalFlow).where(
+                            CoreOLPExternalFlow.block_timestamp >= cutoff,
+                            CoreOLPExternalFlow.block_timestamp <= now,
+                            ~CoreOLPExternalFlow.counterparty_address.in_(
+                                select(SettlementPool.pool_address)
+                            ),
+                        )
+                    )
+                )
+                if external_flows_ready
+                else []
+            )
+            external_inflow = (
+                sum(
+                    (row.amount_usdc for row in external_rows if row.direction == "INFLOW"),
+                    Decimal(0),
+                )
+                if external_flows_ready
+                else None
+            )
+            external_outflow = (
+                sum(
+                    (row.amount_usdc for row in external_rows if row.direction == "OUTFLOW"),
+                    Decimal(0),
+                )
+                if external_flows_ready
+                else None
+            )
             settlement_daily = self._finalize_settlement_daily_snapshot(
                 session,
                 run=run,
@@ -2603,6 +2765,41 @@ class OLPIndexer:
                         "required_streams": ["protocol_events", "pool_returns"],
                     },
                 ),
+                "external_capital_inflow_24h": (
+                    external_inflow,
+                    "ONCHAIN_VERIFIED",
+                    {
+                        "na_reason": None
+                        if external_flows_ready
+                        else "CORE_EXTERNAL_FLOW_BACKFILL_INCOMPLETE",
+                        "scope": "NON_POOL_ADDRESS_TO_CONFIGURED_CORE_OLP_VAULT",
+                        "required_streams": ["core_external_in", "core_external_out"],
+                    },
+                ),
+                "external_capital_outflow_24h": (
+                    external_outflow,
+                    "ONCHAIN_VERIFIED",
+                    {
+                        "na_reason": None
+                        if external_flows_ready
+                        else "CORE_EXTERNAL_FLOW_BACKFILL_INCOMPLETE",
+                        "scope": "CONFIGURED_CORE_OLP_VAULT_TO_NON_POOL_ADDRESS",
+                        "required_streams": ["core_external_in", "core_external_out"],
+                    },
+                ),
+                "external_net_contribution_24h": (
+                    external_inflow - external_outflow
+                    if external_inflow is not None and external_outflow is not None
+                    else None,
+                    "DERIVED",
+                    {
+                        "formula": "external_inflow - external_outflow",
+                        "na_reason": None
+                        if external_flows_ready
+                        else "CORE_EXTERNAL_FLOW_BACKFILL_INCOMPLETE",
+                        "excludes": ["settlement_pool_counterparties"],
+                    },
+                ),
                 "core_olp_vault_change_24h": (
                     core - core_24h if core_24h is not None else None,
                     "DERIVED",
@@ -2720,11 +2917,13 @@ class OLPReader:
         backfill_start_block: int = 300_692_000,
         data_scope: str = "core",
         public_event_limit: int = 10_000,
+        external_flow_retention_rows: int = 100_000,
     ) -> None:
         self.engine = engine
         self.backfill_start_block = backfill_start_block
         self.data_scope = data_scope
         self.public_event_limit = public_event_limit
+        self.external_flow_retention_rows = external_flow_retention_rows
 
     def _required_checkpoints(
         self, checkpoints: Sequence[OLPIndexerCheckpoint]
@@ -2800,6 +2999,9 @@ class OLPReader:
             "unverified_source_injection_24h",
             "pool_to_core_olp_24h",
             "net_pool_deployment_24h",
+            "external_capital_inflow_24h",
+            "external_capital_outflow_24h",
+            "external_net_contribution_24h",
             "core_olp_vault_change_24h",
             "core_olp_vault_change_7d",
             "total_oi",
@@ -3361,6 +3563,14 @@ class OLPReader:
             informational = sum(1 for _, _, severity in anomaly_groups if severity == "INFO")
             pool_count = session.scalar(select(func.count(SettlementPool.id))) or 0
         required_checkpoints = self._required_checkpoints(checkpoints)
+        external_flow_checkpoints = [
+            row
+            for row in checkpoints
+            if row.stream in {"core_external_in", "core_external_out"}
+        ]
+        external_flows_ready = len(external_flow_checkpoints) == 2 and all(
+            row.status == "CAUGHT_UP" for row in external_flow_checkpoints
+        )
         caught_up = bool(required_checkpoints) and all(
             row.status == "CAUGHT_UP" for row in required_checkpoints
         )
@@ -3391,6 +3601,24 @@ class OLPReader:
                 "failure_reason": latest_run.failure_reason,
             },
             "backfill_progress": backfill_progress,
+            "external_flow_index": {
+                "status": "PASS" if external_flows_ready else "BACKFILLING",
+                "retention_rows": self.external_flow_retention_rows,
+                "scope": "OFFICIAL_CORE_OLP_NATIVE_USDC_NON_POOL_COUNTERPARTIES",
+                "checkpoints": [
+                    {
+                        "stream": row.stream,
+                        "next_block": row.next_block,
+                        "last_confirmed_block": row.last_confirmed_block,
+                        "coverage_start_block": row.coverage_start_block,
+                        "coverage_start_at": row.coverage_start_at,
+                        "status": row.status,
+                        "updated_at": row.updated_at,
+                        "error": row.error,
+                    }
+                    for row in external_flow_checkpoints
+                ],
+            },
             "checkpoints": [
                 {
                     "stream": row.stream,

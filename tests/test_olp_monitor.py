@@ -13,6 +13,7 @@ from carryscope.config import Settings
 from carryscope.models import (
     Base,
     ClearingEvent,
+    CoreOLPExternalFlow,
     ERC20Flow,
     OLPIndexerCheckpoint,
     OLPSettlementDailySnapshot,
@@ -523,6 +524,124 @@ def test_transfer_decoder_has_raw_and_decimal_amounts() -> None:
     }
 
 
+def test_core_external_flow_indexer_keeps_only_non_pool_counterparties(tmp_path) -> None:
+    core = "0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd"
+    external = "0x1111111111111111111111111111111111111111"
+    pool = "0x2222222222222222222222222222222222222222"
+    block_time = datetime(2026, 9, 30, tzinfo=UTC)
+
+    def transfer_log(
+        sender: str,
+        receiver: str,
+        amount_raw: int,
+        log_index: int,
+    ) -> dict[str, object]:
+        return {
+            "address": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+            "topics": [TRANSFER_TOPIC, topic_address(sender), topic_address(receiver)],
+            "data": "0x" + word(amount_raw),
+            "blockNumber": hex(100),
+            "blockHash": _hash("a"),
+            "blockTimestamp": hex(int(block_time.timestamp())),
+            "transactionHash": "0x" + f"{log_index + 1:064x}",
+            "logIndex": hex(log_index),
+        }
+
+    class FlowRPC:
+        def latest_block(self) -> int:
+            return 100_012
+
+        def block(self, number: int) -> dict[str, str]:
+            return {
+                "number": hex(number),
+                "hash": _hash("a"),
+                "timestamp": hex(int(block_time.timestamp())),
+            }
+
+        def blocks(self, numbers: list[int]) -> list[dict[str, str]]:
+            return [self.block(number) for number in numbers]
+
+        def logs(
+            self,
+            address: str | None,
+            topics: list[object],
+            start: int,
+            end: int,
+        ) -> list[dict[str, object]]:
+            del address
+            if not start <= 100 <= end:
+                return []
+            if topics[1] is None:
+                return [
+                    transfer_log(external, core, 2_000_000, 0),
+                    transfer_log(pool, core, 9_000_000, 1),
+                ]
+            return [transfer_log(core, external, 500_000, 2)]
+
+    url = f"sqlite+pysqlite:///{tmp_path / 'core-flows.db'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(
+            SettlementPool(
+                id="pool",
+                pool_address=pool,
+                pool_uuid_decimal=Decimal(1),
+                pool_uuid_string="00000000-0000-0000-0000-000000000001",
+                creator_address=core,
+                created_block=1,
+                created_tx=_hash("b"),
+                block_hash=_hash("b"),
+                chain_created_at=block_time,
+                initial_other_addresses=[],
+                creation_rfq_uuid_decimal=None,
+                creation_rfq_uuid_string=None,
+                creation_parent_quote_uuid_decimal=None,
+                creation_parent_quote_uuid_string=None,
+                active=True,
+            )
+        )
+        session.commit()
+
+    indexer = object.__new__(OLPIndexer)
+    indexer.engine = engine
+    indexer.settings = Settings(
+        database_ingest_url=url,
+        arbitrum_safe_block_lag=12,
+        olp_backfill_start_block=1,
+        olp_core_flow_backfill_blocks=100_000,
+        olp_log_chunk_initial=20_000,
+        olp_log_chunk_max=100_000,
+        olp_log_max_chunks_per_stream=5,
+    )
+    indexer.rpc = FlowRPC()
+    indexer._block_cache = {}
+
+    result = indexer._index_core_external_flows()
+    assert result["status"] == "CAUGHT_UP"
+    with Session(engine) as session:
+        rows = list(
+            session.scalars(
+                select(CoreOLPExternalFlow).order_by(CoreOLPExternalFlow.log_index)
+            )
+        )
+        assert [(row.direction, row.amount_usdc) for row in rows] == [
+            ("INFLOW", Decimal("2")),
+            ("OUTFLOW", Decimal("0.5")),
+        ]
+        checkpoints = list(
+            session.scalars(
+                select(OLPIndexerCheckpoint).where(
+                    OLPIndexerCheckpoint.stream.in_(
+                        ["core_external_in", "core_external_out"]
+                    )
+                )
+            )
+        )
+        assert all(row.coverage_start_block == 1 for row in checkpoints)
+    engine.dispose()
+
+
 def test_multicall_encoding_and_result_decoding() -> None:
     token = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
     addresses = [
@@ -844,6 +963,7 @@ def test_olp_indexer_exposes_independent_backfill_jobs() -> None:
         "pool-created",
         "protocol-events",
         "pool-returns",
+        "core-flows",
         "receipt-flows",
         "wallet-balances",
         "reconcile",

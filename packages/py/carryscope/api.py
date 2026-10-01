@@ -56,6 +56,7 @@ def _olp_reader() -> OLPReader | None:
             settings.olp_backfill_start_block,
             settings.olp_data_scope,
             settings.olp_core_event_public_rows,
+            settings.olp_external_flow_retention_rows,
         )
         if isinstance(repository, DatabaseRepository)
         else None
@@ -1496,6 +1497,10 @@ def olp_flows(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
             "unverified_source_injection_24h",
             "pool_to_core_olp_24h",
             "net_pool_deployment_24h",
+            "external_capital_inflow_24h",
+            "external_capital_outflow_24h",
+            "external_net_contribution_24h",
+            "core_olp_vault_change_24h",
         ],
         days,
     ) if reader else []
@@ -1620,7 +1625,100 @@ def olp_anomalies(cursor: str | None = None, limit: int = Query(50, ge=1, le=100
 
 @api_get("/api/v1/olp/methodology", tags=["olp"])
 def olp_methodology() -> JSONResponse:
-    return api_response({"version": OLP_CALCULATION_VERSION, "data_scope": "OLP_CORE_LEDGER" if settings.olp_data_scope == "core" else "FULL_SETTLEMENT", "event_retention": {"database_rows": settings.olp_core_event_retention_rows, "public_search_rows": settings.olp_core_event_public_rows, "scope": "LATEST_COMBINED_POOL_CREATED_AND_OLP_TRANSFER_EVENTS"}, "retained_chain_data": ["PoolCreated registry", "latest bounded PoolCreated and OLPToPoolTransfer event ledger", "Pool to Core OLP USDC returns", "retained-event reconciliation evidence", "current wallet and pool balances", "aggregate metric history", "verified compressed cold archives"], "excluded_chain_data": ["core-ledger event rows older than the configured 100,000-row rolling window", "DepositedAtomic", "BatchDepositedAtomic", "ordinary Deposited and Withdrawn", "OtherPartyAdded event history", "counterparty receipt-flow history", "per-pool balance change history after aggregate-only retention activation"], "source_classes": {"ONCHAIN_VERIFIED": "Direct Arbitrum balances, confirmed OLP events and native USDC transfers.", "OFFICIAL_API": "Variational public metadata statistics.", "DERIVED": "Deterministic perpdex.io calculation from verified chain or official API inputs.", "EXPERIMENTAL": "Research context that cannot yet be independently and completely verified."}, "formulas": {"verified_tvl": "settlement_pool_tvl", "core_olp_vault": "reported_separately_and_excluded_from_verified_tvl", "core_olp_direct_injection": "sum(OLPToPoolTransfer.amount where olpWallet == configured Core OLP vault)", "unverified_source_injection": "sum(OLPToPoolTransfer.amount where olpWallet has no verified funding-source classification)", "net_pool_deployment": "core_olp_to_pools - pools_to_core_olp; N/A while any funding source is unverified", "net_user_exposure": "long_oi - short_oi", "implied_olp_exposure": "short_oi - long_oi", "gross_implied_olp_exposure": "sum(abs(long_oi - short_oi))"}, "address_and_position_visibility": {"counterparty_address_basis": "PoolCreated.otherAddresses", "confirmed_user_eoa": False, "instrument_side_quantity_visible_onchain": False, "required_for_position_resolution": "authorized Quote/RFQ UUID-to-market data"}, "prohibited_inferences": ["An OLPToPoolTransfer event name does not prove its olpWallet is the configured Core OLP vault.", "A Pool counterparty address is not a confirmed user EOA.", "Public chain events do not currently reveal a verifiable instrument, side, quantity or entry price for a user.", "Pool balance is not OLP equity.", "Implied OLP exposure is not an observed external hedge position.", "Hedging wallet balance is not hedge notional.", "Vault divided by exposure is not a solvency ratio."]}, sample_size=0, cache_seconds=3600)
+    data = {
+        "version": OLP_CALCULATION_VERSION,
+        "data_scope": "OLP_CORE_LEDGER"
+        if settings.olp_data_scope == "core"
+        else "FULL_SETTLEMENT",
+        "event_retention": {
+            "database_rows": settings.olp_core_event_retention_rows,
+            "public_search_rows": settings.olp_core_event_public_rows,
+            "scope": "LATEST_COMBINED_POOL_CREATED_AND_OLP_TRANSFER_EVENTS",
+        },
+        "external_flow_retention": {
+            "database_rows": settings.olp_external_flow_retention_rows,
+            "backfill_blocks": settings.olp_core_flow_backfill_blocks,
+            "scope": "OFFICIAL_CORE_OLP_NATIVE_USDC_WITH_NON_POOL_COUNTERPARTIES",
+            "evidence": "ADDRESS_AMOUNT_BLOCK_TX_HASH_WITHOUT_FULL_RECEIPT",
+        },
+        "retained_chain_data": [
+            "PoolCreated registry",
+            "latest bounded PoolCreated and OLPToPoolTransfer event ledger",
+            "Pool to Core OLP USDC returns",
+            "bounded compact non-Pool Core OLP USDC inflows and outflows",
+            "retained-event reconciliation evidence",
+            "current wallet and pool balances",
+            "aggregate metric history",
+            "verified compressed cold archives",
+        ],
+        "excluded_chain_data": [
+            "unrelated Arbitrum transfers",
+            "full receipts for compact Core OLP external-flow rows",
+            "core-ledger rows outside configured rolling windows",
+            "DepositedAtomic",
+            "BatchDepositedAtomic",
+            "ordinary Deposited and Withdrawn",
+            "OtherPartyAdded event history",
+            "counterparty receipt-flow history",
+            "per-pool balance changes after aggregate-only retention activation",
+        ],
+        "source_classes": {
+            "ONCHAIN_VERIFIED": (
+                "Direct Arbitrum balances, confirmed OLP events and native USDC transfers."
+            ),
+            "OFFICIAL_API": "Variational public metadata statistics.",
+            "DERIVED": (
+                "Deterministic perpdex.io calculation from verified chain or official API inputs."
+            ),
+            "EXPERIMENTAL": (
+                "Research context that cannot yet be independently and completely verified."
+            ),
+        },
+        "formulas": {
+            "verified_tvl": "settlement_pool_tvl",
+            "core_olp_vault": "reported_separately_and_excluded_from_verified_tvl",
+            "external_capital_inflow": (
+                "sum(native USDC transfers from non-Pool addresses to configured Core OLP vault)"
+            ),
+            "external_capital_outflow": (
+                "sum(native USDC transfers from configured Core OLP vault to non-Pool addresses)"
+            ),
+            "external_net_contribution": "external_capital_inflow - external_capital_outflow",
+            "core_olp_direct_injection": (
+                "sum(OLPToPoolTransfer.amount where olpWallet == configured Core OLP vault)"
+            ),
+            "unverified_source_injection": (
+                "sum(OLPToPoolTransfer.amount where olpWallet has no verified funding-source "
+                "classification)"
+            ),
+            "net_pool_deployment": (
+                "core_olp_to_pools - pools_to_core_olp; N/A while any funding source is unverified"
+            ),
+            "net_user_exposure": "long_oi - short_oi",
+            "implied_olp_exposure": "short_oi - long_oi",
+            "gross_implied_olp_exposure": "sum(abs(long_oi - short_oi))",
+        },
+        "address_and_position_visibility": {
+            "external_counterparty_identity_verified": False,
+            "counterparty_address_basis": "PoolCreated.otherAddresses",
+            "confirmed_user_eoa": False,
+            "instrument_side_quantity_visible_onchain": False,
+            "required_for_position_resolution": "authorized Quote/RFQ UUID-to-market data",
+        },
+        "prohibited_inferences": [
+            "External Core OLP inflow is not confirmed user funding or team funding.",
+            "An OLPToPoolTransfer event name does not prove its olpWallet is the configured Core "
+            "OLP vault.",
+            "A Pool counterparty address is not a confirmed user EOA.",
+            "Public chain events do not currently reveal a verifiable instrument, side, quantity "
+            "or entry price for a user.",
+            "Pool balance is not OLP equity.",
+            "Implied OLP exposure is not an observed external hedge position.",
+            "Hedging wallet balance is not hedge notional.",
+            "Vault divided by exposure is not a solvency ratio.",
+        ],
+    }
+    return api_response(data, sample_size=0, cache_seconds=3600)
 
 
 @api_get("/api/v1/data-health", tags=["operations"])

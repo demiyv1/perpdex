@@ -136,6 +136,12 @@ cd "$active_dir"
 install -o root -g root -m 0644 \
   infra/systemd/carryscope-lighter-buyback-watch.service \
   /etc/systemd/system/carryscope-lighter-buyback-watch.service
+install -o root -g root -m 0644 \
+  infra/systemd/carryscope-olp-core-flows.timer \
+  /etc/systemd/system/carryscope-olp-core-flows.timer
+install -o root -g root -m 0644 \
+  infra/systemd/carryscope-olp-retention.timer \
+  /etc/systemd/system/carryscope-olp-retention.timer
 systemctl daemon-reload
 "${compose[@]}" config --quiet
 "${compose[@]}" build migrate api web collector research
@@ -146,7 +152,7 @@ systemctl daemon-reload
 # The production origin proxy is managed on the host and already owns 80/443.
 # Starting the optional Compose Caddy service here would conflict with it.
 "${compose[@]}" up -d api web
-systemctl enable --now carryscope-lighter-buyback-watch.service
+systemctl enable --now carryscope-lighter-buyback-watch.service carryscope-olp-core-flows.timer carryscope-olp-retention.timer
 
 for attempt in {1..45}; do
   if curl -ksSf --resolve "$health_host:443:127.0.0.1" \

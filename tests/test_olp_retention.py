@@ -9,6 +9,7 @@ from carryscope.config import Settings
 from carryscope.models import (
     Base,
     ClearingEvent,
+    CoreOLPExternalFlow,
     OLPReconciliationResult,
     SettlementPool,
     SettlementPoolParty,
@@ -73,6 +74,25 @@ def _reconciliation(index: int) -> OLPReconciliationResult:
     )
 
 
+def _external_flow(index: int) -> CoreOLPExternalFlow:
+    timestamp = datetime(2026, 9, 1, tzinfo=UTC) + timedelta(minutes=index)
+    return CoreOLPExternalFlow(
+        id=f"external-{index}",
+        created_at=timestamp,
+        chain_id=42161,
+        block_number=index,
+        block_hash="0x" + f"{index:064x}",
+        block_timestamp=timestamp,
+        tx_hash="0x" + f"{index + 10_000:064x}",
+        log_index=0,
+        direction="INFLOW" if index % 2 else "OUTFLOW",
+        counterparty_address=f"0x{index + 500:040x}",
+        counterparty_role="unknown",
+        amount_raw=Decimal(index * 1_000_000),
+        amount_usdc=Decimal(index),
+    )
+
+
 def test_retention_keeps_newest_rows_and_matching_reconciliations(tmp_path: Path) -> None:
     url = f"sqlite+pysqlite:///{tmp_path / 'olp-retention.db'}"
     engine = create_engine(url)
@@ -83,9 +103,14 @@ def test_retention_keeps_newest_rows_and_matching_reconciliations(tmp_path: Path
             session.add(_event(index, event_type))
             if event_type == "olp_to_pool_transfer":
                 session.add(_reconciliation(index))
+            session.add(_external_flow(index))
         session.commit()
 
-    result = prune_olp_core_events(Settings(database_migrator_url=url), retain_rows=3)
+    result = prune_olp_core_events(
+        Settings(database_migrator_url=url),
+        retain_rows=3,
+        external_retain_rows=2,
+    )
 
     assert result == {
         "status": "PRUNED",
@@ -94,10 +119,21 @@ def test_retention_keeps_newest_rows_and_matching_reconciliations(tmp_path: Path
         "events_deleted": 3,
         "reconciliations_deleted": 1,
         "rows_after": 3,
+        "external_flow_retention_rows": 2,
+        "external_flows_before": 6,
+        "external_flows_deleted": 4,
+        "external_flows_after": 2,
     }
     with Session(engine) as session:
         assert list(session.scalars(select(ClearingEvent.block_number).order_by(ClearingEvent.block_number))) == [4, 5, 6]
         assert session.scalar(select(func.count()).select_from(OLPReconciliationResult)) == 2
+        assert list(
+            session.scalars(
+                select(CoreOLPExternalFlow.block_number).order_by(
+                    CoreOLPExternalFlow.block_number
+                )
+            )
+        ) == [5, 6]
     engine.dispose()
 
 

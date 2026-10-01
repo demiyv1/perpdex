@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly compact Core OLP external USDC flow indexing
+
+[Timer]
+OnCalendar=*-*-* *:23:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+Unit=carryscope-job@olp-core-flows.service
+
+[Install]
+WantedBy=timers.target

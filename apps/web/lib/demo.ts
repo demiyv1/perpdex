@@ -67,6 +67,16 @@ export const methodology = [
     ],
   },
   {
+    title: "Core OLP 外部资金流口径",
+    body: "“外部流入”仅统计非 Settlement Pool 地址转入已配置官方 Core OLP 地址的 Arbitrum 原生 USDC；“外部流出”为相反方向；“外部净注资”是在同一滚动 24 小时窗口内用流入减去流出。三者与 OLPToPoolTransfer 注资事件、Pool → Core OLP 回流及 Pool 净部署分开计算。对手方可能属于团队、用户或运营方，但仅凭转账无法确认身份和用途，因此外部净注资不等于利润、经审计收入或已确认用户净充值。两个方向的索引未完整覆盖窗口时统一显示 N/A。",
+    formula: "external_net_contribution_24h = non_pool_inflow_to_core_olp - core_olp_outflow_to_non_pool",
+    tags: ["ARBITRUM NATIVE USDC", "NON-POOL COUNTERPARTIES", "ROLLING 24H", "DERIVED", "FAIL CLOSED"],
+    sources: [
+      { label: "Arbiscan · Core OLP", href: "https://arbiscan.io/address/0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd" },
+      { label: "Arbiscan · Native USDC", href: "https://arbiscan.io/token/0xaf88d065e77c8cc2239327c5edb3a432268e5831" },
+    ],
+  },
+  {
     title: "协议金库正向余额增量口径",
     body: "本站在每日 UTC 0 点日界后读取 0x5e91…d645 的 Arbitrum 原生 USDC 余额，并写入 PostgreSQL 日快照。“协议金库正向余额增量（实验参考）”按 max(当日余额 − 前一日余额, 0) 计算；充值、运营拨款和其他调拨同样可能形成正向余额变化，因此不是经审计的会计收入。价值捕获页面展示 90 日，相关日快照保留 92 日循环窗口。",
     formula: "experimental_treasury_income = max(balance_today - balance_previous_day, 0)",
