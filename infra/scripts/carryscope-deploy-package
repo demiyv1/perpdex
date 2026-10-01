@@ -140,6 +140,9 @@ install -o root -g root -m 0644 \
   infra/systemd/carryscope-olp-core-flows.timer \
   /etc/systemd/system/carryscope-olp-core-flows.timer
 install -o root -g root -m 0644 \
+  infra/systemd/carryscope-olp-core-flows-backfill.timer \
+  /etc/systemd/system/carryscope-olp-core-flows-backfill.timer
+install -o root -g root -m 0644 \
   infra/systemd/carryscope-olp-retention.timer \
   /etc/systemd/system/carryscope-olp-retention.timer
 systemctl daemon-reload

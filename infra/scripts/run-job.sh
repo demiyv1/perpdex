@@ -45,6 +45,28 @@ case "$job" in
         fi
         exit 0
       fi
+      if [ "$job" = "olp-core-flows" ]; then
+        set +e
+        output=$($compose --profile jobs run --rm \
+          --name "carryscope-job-$job" \
+          -e "OLP_LOG_MAX_CHUNKS_PER_STREAM=$max_chunks" \
+          collector carryscope olp "$olp_job" 2>&1)
+        result=$?
+        set -e
+        printf '%s\n' "$output"
+        [ "$result" -eq 0 ] || exit "$result"
+        if printf '%s\n' "$output" | grep -q '"status": "CAUGHT_UP"'; then
+          # Retire the temporary ten-minute backfill cadence only after both
+          # directional streams reach the same safe head. Keep the normal
+          # hourly incremental timer enabled before disabling acceleration.
+          if systemctl enable --now carryscope-olp-core-flows.timer \
+            >/dev/null 2>&1; then
+            systemctl disable --now carryscope-olp-core-flows-backfill.timer \
+              >/dev/null 2>&1 || true
+          fi
+        fi
+        exit 0
+      fi
       exec $compose --profile jobs run --rm \
         --name "carryscope-job-$job" \
         -e "OLP_LOG_MAX_CHUNKS_PER_STREAM=$max_chunks" \

@@ -1,0 +1,11 @@
+[Unit]
+Description=Temporary accelerated Core OLP external-flow backfill
+
+[Timer]
+OnCalendar=*-*-* *:0/10:15 UTC
+Persistent=true
+RandomizedDelaySec=15
+Unit=carryscope-job@olp-core-flows.service
+
+[Install]
+WantedBy=timers.target
