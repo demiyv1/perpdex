@@ -34,7 +34,10 @@ case "$job" in
         set -e
         printf '%s\n' "$output"
         [ "$result" -eq 0 ] || exit "$result"
-        if printf '%s\n' "$output" | grep -q '"status": "CAUGHT_UP"'; then
+        top_level_status=$(printf '%s\n' "$output" \
+          | sed -n 's/^[[:space:]]*"status":[[:space:]]*"\([^"]*\)".*/\1/p' \
+          | head -n 1)
+        if [ "$top_level_status" = "CAUGHT_UP" ]; then
           # Restore the normal cadence before retiring temporary acceleration,
           # so a failed systemd operation can never leave the stream unscheduled.
           if systemctl enable --now carryscope-olp-protocol-events.timer \
@@ -55,7 +58,10 @@ case "$job" in
         set -e
         printf '%s\n' "$output"
         [ "$result" -eq 0 ] || exit "$result"
-        if printf '%s\n' "$output" | grep -q '"status": "CAUGHT_UP"'; then
+        top_level_status=$(printf '%s\n' "$output" \
+          | sed -n 's/^[[:space:]]*"status":[[:space:]]*"\([^"]*\)".*/\1/p' \
+          | head -n 1)
+        if [ "$top_level_status" = "CAUGHT_UP" ]; then
           # Retire the temporary ten-minute backfill cadence only after both
           # directional streams reach the same safe head. Keep the normal
           # hourly incremental timer enabled before disabling acceleration.
