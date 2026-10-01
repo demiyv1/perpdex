@@ -2,6 +2,7 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -38,6 +39,7 @@ from carryscope.olp_monitor import (
     decode_try_aggregate_result,
     encode_try_aggregate_balance_calls,
     is_expected_pool_creator,
+    olp_injection_source_summary,
     previous_utc_day_window,
     protocol_event_source_address,
     raw_usdc,
@@ -81,6 +83,25 @@ def test_raw_usdc_never_uses_binary_float() -> None:
     assert raw_usdc(123_456_789) == Decimal("123.456789")
     with pytest.raises(ValueError):
         raw_usdc(-1)
+
+
+def test_olp_injection_sources_are_not_inferred_from_event_name() -> None:
+    core = "0x" + "11" * 20
+    loss_refund = "0x" + "22" * 20
+    unresolved = "0x" + "33" * 20
+    summary = olp_injection_source_summary(
+        [
+            SimpleNamespace(party_one=core, party_one_amount=Decimal("10")),
+            SimpleNamespace(party_one=loss_refund, party_one_amount=Decimal("3")),
+            SimpleNamespace(party_one=unresolved, party_one_amount=Decimal("2.5")),
+        ],
+        core_address=core,
+        wallet_roles={loss_refund: "loss_refund"},
+    )
+    assert summary["direct_core"] == Decimal("10")
+    assert summary["known_non_core"] == Decimal("3")
+    assert summary["unverified"] == Decimal("2.5")
+    assert summary["unverified_addresses"] == [unresolved]
 
 
 def test_previous_utc_day_and_activity_counts_use_closed_calendar_day(tmp_path) -> None:

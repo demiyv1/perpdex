@@ -5,6 +5,7 @@ import { echarts } from "@/lib/echarts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "./Language";
 import { EmptyState, MetricCard, Panel, StatusBadge } from "./UI";
+import { LocalizedLink as Link } from "./LocalizedLink";
 import { cachedApiFetch } from "@/lib/api-cache";
 import { useVisiblePolling } from "./useVisiblePolling";
 
@@ -23,8 +24,10 @@ export type OlpOverview = {
   settlement_pool_tvl?: string | null;
   core_olp_vault?: string | null;
   core_olp_injection_24h?: string | null;
+  unverified_source_injection_24h?: string | null;
   pool_to_core_olp_24h?: string | null;
   net_pool_deployment_24h?: string | null;
+  metric_status?: Record<string, { completeness: string; na_reason: string | null }>;
   total_oi?: string | null;
   gross_implied_olp_exposure?: string | null;
   total_pools?: number;
@@ -38,12 +41,12 @@ export type OlpOverview = {
   new_pool_addresses_yesterday?: number | null;
   expected_pool_creator_address?: string;
 };
-export type OlpMetricPoint = { timestamp: string; metric_key: string; value: string | null; source_classification: string; completeness: string };
-type Pool = { pool_address: string; pool_uuid_string: string; created_at: string; creator_address: string; created_tx: string; counterparties: string[]; current_usdc: string | null; inflow_24h: string; outflow_24h: string; net_flow_24h: string; last_activity: string | null; active: boolean; creation_rfq_uuid_string: string | null; creation_parent_quote_uuid_string: string | null };
+export type OlpMetricPoint = { timestamp: string; metric_key: string; value: string | null; source_classification: string; completeness: string; na_reason?: string | null };
+export type Pool = { pool_address: string; pool_uuid_string: string; created_at: string; creator_address: string; created_tx: string; counterparties: string[]; current_usdc: string | null; inflow_24h: string; outflow_24h: string; net_flow_24h: string; last_activity: string | null; active: boolean; creation_rfq_uuid_string: string | null; creation_parent_quote_uuid_string: string | null };
 type Settlement = { timestamp: string; event_type: string; pool_address: string | null; tx_hash: string; party_one: string | null; party_two: string | null; counterparty_addresses?: string[]; party_one_amount: string | null; party_two_amount: string | null; reconciled: boolean | null; pool_uuid_string: string | null; rfq_uuid_string: string | null };
-type RiskMarket = { ticker: string; name: string; long_oi: string; short_oi: string; net_user_exposure: string; implied_olp_exposure: string; imbalance_ratio: string | null; funding_rate_raw: string | null; funding_interval_s: number | null; funding_rate_annualized: string | null; funding_annualized_label: string | null };
-type Risk = { total_oi: string | null; gross_implied_olp_exposure: string | null; core_olp_vault: string | null; vault_to_gross_implied_exposure: string | null; largest_market_imbalance: RiskMarket | null };
-type CursorPage<T> = { items: T[]; page: { limit: number; next_cursor: string | null; has_more: boolean; total?: number; public_window_rows?: number; retention_rows?: number } };
+export type RiskMarket = { ticker: string; name: string; long_oi: string; short_oi: string; net_user_exposure: string; implied_olp_exposure: string; imbalance_ratio: string | null; funding_rate_raw: string | null; funding_interval_s: number | null; funding_rate_annualized: string | null; funding_annualized_label: string | null };
+export type Risk = { total_oi: string | null; gross_implied_olp_exposure: string | null; core_olp_vault: string | null; vault_to_gross_implied_exposure: string | null; largest_market_imbalance: RiskMarket | null };
+export type CursorPage<T> = { items: T[]; page: { limit: number; next_cursor: string | null; has_more: boolean; total?: number; public_window_rows?: number; retention_rows?: number } };
 
 function decimal(value: string | null | undefined): Decimal | null {
   if (value === null || value === undefined || value === "") return null;
@@ -63,6 +66,20 @@ function signedMoney(value: string | null | undefined): string {
   const parsed = decimal(value);
   if (!parsed) return value === "0" ? "$0.00" : "N/A";
   return `${parsed.greaterThan(0) ? "+" : ""}${money(parsed.toFixed())}`;
+}
+
+function settlementKey(event: Settlement, index: number): string {
+  return [
+    event.tx_hash,
+    event.event_type,
+    event.pool_address,
+    event.party_one,
+    event.party_two,
+    event.party_one_amount,
+    event.party_two_amount,
+    event.timestamp,
+    index,
+  ].join(":");
 }
 
 function percent(value: string | null | undefined, alreadyPercent = false): string {
@@ -119,27 +136,33 @@ async function read<T>(path: string, preferCache: boolean): Promise<T> {
   return (await response.json() as Envelope<T>).data;
 }
 
+export type OlpView = "overview" | "settlements" | "olp" | "exposure";
+
 export type OlpOverviewInitialData = {
+  view: OlpView;
   overview: OlpOverview;
-  tvl: OlpMetricPoint[];
-  flows: OlpMetricPoint[];
-  riskHistory: OlpMetricPoint[];
+  tvl?: OlpMetricPoint[];
+  flows?: OlpMetricPoint[];
+  riskHistory?: OlpMetricPoint[];
+  pools?: Pool[];
+  poolPage?: CursorPage<Pool>["page"];
+  risk?: Risk;
+  markets?: RiskMarket[];
 };
 
-export function OlpMonitor({ initialData = null, initialError = null }: { initialData?: OlpOverviewInitialData | null; initialError?: string | null } = {}) {
+export function OlpMonitor({ view, initialData = null, initialError = null }: { view: OlpView; initialData?: OlpOverviewInitialData | null; initialError?: string | null }) {
   const { pick } = useLanguage();
-  const [tab, setTab] = useState<"overview" | "settlement" | "risk" | "methodology">("overview");
   const [overview, setOverview] = useState<OlpOverview | null>(initialData?.overview ?? null);
   const [tvl, setTvl] = useState<OlpMetricPoint[]>(initialData?.tvl ?? []);
   const [flows, setFlows] = useState<OlpMetricPoint[]>(initialData?.flows ?? []);
   const [riskHistory, setRiskHistory] = useState<OlpMetricPoint[]>(initialData?.riskHistory ?? []);
-  const [pools, setPools] = useState<Pool[]>([]);
+  const [pools, setPools] = useState<Pool[]>(initialData?.pools ?? []);
   const [poolSearchDraft, setPoolSearchDraft] = useState("");
   const [poolSearch, setPoolSearch] = useState("");
   const [poolSort, setPoolSort] = useState<"balance" | "created">("balance");
   const [poolCursor, setPoolCursor] = useState<string | null>(null);
   const [poolCursorHistory, setPoolCursorHistory] = useState<Array<string | null>>([]);
-  const [poolPage, setPoolPage] = useState<CursorPage<Pool>["page"] | null>(null);
+  const [poolPage, setPoolPage] = useState<CursorPage<Pool>["page"] | null>(initialData?.poolPage ?? null);
   const [transferEvents, setTransferEvents] = useState<Settlement[]>([]);
   const [poolCreatedEvents, setPoolCreatedEvents] = useState<Settlement[]>([]);
   const [transferPage, setTransferPage] = useState<CursorPage<Settlement>["page"] | null>(null);
@@ -151,19 +174,27 @@ export function OlpMonitor({ initialData = null, initialError = null }: { initia
   const [ledgerSearchDraft, setLedgerSearchDraft] = useState("");
   const [ledgerSearch, setLedgerSearch] = useState("");
   const [settlementView, setSettlementView] = useState<"pools" | "transfers" | "pool_created">("pools");
-  const [risk, setRisk] = useState<Risk | null>(null);
-  const [markets, setMarkets] = useState<RiskMarket[]>([]);
+  const [risk, setRisk] = useState<Risk | null>(initialData?.risk ?? null);
+  const [markets, setMarkets] = useState<RiskMarket[]>(initialData?.markets ?? []);
   const [error, setError] = useState<string | null>(initialError);
-  const loadedKeys = useRef(new Set(initialData ? ["overview"] : []));
+  const loadedKeys = useRef(new Set<string>());
+  const initializedFromServer = useRef(initialData?.view === view && !initialError);
 
   const refreshOverview = useCallback(async (preferCache = true) => {
-    const [o, t, f, rh] = await Promise.all([
+    const [o, t] = await Promise.all([
+      read<OlpOverview>("/api/v1/olp/overview", preferCache),
+      read<OlpMetricPoint[]>("/api/v1/olp/tvl/history?days=30", preferCache),
+    ]);
+    setOverview(o); setTvl(t);
+  }, []);
+
+  const refreshOlp = useCallback(async (preferCache = true) => {
+    const [o, t, f] = await Promise.all([
       read<OlpOverview>("/api/v1/olp/overview", preferCache),
       read<OlpMetricPoint[]>("/api/v1/olp/tvl/history?days=30", preferCache),
       read<OlpMetricPoint[]>("/api/v1/olp/flows?days=30", preferCache),
-      read<OlpMetricPoint[]>("/api/v1/olp/risk/history?days=30", preferCache),
     ]);
-    setOverview(o); setTvl(t); setFlows(f); setRiskHistory(rh);
+    setOverview(o); setTvl(t); setFlows(f);
   }, []);
 
   const refreshSettlement = useCallback(async (preferCache = true) => {
@@ -191,67 +222,96 @@ export function OlpMonitor({ initialData = null, initialError = null }: { initia
   }, [ledgerSearch, poolCreatedCursor, poolCursor, poolSearch, poolSort, settlementView, transferCursor]);
 
   const refreshRisk = useCallback(async (preferCache = true) => {
-    const [o, r, m] = await Promise.all([
+    const [o, r, m, rh] = await Promise.all([
       read<OlpOverview>("/api/v1/olp/overview", preferCache),
       read<Risk>("/api/v1/olp/risk", preferCache),
       read<CursorPage<RiskMarket>>("/api/v1/olp/risk/markets?limit=50", preferCache),
+      read<OlpMetricPoint[]>("/api/v1/olp/risk/history?days=30", preferCache),
     ]);
-    setOverview(o); setRisk(r); setMarkets(m.items);
+    setOverview(o); setRisk(r); setMarkets(m.items); setRiskHistory(rh);
   }, []);
 
-  const activeKey = tab === "settlement"
+  const activeKey = view === "settlements"
     ? `settlement:${settlementView}:${poolSort}:${poolSearch}:${poolCursor ?? ""}:${ledgerSearch}:${transferCursor ?? ""}:${poolCreatedCursor ?? ""}`
-    : tab;
+    : view;
   const refreshActive = useCallback(async (preferCache = false) => {
-    if (tab === "methodology") return;
     try {
-      if (tab === "overview") await refreshOverview(preferCache);
-      else if (tab === "settlement") await refreshSettlement(preferCache);
+      if (view === "overview") await refreshOverview(preferCache);
+      else if (view === "settlements") await refreshSettlement(preferCache);
+      else if (view === "olp") await refreshOlp(preferCache);
       else await refreshRisk(preferCache);
       loadedKeys.current.add(activeKey);
       setError(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "UNKNOWN");
     }
-  }, [activeKey, refreshOverview, refreshRisk, refreshSettlement, tab]);
+  }, [activeKey, refreshOlp, refreshOverview, refreshRisk, refreshSettlement, view]);
 
   useEffect(() => {
-    if (tab === "methodology" || loadedKeys.current.has(activeKey)) return;
+    if (initializedFromServer.current) {
+      initializedFromServer.current = false;
+      loadedKeys.current.add(activeKey);
+      return;
+    }
+    if (loadedKeys.current.has(activeKey)) return;
     void refreshActive(true);
-  }, [activeKey, refreshActive, tab]);
+  }, [activeKey, refreshActive]);
+  // The route-specific effect performs an immediate recovery fetch when SSR data
+  // is missing. Polling therefore always waits one full interval and never
+  // duplicates the first request during hydration.
   useVisiblePolling(() => refreshActive(false), true);
 
   const status = overview?.publication_status ?? "BACKFILLING";
   const eventPage = settlementView === "transfers" ? transferPage : poolCreatedPage;
   const eventCursorHistory = settlementView === "transfers" ? transferCursorHistory : poolCreatedCursorHistory;
-  const labels = useMemo(() => ({ onchain_verified_tvl: pick("链上核验 TVL", "On-chain Verified TVL"), official_tvl: pick("官方 TVL", "Official TVL"), core_olp_vault: pick("Core OLP 金库（TVL 外）", "Core OLP Vault (ex-TVL)"), core_olp_injection_24h: pick("OLP → Pool 注入（24H）", "OLP → Pool Injection (24H)"), pool_to_core_olp_24h: pick("Pool → OLP 回流（24H）", "Pool → OLP Return (24H)"), net_pool_deployment_24h: pick("净部署资金（24H）", "Net Deployed Capital (24H)"), gross_implied_olp_exposure: pick("推定 OLP 总敞口", "Gross Implied OLP Exposure"), total_oi: pick("官方总 OI", "Official Total OI") }), [pick]);
+  const labels = useMemo(() => ({ onchain_verified_tvl: pick("链上核验 TVL", "On-chain Verified TVL"), official_tvl: pick("官方 TVL", "Official TVL"), core_olp_vault: pick("Core OLP 金库（TVL 外）", "Core OLP Vault (ex-TVL)"), core_olp_injection_24h: pick("Core OLP 直接注入（24H）", "Direct Core OLP Injection (24H)"), unverified_source_injection_24h: pick("未核验来源 → Pool（24H）", "Unverified Source → Pool (24H)"), pool_to_core_olp_24h: pick("Pool → OLP 回流（24H）", "Pool → OLP Return (24H)"), net_pool_deployment_24h: pick("净部署资金（24H）", "Net Deployed Capital (24H)"), gross_implied_olp_exposure: pick("推定 OLP 总敞口", "Gross Implied OLP Exposure"), total_oi: pick("官方总 OI", "Official Total OI") }), [pick]);
+  const hasSourceClassification = overview !== null && Object.prototype.hasOwnProperty.call(overview, "unverified_source_injection_24h");
+  const netDeploymentValue = hasSourceClassification ? overview?.net_pool_deployment_24h : null;
+  const netDeploymentReason = overview?.metric_status?.net_pool_deployment_24h?.na_reason
+    ?? (hasSourceClassification ? null : "SOURCE_CLASSIFICATION_PENDING");
+  const unverifiedSourceStatus = overview?.metric_status?.unverified_source_injection_24h?.completeness
+    ?? (hasSourceClassification ? "NOT_TESTED" : "PARTIAL");
 
   return <>
     <div className="olp-status-strip"><SourceBadge>ONCHAIN_VERIFIED</SourceBadge><SourceBadge>OFFICIAL_API</SourceBadge><SourceBadge>DERIVED</SourceBadge><SourceBadge>EXPERIMENTAL</SourceBadge><StatusBadge tone="info">{pick("OLP 核心账本", "OLP core ledger")}</StatusBadge><span>{pick("当前发布状态", "Publication state")}</span><StatusBadge tone={status === "READY_FOR_TEST_PUBLICATION" ? "good" : "warning"}>{status}</StatusBadge></div>
     {error && <div className="market-alert"><strong>REFRESH_FAILED</strong><span>{pick("保留最后成功数据；API 暂时不可用。", "Keeping the last successful view; API is temporarily unavailable.")} · {error}</span></div>}
-    <div className="olp-tabs" role="tablist">
-      {(["overview", "settlement", "risk", "methodology"] as const).map((value) => <button key={value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{value === "overview" ? pick("总览", "Overview") : value === "settlement" ? pick("资金结算", "Settlement") : value === "risk" ? pick("风险敞口", "Risk") : pick("方法说明", "Methodology")}</button>)}
-    </div>
-
-    {tab === "overview" && <div className="olp-tab-body">
+    {view === "overview" && <div className="olp-tab-body">
       <div className="metric-grid olp-metric-grid">
         <MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "链上核验 TVL", en: "Verified TVL" }} value={money(overview?.onchain_verified_tvl)} detail={{ zh: "仅 Settlement Pools · 不含 Core OLP Vault", en: "Settlement Pools only · excludes Core OLP Vault" }} tone="good" validation={status} meta="ONCHAIN VERIFIED" />
         <MetricCard source={{ zh: "官方 API", en: "Official API" }} label={{ zh: "官方 TVL", en: "Official TVL" }} value={money(overview?.official_tvl)} detail={{ zh: "Variational /metadata/stats", en: "Variational /metadata/stats" }} tone="info" validation={status} meta="OFFICIAL API" />
         <MetricCard source={{ zh: "推导计算", en: "Derived" }} label={{ zh: "TVL 差值", en: "TVL Difference" }} value={signedMoney(overview?.tvl_difference)} detail={{ zh: `差异 ${percent(overview?.tvl_difference_pct, true)} · 非安全评分`, en: `${percent(overview?.tvl_difference_pct, true)} difference · not a safety score` }} tone="muted" validation={status} meta="DERIVED" />
         <MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "Core OLP 金库", en: "Core OLP Vault" }} value={money(overview?.core_olp_vault)} detail={{ zh: "独立链上余额 · 不计入核验 TVL", en: "Separate on-chain balance · excluded from verified TVL" }} tone="info" validation={status} meta="ONCHAIN VERIFIED" />
-        <MetricCard source={{ zh: "推导计算", en: "Derived" }} label={{ zh: "净部署资金（24H）", en: "Net Deployed Capital (24H)" }} value={signedMoney(overview?.net_pool_deployment_24h)} detail={{ zh: "OLP → Pool 注入减去 Pool → OLP 回流；不代表用户开平仓或 OLP 盈亏", en: "OLP → Pool injection minus Pool → OLP return; not user opening/closing activity or OLP PnL" }} tone="muted" validation={status} meta="DERIVED" />
+        <MetricCard source={{ zh: "推导计算", en: "Derived" }} label={{ zh: "净部署资金（24H）", en: "Net Deployed Capital (24H)" }} value={signedMoney(netDeploymentValue)} detail={{ zh: netDeploymentReason ? `暂停计算 · ${netDeploymentReason}` : "Core OLP 直接注入减去 Pool → Core OLP 回流；不代表用户开平仓或 OLP 盈亏", en: netDeploymentReason ? `Calculation paused · ${netDeploymentReason}` : "Direct Core OLP injection minus Pool → Core OLP return; not user opening/closing activity or OLP PnL" }} tone="muted" validation={netDeploymentReason ? "PARTIAL" : status} meta={netDeploymentReason ? "DERIVED · PARTIAL" : "DERIVED"} />
         <MetricCard source={{ zh: "推导计算", en: "Derived" }} label={{ zh: "推定 OLP 总敞口", en: "Gross Implied OLP Exposure" }} value={money(overview?.gross_implied_olp_exposure)} detail={{ zh: "用户多空失衡绝对值之和", en: "Sum of absolute user OI imbalances" }} tone="warning" validation={status} meta="DERIVED" />
       </div>
       {!overview?.onchain_verified_tvl && <EmptyState title={{ zh: "链上回填尚未完成", en: "Chain backfill is incomplete" }} reason={{ zh: "在 Factory Pool 数、完整 Multicall 和抽样对账通过前，不发布 Verified TVL。", en: "Verified TVL remains unpublished until Factory count, complete Multicall and sampled reconciliation pass." }} />}
       <div className="olp-chart-grid">
         <Panel title={{ zh: "链上核验 TVL、官方 TVL 与 Core OLP", en: "Verified TVL, Official TVL and Core OLP" }} sub={{ zh: "同窗快照；Core OLP 单独展示且不计入 TVL", en: "Time-aligned snapshots; Core OLP is shown separately and excluded from TVL" }} className="span-2"><OlpChart points={tvl} keys={["onchain_verified_tvl", "official_tvl", "core_olp_vault"]} labels={labels} /></Panel>
-        <Panel title={{ zh: "OLP 与 Pool 资金流（24H）", en: "OLP and Pool Capital Flows (24H)" }} sub={{ zh: "注入为 OLP → Pool，回流为 Pool → OLP，净部署为注入减回流；仅表示 USDC 流动，不代表用户开平仓或 OLP 盈亏", en: "Injection is OLP → Pool, return is Pool → OLP, and net deployment is injection minus return; USDC movement only, not user opening/closing activity or OLP PnL" }} className="span-2"><OlpChart points={flows} keys={["core_olp_injection_24h", "pool_to_core_olp_24h", "net_pool_deployment_24h"]} labels={labels} /></Panel>
-        <Panel title={{ zh: "推定敞口与官方 OI", en: "Implied Exposure vs Official OI" }} sub={{ zh: "推定方向敞口不是已观测到的外部对冲仓位", en: "Implied directional exposure is not an observed external hedge position" }} className="span-2"><OlpChart points={riskHistory} keys={["gross_implied_olp_exposure", "total_oi"]} labels={labels} /></Panel>
+      </div>
+      <div className="olp-route-cards">
+        <Link href="/dex/variational/settlements"><span>01</span><strong>{pick("结算账本", "Settlement Ledger")}</strong><small>{pick("查询 Pool、资金转账与创建事件", "Query Pools, fund transfers and creation events")}</small></Link>
+        <Link href="/dex/variational/onchain/olp"><span>02</span><strong>{pick("OLP 资金核验", "OLP Capital Verification")}</strong><small>{pick("查看余额、部署、回流和 30 日历史", "Review balances, deployment, returns and 30-day history")}</small></Link>
+        <Link href="/dex/variational/onchain/exposure"><span>03</span><strong>{pick("风险敞口", "Exposure")}</strong><small>{pick("查看用户 OI 失衡与推定 OLP 敞口", "Review user OI imbalance and implied OLP exposure")}</small></Link>
       </div>
     </div>}
 
-    {tab === "settlement" && <div className="olp-tab-body">
-      <div className="metric-grid olp-metric-grid"><MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "结算池数量", en: "Settlement Pools" }} value={`${overview?.total_pools ?? 0} ${pick("地址", "addresses")}`} detail={{ zh: `余额快照同窗数量${overview?.pending_pool_balance_count ? ` · ${overview.pending_pool_balance_count} 个新 Pool 待下轮余额快照` : ""}`, en: `Time-aligned balance snapshot${overview?.pending_pool_balance_count ? ` · ${overview.pending_pool_balance_count} new pools pending the next snapshot` : ""}` }} meta={overview?.snapshot_block_number ? `ONCHAIN VERIFIED · BLOCK ${overview.snapshot_block_number}` : "ONCHAIN VERIFIED"} /><MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "昨日新增", en: "New Pools Yesterday" }} value={overview?.new_pool_addresses_yesterday == null ? "N/A" : `${overview.new_pool_addresses_yesterday} ${pick("地址", "addresses")}`} detail={{ zh: overview?.new_pool_addresses_yesterday == null ? `数据日 ${overview?.settlement_activity_day_utc ?? "N/A"} UTC · ${overview?.settlement_activity_na_reason ?? "DAILY_SNAPSHOT_INCOMPLETE"}` : `数据日 ${overview.settlement_activity_day_utc} UTC · PoolCreated 唯一地址`, en: overview?.new_pool_addresses_yesterday == null ? `Data day ${overview?.settlement_activity_day_utc ?? "N/A"} UTC · ${overview?.settlement_activity_na_reason ?? "DAILY_SNAPSHOT_INCOMPLETE"}` : `Data day ${overview.settlement_activity_day_utc} UTC · unique PoolCreated addresses` }} meta={overview?.settlement_activity_completeness === "PASS" ? "ONCHAIN VERIFIED · UTC DAY" : "NOT_TESTED · UTC DAY"} /><MetricCard source={{ zh: "推导计算", en: "Derived" }} label={{ zh: "昨日活跃地址", en: "Active Addresses Yesterday" }} value={overview?.active_pool_addresses_yesterday == null ? "N/A" : `${overview.active_pool_addresses_yesterday} ${pick("地址", "addresses")}`} detail={{ zh: overview?.active_pool_addresses_yesterday == null ? `数据日 ${overview?.settlement_activity_day_utc ?? "N/A"} UTC · ${overview?.settlement_activity_na_reason ?? "DAILY_SNAPSHOT_INCOMPLETE"}` : `数据日 ${overview.settlement_activity_day_utc} UTC · 发生注入或回流的唯一 Pool 地址`, en: overview?.active_pool_addresses_yesterday == null ? `Data day ${overview?.settlement_activity_day_utc ?? "N/A"} UTC · ${overview?.settlement_activity_na_reason ?? "DAILY_SNAPSHOT_INCOMPLETE"}` : `Data day ${overview.settlement_activity_day_utc} UTC · unique Pools with injection or return activity` }} meta={overview?.settlement_activity_completeness === "PASS" ? "DERIVED · UTC DAY" : "NOT_TESTED · UTC DAY"} /><MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "结算池 TVL", en: "Settlement Pool TVL" }} value={money(overview?.settlement_pool_tvl)} detail={{ zh: "完整同区块 Multicall · 与核验 TVL 同口径", en: "Complete same-block Multicall · same scope as verified TVL" }} meta="ONCHAIN VERIFIED" /><MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "OLP → Pool 注入（24H）", en: "OLP → Pool Injection (24H)" }} value={money(overview?.core_olp_injection_24h)} detail={{ zh: "Core OLP 金库转入 Settlement Pools 的 USDC；不代表用户开仓", en: "USDC sent from the Core OLP Vault to Settlement Pools; not user opening activity" }} meta="ONCHAIN VERIFIED" /></div>
+    {view === "olp" && <div className="olp-tab-body">
+      <div className="metric-grid olp-metric-grid">
+        <MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "Core OLP 金库", en: "Core OLP Vault" }} value={money(overview?.core_olp_vault)} detail={{ zh: "独立链上 USDC 余额 · 不计入核验 TVL", en: "Separate on-chain USDC balance · excluded from verified TVL" }} tone="info" validation={status} meta="ONCHAIN VERIFIED" />
+        <MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "Core OLP 直接注入（24H）", en: "Direct Core OLP Injection (24H)" }} value={money(overview?.core_olp_injection_24h)} detail={{ zh: "仅统计 olpWallet 等于已配置 Core OLP 金库地址的事件", en: "Only events whose olpWallet equals the configured Core OLP Vault" }} meta="ONCHAIN VERIFIED · DIRECT" />
+        <MetricCard source={{ zh: "链上事件", en: "On-chain event" }} label={{ zh: "未核验来源 → Pool（24H）", en: "Unverified Source → Pool (24H)" }} value={money(overview?.unverified_source_injection_24h)} detail={{ zh: "金额已由链上事件与 USDC 转账对账，但来源与 Core OLP 的关系尚未核实", en: "Amount is reconciled to on-chain USDC transfers, but the source relationship to Core OLP is not verified" }} tone="warning" validation={unverifiedSourceStatus} meta="ONCHAIN AMOUNT · SOURCE PARTIAL" />
+        <MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "Pool → OLP 回流（24H）", en: "Pool → OLP Return (24H)" }} value={money(overview?.pool_to_core_olp_24h)} detail={{ zh: "Settlement Pools 返回 Core OLP 的 USDC", en: "USDC returned from Settlement Pools to the Core OLP Vault" }} meta="ONCHAIN VERIFIED" />
+        <MetricCard source={{ zh: "推导计算", en: "Derived" }} label={{ zh: "净部署资金（24H）", en: "Net Deployed Capital (24H)" }} value={signedMoney(netDeploymentValue)} detail={{ zh: netDeploymentReason ? `暂停计算 · ${netDeploymentReason}` : "Core OLP 直接注入减回流；不等于利润、亏损或用户开平仓", en: netDeploymentReason ? `Calculation paused · ${netDeploymentReason}` : "Direct Core OLP injection minus return; not profit, loss or user position activity" }} tone="muted" validation={netDeploymentReason ? "PARTIAL" : undefined} meta={netDeploymentReason ? "DERIVED · PARTIAL" : "DERIVED"} />
+      </div>
+      <div className="olp-chart-grid">
+        <Panel title={{ zh: "Core OLP 与链上核验 TVL", en: "Core OLP and Verified TVL" }} sub={{ zh: "Core OLP 独立展示，不计入 Settlement Pools TVL", en: "Core OLP is shown separately and excluded from Settlement Pools TVL" }} className="span-2"><OlpChart points={tvl} keys={["onchain_verified_tvl", "core_olp_vault"]} labels={labels} /></Panel>
+        <Panel title={{ zh: "OLP 与 Pool 资金流（24H）", en: "OLP and Pool Capital Flows (24H)" }} sub={{ zh: "直接 Core 注入、未核验来源注入与回流分开展示；来源未核实前不计算净部署", en: "Direct Core injection, unverified-source injection and returns are separated; net deployment is withheld until source identity is verified" }} className="span-2"><OlpChart points={flows} keys={["core_olp_injection_24h", "unverified_source_injection_24h", "pool_to_core_olp_24h"]} labels={labels} /></Panel>
+      </div>
+      <div className="olp-crosslinks"><Link href="/dex/variational/settlements">{pick("进入结算账本查看 Pool 明细 →", "Open the Settlement Ledger for Pool details →")}</Link><Link href="/dex/variational/onchain#methodology">{pick("查看方法与限制 →", "Review methodology and limitations →")}</Link></div>
+    </div>}
+
+    {view === "settlements" && <div className="olp-tab-body">
+      <div className="metric-grid olp-metric-grid"><MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "结算池数量", en: "Settlement Pools" }} value={`${overview?.total_pools ?? 0} ${pick("地址", "addresses")}`} detail={{ zh: `余额快照同窗数量${overview?.pending_pool_balance_count ? ` · ${overview.pending_pool_balance_count} 个新 Pool 待下轮余额快照` : ""}`, en: `Time-aligned balance snapshot${overview?.pending_pool_balance_count ? ` · ${overview.pending_pool_balance_count} new pools pending the next snapshot` : ""}` }} meta={overview?.snapshot_block_number ? `ONCHAIN VERIFIED · BLOCK ${overview.snapshot_block_number}` : "ONCHAIN VERIFIED"} /><MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "昨日新增", en: "New Pools Yesterday" }} value={overview?.new_pool_addresses_yesterday == null ? "N/A" : `${overview.new_pool_addresses_yesterday} ${pick("地址", "addresses")}`} detail={{ zh: overview?.new_pool_addresses_yesterday == null ? `数据日 ${overview?.settlement_activity_day_utc ?? "N/A"} UTC · ${overview?.settlement_activity_na_reason ?? "DAILY_SNAPSHOT_INCOMPLETE"}` : `数据日 ${overview.settlement_activity_day_utc} UTC · PoolCreated 唯一地址`, en: overview?.new_pool_addresses_yesterday == null ? `Data day ${overview?.settlement_activity_day_utc ?? "N/A"} UTC · ${overview?.settlement_activity_na_reason ?? "DAILY_SNAPSHOT_INCOMPLETE"}` : `Data day ${overview.settlement_activity_day_utc} UTC · unique PoolCreated addresses` }} meta={overview?.settlement_activity_completeness === "PASS" ? "ONCHAIN VERIFIED · UTC DAY" : "NOT_TESTED · UTC DAY"} /><MetricCard source={{ zh: "推导计算", en: "Derived" }} label={{ zh: "昨日活跃地址", en: "Active Addresses Yesterday" }} value={overview?.active_pool_addresses_yesterday == null ? "N/A" : `${overview.active_pool_addresses_yesterday} ${pick("地址", "addresses")}`} detail={{ zh: overview?.active_pool_addresses_yesterday == null ? `数据日 ${overview?.settlement_activity_day_utc ?? "N/A"} UTC · ${overview?.settlement_activity_na_reason ?? "DAILY_SNAPSHOT_INCOMPLETE"}` : `数据日 ${overview.settlement_activity_day_utc} UTC · 发生注入或回流的唯一 Pool 地址`, en: overview?.active_pool_addresses_yesterday == null ? `Data day ${overview?.settlement_activity_day_utc ?? "N/A"} UTC · ${overview?.settlement_activity_na_reason ?? "DAILY_SNAPSHOT_INCOMPLETE"}` : `Data day ${overview.settlement_activity_day_utc} UTC · unique Pools with injection or return activity` }} meta={overview?.settlement_activity_completeness === "PASS" ? "DERIVED · UTC DAY" : "NOT_TESTED · UTC DAY"} /><MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "结算池 TVL", en: "Settlement Pool TVL" }} value={money(overview?.settlement_pool_tvl)} detail={{ zh: "完整同区块 Multicall · 与核验 TVL 同口径", en: "Complete same-block Multicall · same scope as verified TVL" }} meta="ONCHAIN VERIFIED" /><MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "Core OLP 直接注入（24H）", en: "Direct Core OLP Injection (24H)" }} value={money(overview?.core_olp_injection_24h)} detail={{ zh: "仅统计来源地址为 Core OLP 金库的事件；不代表用户开仓", en: "Only events sourced from the Core OLP Vault; not user opening activity" }} meta="ONCHAIN VERIFIED · DIRECT" /><MetricCard source={{ zh: "链上事件", en: "On-chain event" }} label={{ zh: "未核验来源 → Pool（24H）", en: "Unverified Source → Pool (24H)" }} value={money(overview?.unverified_source_injection_24h)} detail={{ zh: "金额已对账，来源身份仍待核实", en: "Amount is reconciled; source identity remains unverified" }} tone="warning" validation={unverifiedSourceStatus} meta="ONCHAIN AMOUNT · SOURCE PARTIAL" /></div>
       <Panel title={{ zh: "资金结算账本", en: "Settlement Ledger" }} sub={{ zh: "通过标签切换用户结算池、资金转账与 Pool 创建事件。用户开仓/平仓均为滚动 24H 链上资金流代理，分别对应 Core OLP → Pool 与 Pool → Core OLP；不能证明具体用户仓位事件。", en: "Switch between user settlement pools, fund transfers and Pool creation events. User open/close labels are rolling 24H on-chain flow proxies for Core OLP → Pool and Pool → Core OLP, not verified position events." }}>
         <div className="olp-event-tabs olp-settlement-view-tabs" role="tablist" aria-label={pick("资金结算视图", "Settlement views")}>
           <button type="button" role="tab" aria-selected={settlementView === "pools"} className={settlementView === "pools" ? "active" : ""} onClick={() => setSettlementView("pools")}>{pick("用户结算池浏览器", "User Settlement Pool Explorer")}</button>
@@ -280,17 +340,20 @@ export function OlpMonitor({ initialData = null, initialError = null }: { initia
           <button className="order-button" type="submit">{pick("搜索最近 1 万条", "Search latest 10,000")}</button>
           {ledgerSearch && <button className="order-button" type="button" onClick={() => { setLedgerSearchDraft(""); setLedgerSearch(""); setTransferCursor(null); setPoolCreatedCursor(null); setTransferCursorHistory([]); setPoolCreatedCursorHistory([]); }}>{pick("清除", "Clear")}</button>}
         </form>
-        {settlementView === "transfers" ? <div className="table-scroll olp-ledger-table"><table><thead><tr><th>{pick("时间", "Time")}</th><th>{pick("来源地址", "Source")}</th><th>{pick("Pool 地址", "Pool")}</th><th>{pick("转账金额", "Amount")}</th><th>{pick("对账状态", "Reconciliation")}</th><th>{pick("交易哈希", "Tx")}</th></tr></thead><tbody>{transferEvents.map((event) => <tr key={`${event.tx_hash}:${event.event_type}`}><td>{event.timestamp.replace("T", " ").slice(0, 19)}</td><td className="mono olp-ledger-id-cell">{event.party_one ? <CopyableAuditId value={event.party_one} label={pick("复制", "Copy")} /> : "N/A"}</td><td className="mono olp-ledger-id-cell">{event.pool_address ? <CopyableAuditId value={event.pool_address} label={pick("复制", "Copy")} /> : "N/A"}</td><td>{money(event.party_one_amount)}</td><td><StatusBadge tone={event.reconciled === true ? "good" : event.reconciled === false ? "critical" : "muted"}>{event.reconciled === null ? "NOT_TESTED" : event.reconciled ? "PASS" : "FAIL"}</StatusBadge></td><td className="mono olp-ledger-id-cell olp-ledger-hash-cell"><CopyableAuditId value={event.tx_hash} label={pick("复制", "Copy")} /></td></tr>)}</tbody></table>{transferEvents.length === 0 && <EmptyState title={{ zh: "暂无转账事件", en: "No transfer events" }} reason={{ zh: "当前查询窗口内没有 OLPToPoolTransfer。", en: "No OLPToPoolTransfer events are available in the current window." }} />}</div> : <div className="table-scroll olp-ledger-table"><table><thead><tr><th>{pick("时间", "Time")}</th><th>{pick("Pool 地址", "Pool")}</th><th>{pick("用户地址", "User Address")}</th><th>RFQ UUID</th><th>{pick("交易哈希", "Tx")}</th><th>Pool UUID</th></tr></thead><tbody>{poolCreatedEvents.map((event) => { const addresses = event.counterparty_addresses ?? []; return <tr key={`${event.tx_hash}:${event.event_type}`}><td>{event.timestamp.replace("T", " ").slice(0, 19)}</td><td className="mono olp-ledger-id-cell">{event.pool_address ? <CopyableAuditId value={event.pool_address} label={pick("复制", "Copy")} /> : "N/A"}</td><td className="mono olp-address-list">{addresses.length ? addresses.map((address) => <CopyableAuditId key={address} value={address} label={pick("复制", "Copy")} />) : "N/A"}</td><td className="mono olp-ledger-uuid-cell">{event.rfq_uuid_string ?? "N/A"}</td><td className="mono olp-ledger-id-cell olp-ledger-hash-cell"><CopyableAuditId value={event.tx_hash} label={pick("复制", "Copy")} /></td><td className="mono olp-ledger-uuid-cell">{event.pool_uuid_string ?? "N/A"}</td></tr>; })}</tbody></table>{poolCreatedEvents.length === 0 && <EmptyState title={{ zh: "暂无 PoolCreated 事件", en: "No PoolCreated events" }} reason={{ zh: "当前查询窗口内没有新建 Pool。", en: "No new pools are available in the current window." }} />}</div>}
+        {settlementView === "transfers" ? <div className="table-scroll olp-ledger-table"><table><thead><tr><th>{pick("时间", "Time")}</th><th>{pick("来源地址", "Source")}</th><th>{pick("Pool 地址", "Pool")}</th><th>{pick("转账金额", "Amount")}</th><th>{pick("对账状态", "Reconciliation")}</th><th>{pick("交易哈希", "Tx")}</th></tr></thead><tbody>{transferEvents.map((event, index) => <tr key={settlementKey(event, index)}><td>{event.timestamp.replace("T", " ").slice(0, 19)}</td><td className="mono olp-ledger-id-cell">{event.party_one ? <CopyableAuditId value={event.party_one} label={pick("复制", "Copy")} /> : "N/A"}</td><td className="mono olp-ledger-id-cell">{event.pool_address ? <CopyableAuditId value={event.pool_address} label={pick("复制", "Copy")} /> : "N/A"}</td><td>{money(event.party_one_amount)}</td><td><StatusBadge tone={event.reconciled === true ? "good" : event.reconciled === false ? "critical" : "muted"}>{event.reconciled === null ? "NOT_TESTED" : event.reconciled ? "PASS" : "FAIL"}</StatusBadge></td><td className="mono olp-ledger-id-cell olp-ledger-hash-cell"><CopyableAuditId value={event.tx_hash} label={pick("复制", "Copy")} /></td></tr>)}</tbody></table>{transferEvents.length === 0 && <EmptyState title={{ zh: "暂无转账事件", en: "No transfer events" }} reason={{ zh: "当前查询窗口内没有 OLPToPoolTransfer。", en: "No OLPToPoolTransfer events are available in the current window." }} />}</div> : <div className="table-scroll olp-ledger-table"><table><thead><tr><th>{pick("时间", "Time")}</th><th>{pick("Pool 地址", "Pool")}</th><th>{pick("用户地址", "User Address")}</th><th>RFQ UUID</th><th>{pick("交易哈希", "Tx")}</th><th>Pool UUID</th></tr></thead><tbody>{poolCreatedEvents.map((event, index) => { const addresses = event.counterparty_addresses ?? []; return <tr key={settlementKey(event, index)}><td>{event.timestamp.replace("T", " ").slice(0, 19)}</td><td className="mono olp-ledger-id-cell">{event.pool_address ? <CopyableAuditId value={event.pool_address} label={pick("复制", "Copy")} /> : "N/A"}</td><td className="mono olp-address-list">{addresses.length ? addresses.map((address) => <CopyableAuditId key={address} value={address} label={pick("复制", "Copy")} />) : "N/A"}</td><td className="mono olp-ledger-uuid-cell">{event.rfq_uuid_string ?? "N/A"}</td><td className="mono olp-ledger-id-cell olp-ledger-hash-cell"><CopyableAuditId value={event.tx_hash} label={pick("复制", "Copy")} /></td><td className="mono olp-ledger-uuid-cell">{event.pool_uuid_string ?? "N/A"}</td></tr>; })}</tbody></table>{poolCreatedEvents.length === 0 && <EmptyState title={{ zh: "暂无 PoolCreated 事件", en: "No PoolCreated events" }} reason={{ zh: "当前查询窗口内没有新建 Pool。", en: "No new pools are available in the current window." }} />}</div>}
         <div className="pagination-bar"><button disabled={eventCursorHistory.length === 0} onClick={() => { if (settlementView === "transfers") { const history = [...transferCursorHistory]; const previous = history.pop() ?? null; setTransferCursorHistory(history); setTransferCursor(previous); } else { const history = [...poolCreatedCursorHistory]; const previous = history.pop() ?? null; setPoolCreatedCursorHistory(history); setPoolCreatedCursor(previous); } }}>← {pick("上一页", "Previous")}</button><span>{pick(`搜索窗口 ${eventPage?.public_window_rows ?? 10_000} 条 · 匹配 ${eventPage?.total ?? 0} 条`, `Search window ${eventPage?.public_window_rows ?? 10_000} rows · ${eventPage?.total ?? 0} matches`)}</span><button disabled={!eventPage?.has_more || !eventPage.next_cursor} onClick={() => { if (settlementView === "transfers") { setTransferCursorHistory((history) => [...history, transferCursor]); setTransferCursor(eventPage?.next_cursor ?? null); } else { setPoolCreatedCursorHistory((history) => [...history, poolCreatedCursor]); setPoolCreatedCursor(eventPage?.next_cursor ?? null); } }}>{pick("下一页", "Next")} →</button></div>
         </>}
       </Panel>
+      <div className="olp-crosslinks"><Link href="/dex/variational/onchain">{pick("查看链上核验总览 →", "Open On-chain Verification Overview →")}</Link><Link href="/dex/variational/onchain/olp">{pick("查看 OLP 资金核验 →", "Open OLP Capital Verification →")}</Link><Link href="/dex/variational/onchain#methodology">{pick("查看方法与数据范围 →", "Review methodology and data scope →")}</Link></div>
     </div>}
 
-    {tab === "risk" && <div className="olp-tab-body">
+    {view === "exposure" && <div className="olp-tab-body">
       <div className="metric-grid olp-metric-grid"><MetricCard source={{ zh: "官方 API", en: "Official API" }} label={{ zh: "官方总 OI", en: "Official Total OI" }} value={money(risk?.total_oi)} detail={{ zh: "Variational 公开统计", en: "Variational public stats" }} meta="OFFICIAL API" /><MetricCard source={{ zh: "推导计算", en: "Derived" }} label={{ zh: "推定 OLP 总敞口", en: "Gross Implied OLP Exposure" }} value={money(risk?.gross_implied_olp_exposure)} detail={{ zh: "不是实际外部对冲仓位", en: "Not an observed external hedge" }} meta="DERIVED" /><MetricCard source={{ zh: "链上核验", en: "On-chain" }} label={{ zh: "Core OLP 金库", en: "Core OLP Vault" }} value={money(risk?.core_olp_vault)} detail={{ zh: "可验证 USDC", en: "Verifiable USDC" }} meta="ONCHAIN VERIFIED" /><MetricCard source={{ zh: "实验研究", en: "Experimental" }} label={{ zh: "金库余额 / 推定总敞口", en: "Vault / Gross Exposure" }} value={percent(risk?.vault_to_gross_implied_exposure)} detail={{ zh: "仅供语境，不是偿付率", en: "Context only; not a solvency ratio" }} tone="muted" meta="EXPERIMENTAL CONTEXT" /><MetricCard source={{ zh: "推导计算", en: "Derived" }} label={{ zh: "最大市场失衡", en: "Largest Market Imbalance" }} value={risk?.largest_market_imbalance ? percent(risk.largest_market_imbalance.imbalance_ratio) : "N/A"} detail={{ zh: risk?.largest_market_imbalance?.ticker ?? "数据不足", en: risk?.largest_market_imbalance?.ticker ?? "Insufficient data" }} meta="DERIVED" /></div>
+      <Panel title={{ zh: "推定敞口与官方 OI", en: "Implied Exposure vs Official OI" }} sub={{ zh: "推定方向敞口不是已观测到的外部对冲仓位", en: "Implied directional exposure is not an observed external hedge position" }}><OlpChart points={riskHistory} keys={["gross_implied_olp_exposure", "total_oi"]} labels={labels} /></Panel>
       <Panel title={{ zh: "主要敞口市场", en: "Top Exposure Markets" }} sub={{ zh: "按 abs(多头 OI - 空头 OI) 排序", en: "Ranked by abs(Long OI - Short OI)" }}><div className="table-scroll"><table><thead><tr><th>{pick("标的代码", "Ticker")}</th><th>{pick("多头 OI", "Long OI")}</th><th>{pick("空头 OI", "Short OI")}</th><th>{pick("用户净敞口", "Net Users")}</th><th>{pick("推定 OLP 敞口", "Implied OLP")}</th><th>{pick("失衡比例", "Imbalance")}</th><th>{pick("资金费率（年化）", "Funding p.a.")}</th></tr></thead><tbody>{markets.slice(0, 50).map((market) => <tr key={market.ticker}><td><strong>{market.ticker}</strong><small>{market.name}</small></td><td className="oi-long">{money(market.long_oi)}</td><td className="oi-short">{money(market.short_oi)}</td><td>{signedMoney(market.net_user_exposure)}</td><td>{signedMoney(market.implied_olp_exposure)}</td><td>{percent(market.imbalance_ratio)}</td><td>{market.funding_rate_annualized === null ? "N/A" : percent(market.funding_rate_annualized)} <small>{market.funding_annualized_label ?? ""}</small></td></tr>)}</tbody></table></div></Panel>
+      <div className="olp-crosslinks"><Link href="/dex/variational/onchain#methodology">{pick("查看公式、来源与限制 →", "Review formulas, sources and limitations →")}</Link></div>
     </div>}
 
-    {tab === "methodology" && <div className="olp-methodology"><article><SourceBadge>ONCHAIN_VERIFIED</SourceBadge><h2>{pick("链上独立验证", "Independent On-chain Verification")}</h2><p>{pick("链上核验 TVL 仅为同一 Arbitrum 区块全部 Settlement Pools 的原生 USDC 余额之和；Core OLP 金库独立展示，不计入 TVL。", "Verified TVL is only native USDC held by all Settlement Pools at one Arbitrum block. The Core OLP Vault is shown separately and excluded from TVL.")}</p></article><article><SourceBadge>OFFICIAL_API</SourceBadge><h2>{pick("官方公开数据", "Official Public Data")}</h2><p>{pick("Variational 公开统计 API：TVL、OI 与 24H 成交额。", "Variational public stats API: TVL, OI and 24H volume.")}</p></article><article><SourceBadge>DERIVED</SourceBadge><h2>{pick("确定性计算", "Deterministic Derivation")}</h2><p>{pick("用户净敞口、推定 OLP 敞口、TVL 差值与净部署资金。", "Net user exposure, implied OLP exposure, TVL difference and net pool deployment.")}</p></article><article><SourceBadge>EXPERIMENTAL</SourceBadge><h2>{pick("实验研究层", "Experimental Research")}</h2><p>{pick("不把推断描述成实际仓位、权益、偿付能力或对冲完成度。", "Inferences are never described as actual positions, equity, solvency or hedge completion.")}</p></article><div className="olp-method-warning"><strong>{pick("用户与仓位可见性限制", "User and position visibility limits")}</strong><p>{pick("PoolCreated 只能提供 Pool、创建者及 otherAddresses；当前公开链上事件不含可直接核验的标的、方向、数量或开仓价。对手方地址不等同于已确认用户 EOA。只有未来通过获授权的 Quote/RFQ 数据把 UUID 解析到市场，才能研究具体仓位；当前不得推断。", "PoolCreated exposes the pool, creator and otherAddresses, but current public on-chain events do not provide directly verifiable instrument, side, quantity or entry price. Counterparty addresses are not confirmed user EOAs. Position-level research would require an authorized Quote/RFQ UUID-to-market resolution path; no such inference is made today.")}</p></div><div className="olp-method-warning"><strong>{pick("核心账本范围", "Core-ledger scope")}</strong><p>{pick("为控制数据库、CPU 与 RPC 压力，核心事件数据库滚动保留最新 100,000 条；公开页面、分页和搜索只覆盖其中最新 10,000 条。Pool 注册表和聚合统计独立保留，不因事件裁剪而丢失。", "To control database, CPU and RPC load, PostgreSQL retains the latest 100,000 core events while the public UI, pagination and search cover only the newest 10,000. The pool registry and aggregate statistics are retained independently.")}</p></div><div className="olp-method-warning"><strong>{pick("禁止错误推断", "Prohibited inferences")}</strong><p>{pick("Pool 余额不等于 OLP 权益；推定 OLP 敞口不等于实际外部对冲；对冲钱包现金不等于对冲名义本金；金库余额 / 敞口不等于偿付率。", "Pool balance is not OLP equity; implied OLP exposure is not an actual external hedge; hedging-wallet cash is not hedge notional; vault / exposure is not a solvency ratio.")}</p></div></div>}
+    {view === "overview" && <section id="methodology" className="olp-methodology"><article><SourceBadge>ONCHAIN_VERIFIED</SourceBadge><h2>{pick("链上独立验证", "Independent On-chain Verification")}</h2><p>{pick("链上核验 TVL 仅为同一 Arbitrum 区块全部 Settlement Pools 的原生 USDC 余额之和；Core OLP 金库独立展示，不计入 TVL。", "Verified TVL is only native USDC held by all Settlement Pools at one Arbitrum block. The Core OLP Vault is shown separately and excluded from TVL.")}</p></article><article><SourceBadge>OFFICIAL_API</SourceBadge><h2>{pick("官方公开数据", "Official Public Data")}</h2><p>{pick("Variational 公开统计 API：TVL、OI 与 24H 成交额。", "Variational public stats API: TVL, OI and 24H volume.")}</p></article><article><SourceBadge>DERIVED</SourceBadge><h2>{pick("确定性计算", "Deterministic Derivation")}</h2><p>{pick("用户净敞口、推定 OLP 敞口与 TVL 差值。净部署仅在全部资金源身份完成核验后计算。", "Net user exposure, implied OLP exposure and TVL difference. Net deployment is calculated only after every funding source is verified.")}</p></article><article><SourceBadge>EXPERIMENTAL</SourceBadge><h2>{pick("实验研究层", "Experimental Research Layer")}</h2><p>{pick("不把推断描述成实际仓位、权益、偿付能力或对冲完成度。", "Inferences are never described as actual positions, equity, solvency or hedge completion.")}</p></article><div className="olp-method-warning"><strong>{pick("页面职责与资金方向", "Page roles and fund directions")}</strong><p>{pick("结算账本记录 Pool 余额与链上资金事件。Core OLP 直接注入只统计事件中的 olpWallet 等于已配置 Core OLP 金库地址的记录；其他已完成金额对账但身份未核实的来源单独展示。存在未核验来源时，净部署显示 N/A，避免把不可比口径相减。", "The Settlement Ledger records Pool balances and on-chain fund events. Direct Core OLP injection includes only records whose olpWallet equals the configured Core OLP Vault; reconciled amounts from unresolved sources are shown separately. Net deployment is N/A while any source is unverified, preventing subtraction of incomparable scopes.")}</p></div><div className="olp-method-warning"><strong>{pick("用户与仓位可见性限制", "User and position visibility limits")}</strong><p>{pick("PoolCreated 只能提供 Pool、创建者及 otherAddresses；当前公开链上事件不含可直接核验的标的、方向、数量或开仓价。对手方地址不等同于已确认用户 EOA。只有未来通过获授权的 Quote/RFQ 数据把 UUID 解析到市场，才能研究具体仓位；当前不得推断。", "PoolCreated exposes the pool, creator and otherAddresses, but current public on-chain events do not provide directly verifiable instrument, side, quantity or entry price. Counterparty addresses are not confirmed user EOAs. Position-level research would require an authorized Quote/RFQ UUID-to-market resolution path; no such inference is made today.")}</p></div><div className="olp-method-warning"><strong>{pick("核心账本范围", "Core-ledger scope")}</strong><p>{pick("为控制数据库、CPU 与 RPC 压力，核心事件数据库滚动保留最新 100,000 条；公开页面、分页和搜索只覆盖其中最新 10,000 条。Pool 注册表和聚合统计独立保留，不因事件裁剪而丢失。", "To control database, CPU and RPC load, PostgreSQL retains the latest 100,000 core events while the public UI, pagination and search cover only the newest 10,000. The pool registry and aggregate statistics are retained independently.")}</p></div><div className="olp-method-warning"><strong>{pick("禁止错误推断", "Prohibited inferences")}</strong><p>{pick("事件名 OLPToPoolTransfer 不证明 olpWallet 就是 Core OLP；Pool 余额不等于 OLP 权益；推定 OLP 敞口不等于实际外部对冲；对冲钱包现金不等于对冲名义本金；金库余额 / 敞口不等于偿付率。", "The OLPToPoolTransfer event name does not prove olpWallet is the Core OLP Vault; Pool balance is not OLP equity; implied OLP exposure is not an actual external hedge; hedging-wallet cash is not hedge notional; vault / exposure is not a solvency ratio.")}</p></div></section>}
   </>;
 }

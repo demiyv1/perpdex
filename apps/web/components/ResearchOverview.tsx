@@ -276,7 +276,7 @@ export function ResearchOverview({
       tone: "info" as const,
     },
     {
-      href: "/dex/variational/olp",
+      href: "/dex/variational/onchain",
       code: "OC",
       title: pick("链上核验", "On-chain Verification"),
       value: compactUsd(snapshot?.olpOverview.onchain_verified_tvl),

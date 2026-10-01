@@ -13,7 +13,9 @@ export function dexSections(id: DexId) {
   if (id === "variational") return [
     { slug: "", zh: "平台总览", en: "Overview" }, { slug: "treasury", zh: "协议金库", en: "Treasury" },
     { slug: "markets", zh: "市场", en: "Markets" }, { slug: "listings", zh: "上市追踪", en: "Listings" },
-    { slug: "olp", zh: "链上核验数据", en: "On-chain Verification Data" }, { slug: "data-health", zh: "数据与健康", en: "Data Health" },
+    { slug: "settlements", zh: "结算账本", en: "Settlement Ledger" },
+    { slug: "onchain", zh: "链上核验数据", en: "On-chain Verification" },
+    { slug: "data-health", zh: "数据与健康", en: "Data Health" },
   ];
   return [{ slug: "", zh: "回购总览", en: "Buybacks" },
     ...(id === "hyperliquid" ? [{ slug: "executions", zh: "逐笔成交", en: "Executions" }] : [])];

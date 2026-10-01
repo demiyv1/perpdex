@@ -4,7 +4,7 @@ import ipaddress
 import json
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -45,7 +45,7 @@ USDC_DECIMALS = 6
 USDC_SCALE = Decimal(10) ** USDC_DECIMALS
 PARSER_VERSION = "olp-chain-v1"
 CORE_LEDGER_PARSER_VERSION = "olp-core-ledger-v1"
-CALCULATION_VERSION = "olp-monitor-p0-v4"
+CALCULATION_VERSION = "olp-monitor-p0-v5"
 SETTLEMENT_DAILY_CALCULATION_VERSION = "olp-settlement-daily-v1"
 RECONCILIATION_VERSION = "olp-transfer-reconciliation-v2"
 MIN_VALID_BLOCK_TIME = datetime(2020, 1, 1, tzinfo=UTC)
@@ -643,6 +643,44 @@ def checkpoint_covers_block(checkpoint: OLPIndexerCheckpoint | None, block_numbe
         and checkpoint.last_confirmed_block is not None
         and checkpoint.last_confirmed_block >= block_number
     )
+
+
+def olp_injection_source_summary(
+    events: Sequence[ClearingEvent],
+    *,
+    core_address: str,
+    wallet_roles: Mapping[str, str],
+) -> dict[str, Any]:
+    """Separate direct Core OLP injections from events with unresolved sources.
+
+    The ``OLPToPoolTransfer`` event name does not prove that its ``olpWallet``
+    argument is the configured Core OLP vault.  Amounts remain chain-verified,
+    while the source relationship must be represented independently.
+    """
+    normalized_core = normalize_address(core_address)
+    direct_core = Decimal(0)
+    unverified = Decimal(0)
+    unverified_addresses: set[str] = set()
+    known_non_core = Decimal(0)
+    for event in events:
+        amount = event.party_one_amount or Decimal(0)
+        source = normalize_address(event.party_one) if event.party_one else None
+        if source == normalized_core:
+            direct_core += amount
+            continue
+        role = wallet_roles.get(source, "unknown") if source else "unknown"
+        if role == "loss_refund":
+            known_non_core += amount
+            continue
+        unverified += amount
+        if source:
+            unverified_addresses.add(source)
+    return {
+        "direct_core": direct_core,
+        "unverified": unverified,
+        "known_non_core": known_non_core,
+        "unverified_addresses": sorted(unverified_addresses),
+    }
 
 
 def previous_utc_day_window(as_of: datetime) -> tuple[datetime, datetime]:
@@ -2420,18 +2458,45 @@ class OLPIndexer:
                 )
                 == "PASS"
             ]
-            injections = (
-                sum(
-                    (
-                        row.party_one_amount or Decimal(0)
-                        for row in olp_events
-                        if row.party_one == core_address
-                    ),
-                    Decimal(0),
+            source_addresses = {
+                normalize_address(event.party_one)
+                for event in olp_events
+                if event.party_one is not None
+            }
+            registered_sources = (
+                list(
+                    session.scalars(
+                        select(WalletRegistry).where(
+                            WalletRegistry.chain == "arbitrum",
+                            WalletRegistry.address.in_(source_addresses),
+                        )
+                    )
                 )
+                if source_addresses
+                else []
+            )
+            wallet_roles = {
+                normalize_address(row.address): row.role for row in registered_sources
+            }
+            injection_summary = olp_injection_source_summary(
+                olp_events,
+                core_address=core_address,
+                wallet_roles=wallet_roles,
+            )
+            unverified_addresses = cast(
+                list[str], injection_summary["unverified_addresses"]
+            )
+            injections = (
+                cast(Decimal, injection_summary["direct_core"])
                 if protocol_ready
                 else None
             )
+            unverified_injections = (
+                cast(Decimal, injection_summary["unverified"])
+                if protocol_ready
+                else None
+            )
+            injection_sources_verified = protocol_ready and not unverified_addresses
             wallet_history = list(
                 session.scalars(
                     select(WalletBalanceSnapshot)
@@ -2487,6 +2552,24 @@ class OLPIndexer:
                     "ONCHAIN_VERIFIED",
                     {
                         "na_reason": None if protocol_ready else "HISTORICAL_BACKFILL_INCOMPLETE",
+                        "scope": "DIRECT_FROM_CONFIGURED_CORE_OLP_VAULT",
+                        "required_stream": "protocol_events",
+                    },
+                ),
+                "unverified_source_injection_24h": (
+                    unverified_injections,
+                    "ONCHAIN_VERIFIED",
+                    {
+                        "na_reason": None
+                        if protocol_ready and not unverified_addresses
+                        else "FUNDING_SOURCE_UNVERIFIED"
+                        if protocol_ready
+                        else "HISTORICAL_BACKFILL_INCOMPLETE",
+                        "source_identity_status": "PARTIAL"
+                        if unverified_addresses
+                        else "PASS",
+                        "unverified_source_count": len(unverified_addresses),
+                        "unverified_sources": unverified_addresses[:20],
                         "required_stream": "protocol_events",
                     },
                 ),
@@ -2500,14 +2583,23 @@ class OLPIndexer:
                 ),
                 "net_pool_deployment_24h": (
                     injections - returns
-                    if injections is not None and returns is not None
+                    if (
+                        injections is not None
+                        and returns is not None
+                        and injection_sources_verified
+                    )
                     else None,
                     "DERIVED",
                     {
                         "formula": "core_to_pools - pools_to_core",
-                        "na_reason": None
-                        if protocol_ready and returns_ready
-                        else "HISTORICAL_BACKFILL_INCOMPLETE",
+                        "na_reason": (
+                            None
+                            if protocol_ready and returns_ready and injection_sources_verified
+                            else "FUNDING_SOURCE_UNVERIFIED"
+                            if protocol_ready and returns_ready
+                            else "HISTORICAL_BACKFILL_INCOMPLETE"
+                        ),
+                        "unverified_source_count": len(unverified_addresses),
                         "required_streams": ["protocol_events", "pool_returns"],
                     },
                 ),
@@ -2537,6 +2629,14 @@ class OLPIndexer:
                 "DERIVED",
                 {"formula": "sum(abs(long_oi-short_oi))"},
             )
+            metric_completeness = {
+                "unverified_source_injection_24h": "PARTIAL"
+                if unverified_addresses
+                else "PASS",
+                "net_pool_deployment_24h": "PASS"
+                if protocol_ready and returns_ready and injection_sources_verified
+                else "PARTIAL",
+            }
             for key, (value, source, evidence) in metric_values.items():
                 if (
                     session.scalar(
@@ -2556,7 +2656,9 @@ class OLPIndexer:
                             value=value,
                             block_number=run.block_number,
                             source_classification=source,
-                            completeness="PASS" if value is not None else "PARTIAL",
+                            completeness=metric_completeness.get(
+                                key, "PASS" if value is not None else "PARTIAL"
+                            ),
                             calculation_version=CALCULATION_VERSION,
                             evidence=evidence,
                         )
@@ -2575,12 +2677,15 @@ class OLPIndexer:
                 )
             session.commit()
             history_ready = protocol_ready and returns_ready
+            aggregate_ready = history_ready and injection_sources_verified
             return {
                 "job": "aggregate",
-                "status": "COMPLETE" if history_ready else "PARTIAL",
+                "status": "COMPLETE" if aggregate_ready else "PARTIAL",
                 "timestamp": now.isoformat(),
                 "metrics_written": len(metric_values),
                 "history_streams_ready": history_ready,
+                "injection_sources_verified": injection_sources_verified,
+                "unverified_source_count": len(unverified_addresses),
                 "settlement_daily": settlement_daily,
             }
 
@@ -2692,6 +2797,7 @@ class OLPReader:
             "settlement_pool_tvl",
             "core_olp_vault",
             "core_olp_injection_24h",
+            "unverified_source_injection_24h",
             "pool_to_core_olp_24h",
             "net_pool_deployment_24h",
             "core_olp_vault_change_24h",
@@ -2734,6 +2840,13 @@ class OLPReader:
         latest = max((row.timestamp for row in metrics.values() if row), default=None)
         data: dict[str, Any] = {
             key: decimal_string(row.value) if row else None for key, row in metrics.items()
+        }
+        data["metric_status"] = {
+            key: {
+                "completeness": row.completeness if row else "NOT_TESTED",
+                "na_reason": row.evidence.get("na_reason") if row else "NO_SNAPSHOT",
+            }
+            for key, row in metrics.items()
         }
         required_checkpoints = self._required_checkpoints(checkpoints)
         publication_ready = (
@@ -2837,6 +2950,7 @@ class OLPReader:
                 "block_number": row.block_number,
                 "source_classification": row.source_classification,
                 "completeness": row.completeness,
+                "na_reason": row.evidence.get("na_reason"),
             }
             for row in rows
         ]

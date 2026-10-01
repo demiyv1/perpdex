@@ -10,7 +10,7 @@ import type {
 } from "@/components/ResearchOverview";
 import type { ListingPage } from "@/components/ListingTracker";
 import type { MarketApiPage, MarketView } from "@/components/MarketExplorer";
-import type { OlpMetricPoint, OlpOverview, OlpOverviewInitialData } from "@/components/OlpMonitor";
+import type { CursorPage, OlpMetricPoint, OlpOverview, OlpOverviewInitialData, OlpView, Pool, Risk, RiskMarket } from "@/components/OlpMonitor";
 import type { ProtocolOverviewInitialData } from "@/components/ProtocolOverviewContent";
 import type { CaptureData, CapturePayload } from "@/components/useCaptureData";
 import { serverApiGet, type ServerApiResult } from "./server-api";
@@ -103,28 +103,49 @@ export async function prefetchValueCapture(): Promise<ServerApiResult<CaptureDat
 
 type Envelope<T> = { data: T; meta: Record<string, unknown> };
 
-export async function prefetchOlpOverview(): Promise<{ data: OlpOverviewInitialData | null; error: string | null }> {
-  const results = await Promise.allSettled([
-    serverApiGet<Envelope<OlpOverview>>("/api/v1/olp/overview"),
-    serverApiGet<Envelope<OlpMetricPoint[]>>("/api/v1/olp/tvl/history?days=30"),
-    serverApiGet<Envelope<OlpMetricPoint[]>>("/api/v1/olp/flows?days=30"),
-    serverApiGet<Envelope<OlpMetricPoint[]>>("/api/v1/olp/risk/history?days=30"),
-  ] as const);
-  const overview = settled(results[0]);
-  const tvl = settled(results[1]);
-  const flows = settled(results[2]);
-  const riskHistory = settled(results[3]);
-  const error = [overview, tvl, flows, riskHistory].find(item => item.error)?.error ?? null;
-  if (!overview.payload || !tvl.payload || !flows.payload || !riskHistory.payload) {
-    return { data: null, error };
+export async function prefetchOlpPage(view: OlpView): Promise<{ data: OlpOverviewInitialData | null; error: string | null }> {
+  if (view === "overview") {
+    const [overviewResult, tvlResult] = await Promise.allSettled([
+      serverApiGet<Envelope<OlpOverview>>("/api/v1/olp/overview"),
+      serverApiGet<Envelope<OlpMetricPoint[]>>("/api/v1/olp/tvl/history?days=30"),
+    ] as const);
+    const overview = settled(overviewResult);
+    const tvl = settled(tvlResult);
+    if (!overview.payload || !tvl.payload) return { data: null, error: overview.error ?? tvl.error ?? "API_UNAVAILABLE" };
+    return { data: { view, overview: overview.payload.data, tvl: tvl.payload.data }, error: null };
   }
-  return {
-    data: {
-      overview: overview.payload.data,
-      tvl: tvl.payload.data,
-      flows: flows.payload.data,
-      riskHistory: riskHistory.payload.data,
-    },
-    error: null,
-  };
+  if (view === "olp") {
+    const [overviewResult, tvlResult, flowsResult] = await Promise.allSettled([
+      serverApiGet<Envelope<OlpOverview>>("/api/v1/olp/overview"),
+      serverApiGet<Envelope<OlpMetricPoint[]>>("/api/v1/olp/tvl/history?days=30"),
+      serverApiGet<Envelope<OlpMetricPoint[]>>("/api/v1/olp/flows?days=30"),
+    ] as const);
+    const overview = settled(overviewResult);
+    const tvl = settled(tvlResult);
+    const flows = settled(flowsResult);
+    if (!overview.payload || !tvl.payload || !flows.payload) return { data: null, error: overview.error ?? tvl.error ?? flows.error ?? "API_UNAVAILABLE" };
+    return { data: { view, overview: overview.payload.data, tvl: tvl.payload.data, flows: flows.payload.data }, error: null };
+  }
+  if (view === "exposure") {
+    const [overviewResult, riskResult, marketsResult, historyResult] = await Promise.allSettled([
+      serverApiGet<Envelope<OlpOverview>>("/api/v1/olp/overview"),
+      serverApiGet<Envelope<Risk>>("/api/v1/olp/risk"),
+      serverApiGet<Envelope<CursorPage<RiskMarket>>>("/api/v1/olp/risk/markets?limit=50"),
+      serverApiGet<Envelope<OlpMetricPoint[]>>("/api/v1/olp/risk/history?days=30"),
+    ] as const);
+    const overview = settled(overviewResult);
+    const risk = settled(riskResult);
+    const markets = settled(marketsResult);
+    const history = settled(historyResult);
+    if (!overview.payload || !risk.payload || !markets.payload || !history.payload) return { data: null, error: overview.error ?? risk.error ?? markets.error ?? history.error ?? "API_UNAVAILABLE" };
+    return { data: { view, overview: overview.payload.data, risk: risk.payload.data, markets: markets.payload.data.items, riskHistory: history.payload.data }, error: null };
+  }
+  const [overviewResult, poolsResult] = await Promise.allSettled([
+    serverApiGet<Envelope<OlpOverview>>("/api/v1/olp/overview"),
+    serverApiGet<Envelope<CursorPage<Pool>>>("/api/v1/olp/pools?limit=50&sort=balance"),
+  ] as const);
+  const overview = settled(overviewResult);
+  const pools = settled(poolsResult);
+  if (!overview.payload || !pools.payload) return { data: null, error: overview.error ?? pools.error ?? "API_UNAVAILABLE" };
+  return { data: { view, overview: overview.payload.data, pools: pools.payload.data.items, poolPage: pools.payload.data.page }, error: null };
 }

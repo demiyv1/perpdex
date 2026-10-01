@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import { dexes, dexSections, type DexId } from "@/lib/dex";
 import { useLanguage } from "./Language";
 
-export function DexHeader({ id, section = "" }: { id: DexId; section?: string }) {
+export function DexHeader({ id, section = "", routeKey = section }: { id: DexId; section?: string; routeKey?: string }) {
   const { pick } = useLanguage();
   const dex = dexes.find(item => item.id === id)!;
   const current = dexSections(id).find(tab => tab.slug === section);
@@ -13,11 +13,14 @@ export function DexHeader({ id, section = "" }: { id: DexId; section?: string })
     treasury: ["Variational 协议金库与日收入参考", "Variational Treasury & Daily Income Reference"],
     markets: ["Variational 市场、OI 与资金费率", "Variational Markets, OI & Funding Rates"],
     listings: ["Variational 新资产与上市追踪", "Variational New Markets & Listing Tracker"],
-    olp: ["Variational OLP 链上核验", "Variational OLP On-chain Verification"],
+    settlements: ["Variational Settlement Pools 结算账本", "Variational Settlement Pools Ledger"],
+    onchain: ["Variational 链上核验数据", "Variational On-chain Verification"],
+    "onchain/olp": ["Variational OLP 资金核验", "Variational OLP Capital Verification"],
+    "onchain/exposure": ["Variational 推定 OLP 敞口与 OI 失衡", "Variational Implied OLP Exposure & OI Imbalance"],
     "data-health": ["Variational 数据质量与采集状态", "Variational Data Quality & Collection Status"],
   };
   const heading = id === "variational"
-    ? variationalHeadings[section] ?? [dex.name, dex.name]
+    ? variationalHeadings[routeKey] ?? [dex.name, dex.name]
     : section && current
       ? [`${dex.name} ${current.zh}`, `${dex.name} ${current.en}`]
       : [`${dex.name} 回购数据`, `${dex.name} Buyback Data`];
