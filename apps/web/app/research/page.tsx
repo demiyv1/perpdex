@@ -1,4 +1,4 @@
-import { MonthlyResearchCard, ResearchTabs, ThematicResearchList } from "@/components/ResearchCatalog";
+import { AllResearchList, ResearchTabs } from "@/components/ResearchCatalog";
 import { getMonthlyResearchReports } from "@/lib/monthly-research";
 import { getResearchArticles } from "@/lib/research";
 import { localizedMetadata, requestLocale } from "@/lib/seo";
@@ -29,20 +29,12 @@ export default async function ResearchIndexPage() {
     </header>
     <ResearchTabs active="all" locale={locale} />
 
-    <section className="research-section-block" aria-labelledby="monthly-heading">
+    <section className="research-section-block" aria-labelledby="all-research-heading">
       <header className="research-section-heading">
-        <div><span>MONTHLY RESEARCH</span><h2 id="monthly-heading">{locale === "zh" ? "月度报告" : "Monthly Research"}</h2></div>
-        <p>{locale === "zh" ? "固定观察框架、明确数据窗口，形成可持续复核的时间序列。" : "A consistent observation framework with explicit data windows and reproducible time series."}</p>
+        <div><span>RESEARCH ARCHIVE</span><h2 id="all-research-heading">{locale === "zh" ? "全部研究" : "All Research"}</h2></div>
+        <p>{locale === "zh" ? "月度报告与专题研究按发布日期统一排序。" : "Monthly reports and thematic research, ordered by publication date."}</p>
       </header>
-      {reports.map(report => <MonthlyResearchCard key={report.slug} report={report} locale={locale} />)}
-    </section>
-
-    <section className="research-section-block" aria-labelledby="thematic-heading">
-      <header className="research-section-heading">
-        <div><span>THEMATIC RESEARCH</span><h2 id="thematic-heading">{locale === "zh" ? "专题研究" : "Thematic Research"}</h2></div>
-        <p>{locale === "zh" ? "非固定周期的机制、行业结构与长期命题研究。" : "Long-form studies on mechanisms, market structure and long-term industry questions."}</p>
-      </header>
-      <ThematicResearchList articles={articles} locale={locale} />
+      <AllResearchList reports={reports} articles={articles} locale={locale} />
     </section>
   </main>;
 }

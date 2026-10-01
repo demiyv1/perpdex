@@ -284,6 +284,7 @@ html:has(.monthly-report-page) { scroll-behavior: smooth; }
 .research-section-heading > div > span { color: #7da7d8; font: 9px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .14em; }
 .research-section-heading h2 { margin: 8px 0 0; color: #ebf3ff; font-size: 28px; font-weight: 560; }
 .research-section-heading > p { margin: 0; color: #8398b1; font-size: 12px; line-height: 1.75; }
+.research-all-list { display: grid; gap: 16px; }
 
 .monthly-research-card {
   display: block;
@@ -392,7 +393,7 @@ html:has(.monthly-report-page) { scroll-behavior: smooth; }
 .monthly-report-table-wrap tr:last-child td { border-bottom: 0; }
 .monthly-report-table-wrap .numeric { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
 
-.monthly-report-figure { margin: 30px 0 42px; overflow: hidden; border: 1px solid #30465b; background: #f8fafc; }
+.monthly-report-figure { margin: 30px 0 42px; overflow: hidden; border: 1px solid #30465b; background: #0d1d2b; }
 .monthly-report-figure img { display: block; width: 100%; height: auto; }
 .monthly-report-figure figcaption { padding: 14px 16px; border-top: 1px solid #30465b; background: #0e1d2b; }
 .monthly-report-figure figcaption > strong { display: block; margin-bottom: 8px; color: #d7e5f5; font-size: 12px; }
@@ -426,6 +427,9 @@ html:has(.monthly-report-page) { scroll-behavior: smooth; }
 .monthly-download-box { display: flex; justify-content: space-between; align-items: center; gap: 18px; margin: 34px 0; padding: 20px; border: 1px solid #42678b; background: #132b44; }
 .monthly-download-box strong { color: #e0ecfa; font-size: 13px; }
 .monthly-download-box p { margin: 5px 0 0; color: #819ab3; font-size: 9px; }
+.monthly-download-box dl { margin: 12px 0 0; }
+.monthly-download-box dt { color: #8ca6c0; font: 700 8px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
+.monthly-download-box dd { max-width: 680px; margin: 5px 0 0; color: #b7cee6; font: 9px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; word-break: break-all; }
 .monthly-download-box a { flex: 0 0 auto; padding: 10px 13px; color: #07131e; background: #9cc9f7; font-size: 10px; font-weight: 700; text-decoration: none; }
 .monthly-references { margin: 0; padding-left: 20px; }
 .monthly-references li { margin: 9px 0; }
@@ -467,7 +471,8 @@ html:has(.monthly-report-page) { scroll-behavior: smooth; }
   .monthly-card-kpis strong { font-size: 19px; }
   .monthly-card-footer { align-items: flex-start; flex-direction: column; }
   .monthly-report-actions { align-items: flex-start; flex-direction: column; margin: 14px 0 10px; }
-  .monthly-report-actions > div { justify-content: flex-start; }
+  .monthly-report-actions > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-content: flex-start; width: 100%; }
+  .monthly-report-actions .monthly-report-button { width: 100%; }
   .monthly-report-hero { padding: 38px 20px 28px; }
   .monthly-report-hero > h1 { font-size: 34px; }
   .monthly-report-dek { font-size: 14px; }

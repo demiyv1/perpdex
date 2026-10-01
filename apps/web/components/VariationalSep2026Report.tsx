@@ -5,7 +5,6 @@ import type { MonthlyResearchReport } from "@/lib/monthly-research";
 import type { SeoLocale } from "@/lib/seo";
 
 const assetBase = "/research/variational/2026-09";
-const datasetUrl = "/downloads/research/variational/2026-09/Variational_Sep2026_Public_Research_Data.zip";
 
 const toc = [
   ["findings", "本期发现"],
@@ -70,7 +69,7 @@ export function VariationalSep2026Report({ report, locale }: { report: MonthlyRe
 
     <div className="monthly-report-actions" data-print-hidden="true">
       <strong>PerpDEX Research</strong>
-      <div><a className="monthly-report-button" href="#methodology">数据与方法</a><a className="monthly-report-button" href="#references">参考资料</a><ReportPrintButton label="打印 / 保存 PDF" /></div>
+      <div><a className="monthly-report-button" href="#methodology">数据与方法</a><a className="monthly-report-button" href="#references">参考资料</a><a className="monthly-report-button" href={report.dataset.downloadUrl} download>下载数据</a><ReportPrintButton label="打印 / 保存 PDF" /></div>
     </div>
 
     <article className="monthly-report">
@@ -126,13 +125,13 @@ export function VariationalSep2026Report({ report, locale }: { report: MonthlyRe
           <p>公开历史聚合序列的TVL由8月31日的$164.29M增至9月30日的$264.62M，增加$100.34M，增幅61.1%。这是一条来源一致的月度序列，但来源标记为<code>Surf project-defi-metrics / PUBLIC_HISTORY_AGGREGATOR</code>，不是Variational官方历史API。</p>
           <p>官方API在9月18日至30日的可用观察值由$224.26M增至$264.76M，增幅18.1%。两条序列在重叠日期的最大绝对相对差约0.3%。这一接近程度支持数值交叉检查，但不证明聚合来源独立于官方，也不能把官方缺失的前半月历史补写成官方数据。</p>
           <p>官方API文档把TVL定义为Settlement Pools与OLP vault的锁定价值。<sup><a href="#ref-1">[1]</a></sup>因此，本期只能描述平台报告的锁定资本规模增加。TVL变化不能直接等同于用户净存款，或判断变化来自用户、OLP、盈亏结算中的哪一项。</p>
-          <ReportFigure src="01_tvl.png" width={1898} height={764} alt="TVL历史与官方观察值" title="TVL历史与官方观察值" source="公开历史聚合序列 + Variational 官方 API" window="月度比较：2026-08-31 → 2026-09-30；官方 API 重叠观察：2026-09-18 → 2026-09-30 UTC" note="公开历史序列上游来源未独立确认；重叠日期最大绝对相对差约 0.3%。" />
+          <ReportFigure src="01_tvl_perpdex_dark_v1.png" width={1600} height={720} alt="TVL历史与官方观察值" title="TVL历史与官方观察值" source="公开历史聚合序列 + Variational 官方 API" window="月度比较：2026-08-31 → 2026-09-30；官方 API 重叠观察：2026-09-18 → 2026-09-30 UTC" note="公开历史序列上游来源未独立确认；重叠日期最大绝对相对差约 0.3%。" />
 
           <span className="monthly-section-kicker">02 · PRODUCT MIX</span><h2 id="swap">2. Swap贡献过半成交，工作日与周末差异明显</h2>
           <p>9月18日至30日，导出分类为Swap的市场占每日成交快照加权值的54.8%。9月30日单个快照中，其成交份额为64.5%，OI份额为18.9%。两项份额不同，说明成交活动与存量持仓的分布并不一致，不能仅用成交份额代表平台整体业务结构。</p>
           <p>日序列中，9月19日和26日的已识别Swap滚动成交为0，20日和27日的份额约12%。官方当前文档明确Swap存在关闭时段及周末休市。<sup><a href="#ref-2">[2]</a></sup>图中的变化与这一安排一致，但历史休市时间仍应以当时市场规则核验，不能把这些观察值一概判断为产品衰退或采集故障。</p>
           <p>本期市场表的所有<code>asset_class</code>均为<code>UNKNOWN</code>。125条记录标为Swap，其依据是<code>NAME_PREFIX</code>且分类状态仍是<code>PARTIAL</code>；其余记录全为<code>unknown</code>。本文沿用该分类并保留这一限制，不把未分类部分称为Perp或Crypto，也不宣称已经覆盖全部Swap。</p>
-          <ReportFigure src="02_product_mix.png" width={1898} height={1160} alt="每日成交结构及Swap份额" title="每日成交结构及已识别 Swap 份额" source="02_market_daily.csv · PerpDEX calculation" window="核心结构窗口：2026-09-18 → 2026-09-30 UTC" note="Swap 分类来自导出 NAME_PREFIX，分类状态为 PARTIAL；未分类部分不被重命名为 Perp 或 Crypto。" />
+          <ReportFigure src="02_product_mix_perpdex_dark_v1.png" width={1600} height={980} alt="每日成交结构及Swap份额" title="每日成交结构及已识别 Swap 份额" source="02_market_daily.csv · PerpDEX calculation" window="核心结构窗口：2026-09-18 → 2026-09-30 UTC" note="Swap 分类来自导出 NAME_PREFIX，分类状态为 PARTIAL；未分类部分不被重命名为 Perp 或 Crypto。" />
 
           <span className="monthly-section-kicker">03 · STRUCTURE SHIFT</span><h2 id="event">3. 9月24日前后：OI增长快于成交，Swap持仓与成交分化</h2>
           <p>比较9月17日至23日与9月24日至30日的市场日快照。两组均为七日，各包含相同的五个工作日和两个周末日。分界采用9月24日00:00 UTC，作为日历比较锚点；未使用经核验的公告精确发布时间，因此不是严格的公告因果研究。</p>
@@ -150,7 +149,7 @@ export function VariationalSep2026Report({ report, locale }: { report: MonthlyRe
           <p>只比较工作日，成交均值增加4.1%，市场OI均值增加12.7%，日均周转指标下降7.4%，方向一致。</p>
           <p>分类市场集合也有变化：TWIS从9月24日首次出现在本次市场表，COPPP从9月29日首次出现。这只是导出内的首次观察日期，不等于正式上线日期。固定使用前一窗口已有的六个Swap ticker，后一窗口成交均值变化-7.0%，OI均值变化+19.0%，仍保留成交下降、持仓增加的方向。</p>
           <p>这些数据支持观察到的持仓扩张，并不能证明增量来自长期投资者，也不能证明积分交易消失。市场价格变化、新市场加入及其他同期因素都可能影响美元计价OI。</p>
-          <ReportFigure src="04_event_comparison.png" width={1899} height={764} alt="前后窗口指数比较" title="9月24日前后两个七日窗口指数比较" source="02_market_daily.csv · PerpDEX calculation" window="Pre：2026-09-17 → 09-23；Post：2026-09-24 → 09-30 UTC" note="两组均为 7 日且工作日/周末结构相同；9月24日仅为日历比较锚点，不构成公告因果识别。" />
+          <ReportFigure src="04_event_comparison_perpdex_dark_v1.png" width={1600} height={720} alt="前后窗口指数比较" title="9月24日前后两个七日窗口指数比较" source="02_market_daily.csv · PerpDEX calculation" window="Pre：2026-09-17 → 09-23；Post：2026-09-24 → 09-30 UTC" note="两组均为 7 日且工作日/周末结构相同；9月24日仅为日历比较锚点，不构成公告因果识别。" />
 
           <span className="monthly-section-kicker">04 · CONCENTRATION</span><h2 id="concentration">4. 557个观察市场，成交仍高度集中</h2>
           <p>在9月18日至30日的每日快照加权值里，US100S占34.8%。按整个窗口的成交快照累计值排序，固定前五个市场占79.5%，固定前十个占88.5%。9月30日市场表有557个ticker，但市场数量不能代表成交来源的分散程度。</p>
@@ -167,13 +166,13 @@ export function VariationalSep2026Report({ report, locale }: { report: MonthlyRe
             <tr><td>XAU</td><td>未分类</td><td className="numeric">1.3%</td><td className="numeric">$0.034B</td><td className="numeric">13</td></tr>
           </tbody></table></TableWrap>
           <p>少数市场承担主要成交，意味着这些市场的交易时段、报价能力与成交变化会显著影响总盘。这个集中度属于市场结构，不是用户或大户集中度，也不能用于推算OLP净敞口。TWIS、COPPP的“日均”仅按其实际观察日计算；其他主要市场覆盖13日。</p>
-          <ReportFigure src="03_concentration.png" width={1900} height={762} alt="头部市场成交份额" title="头部市场成交观察加权份额" source="02_market_daily.csv · PerpDEX calculation" window="2026-09-18 → 2026-09-30 UTC" note="成交份额使用每日 24h 快照值之和作为结构权重，不称为精确期间成交。" />
+          <ReportFigure src="03_concentration_perpdex_dark_v1.png" width={1600} height={720} alt="头部市场成交份额" title="头部市场成交观察加权份额" source="02_market_daily.csv · PerpDEX calculation" window="2026-09-18 → 2026-09-30 UTC" note="成交份额使用每日 24h 快照值之和作为结构权重，不称为精确期间成交。" />
 
           <span className="monthly-section-kicker">05 · TREASURY</span><h2 id="treasury">5. 金库余额持续增加，但收入与利润仍未闭合</h2>
           <p>9月18日至30日，金库USDC余额由$8.31M增至$9.59M，净变化$1.28M。同期Core OLP钱包观察余额最低$7.72M，最高$22.20M。</p>
           <p>官方OLP文档说明协议收入来自价差分成，当前文档列示20%并注明仍可调整。<sup><a href="#ref-3">[3]</a></sup>但导出没有完整金库逐笔交易，也没有期内资金来源分类。因此，余额净变化不能直接称为9月收入，不能用其除以成交计算收入转化效率，也不能年化成VAR回购能力。</p>
           <p>Core OLP钱包余额只是一个被监控的钱包存量，并不涵盖完整对冲资本、全部Pool中的OLP抵押品或完整损益。余额波动不能直接解释为OLP盈利或亏损。财务章节应待完整金库流水或已核对的官方财务周期数据补齐后扩展。</p>
-          <ReportFigure src="05_wallet_balances.png" width={1898} height={772} alt="金库与Core OLP钱包余额" title="金库与 Core OLP 钱包余额" source="07_olp_daily.csv + tracked treasury balance observations" window="2026-09-18 → 2026-09-30 UTC" note="钱包余额是存量观察，不直接等于协议收入、利润或完整 OLP 资本。" />
+          <ReportFigure src="05_wallet_balances_perpdex_dark_v1.png" width={1600} height={720} alt="金库与Core OLP钱包余额" title="金库与 Core OLP 钱包余额" source="07_olp_daily.csv + tracked treasury balance observations" window="2026-09-18 → 2026-09-30 UTC" note="钱包余额是存量观察，不直接等于协议收入、利润或完整 OLP 资本。" />
 
           <span className="monthly-section-kicker">06 · NEXT CHECKS</span><h2 id="next">6. 下一期需要验证什么</h2>
           <p>优先验证9月下旬新增持仓能否在10月保持，以及Swap持仓增长是否伴随稳定的大额报价。补全带来源证据的市场分类后，再判断增长来自哪类资产。</p>
@@ -207,15 +206,15 @@ export function VariationalSep2026Report({ report, locale }: { report: MonthlyRe
           <p className="monthly-validation-note">上传的四个生产CSV已与交付校验报告的SHA-256一致。完成市场日期键去重检查、Long+Short对账、产品成交加总、前后星期结构及来源差异检查。全部通过的计算校验见<code>ANALYSIS_VALIDATION.json</code>。通过校验不代表历史完整，也不替代经济语义核验。</p>
 
           <section className="monthly-source-matrix" aria-label="数据来源分层">
-            <article><span>PRIMARY SOURCE</span><strong>Variational Official API</strong><p>24h volume, cumulative volume, TVL, market OI and quote-field definitions.</p><b>OFFICIAL</b></article>
-            <article><span>OFFICIAL DOCS</span><strong>Swaps / OLP / Settlement Pools</strong><p>Trading windows, product mechanics, OLP spread-share mechanics and collateral structure.</p><b>OFFICIAL</b></article>
-            <article><span>HISTORICAL SERIES</span><strong>PUBLIC_HISTORY_AGGREGATOR</strong><p>Used only for the Aug 31 → Sep 30 monthly TVL comparison; upstream provenance is not independently verified.</p><b className="partial">PUBLIC · PROVENANCE PARTIAL</b></article>
-            <article><span>PERPDEX DATASET</span><strong>Market / Protocol / Wallet snapshots</strong><p>Observed CSV snapshots, derived structural tables and validation outputs preserved with UTC timestamps.</p><b>REPRODUCIBLE INPUTS</b></article>
+            <article><span>主要数据源</span><strong>Variational Official API</strong><p>24h 成交、累计成交、TVL、市场 OI 及报价字段定义。</p><b>OFFICIAL</b></article>
+            <article><span>官方文档</span><strong>Swaps / OLP / Settlement Pools</strong><p>交易时段、产品机制、OLP 价差分成机制及抵押品结构。</p><b>OFFICIAL</b></article>
+            <article><span>历史数据序列</span><strong>PUBLIC_HISTORY_AGGREGATOR</strong><p>仅用于 8 月 31 日至 9 月 30 日的月度 TVL 比较；上游来源未独立验证。</p><b className="partial">PUBLIC · PROVENANCE PARTIAL</b></article>
+            <article><span>PerpDEX 数据集</span><strong>市场 / 协议 / 钱包快照</strong><p>保留 UTC 时间戳的观察快照、派生表和验证输出。</p><b>REPRODUCIBLE INPUTS</b></article>
           </section>
 
           <section className="monthly-download-box">
-            <div><strong>Research Dataset · September 2026</strong><p>CSV · Derived Tables · Validation · Provenance</p></div>
-            <a href={datasetUrl} download>下载研究数据</a>
+            <div><strong>Research Dataset · September 2026</strong><p>Version {report.dataset.version} · Published <time dateTime={report.dataset.publishedAt}>{report.dataset.publishedAt.slice(0, 10)} UTC</time></p><p>CSV · Derived Tables · Validation · Provenance</p><dl><dt>SHA-256</dt><dd>{report.dataset.sha256}</dd></dl></div>
+            <a href={report.dataset.downloadUrl} download>下载研究数据</a>
           </section>
 
           <span className="monthly-section-kicker">SOURCES</span><h2 id="references">参考资料</h2>

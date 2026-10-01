@@ -23,6 +23,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const legalRoutes = ["/about", "/disclaimer", "/privacy", "/terms", "/data-corrections", "/partners"];
   const legalPage = legalRoutes.includes(logicalPath);
   const researchPage = logicalPath === "/research" || logicalPath.startsWith("/research/") || logicalPath.startsWith("/author/");
+  const monthlyReportPage = logicalPath.startsWith("/research/monthly/");
   const editorialPage = legalPage || researchPage;
   const dexPage = logicalPath.startsWith("/dex/");
   const dex = dexes.find(item => logicalPath.startsWith(`/dex/${item.id}`));
@@ -36,7 +37,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const methodologyIsCurrent = logicalPath === "/methodology";
   const livePage = dexPage || buybacksIsCurrent || overviewIsLive || marketsIsLive || listingsIsLive || experimentIsLive || olpIsCurrent || healthIsLive || methodologyIsCurrent;
   const pageMode = researchPage ? pick("独立研究", "Independent research") : legalPage ? pick("法律与数据治理", "Legal & data governance") : dexPage ? pick("DEX 独立板块", "DEX workspace") : buybacksIsCurrent ? pick("每日价值捕获", "Daily value capture") : overviewIsLive ? pick("每日总览", "Daily overview") : marketsIsLive ? pick("实时市场", "Live markets") : listingsIsLive ? pick("实时上市追踪", "Live listings") : experimentIsLive ? pick("实时实验", "Live study") : olpIsCurrent ? pick("链上核验", "On-chain verification") : healthIsLive ? pick("实时健康", "Live health") : methodologyIsCurrent ? pick("版本化方法", "Versioned method") : pick("冻结样本", "Frozen fixture");
-  const pageStamp = researchPage ? "STATIC · EDITORIAL" : legalPage ? "LEGAL v1.0" : overviewIsLive ? pick("滚动 90 天", "Rolling 90 days") : dexPage ? pick("UTC · 按指标更新", "UTC · per-metric cadence") : buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-27" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
+  const pageStamp = monthlyReportPage ? "RESEARCH · MONTHLY · VARIATIONAL" : researchPage ? "RESEARCH · INDEX" : legalPage ? "LEGAL v1.0" : overviewIsLive ? pick("滚动 90 天", "Rolling 90 days") : dexPage ? pick("UTC · 按指标更新", "UTC · per-metric cadence") : buybacksIsCurrent ? "00:10 UTC" : methodologyIsCurrent ? "METHOD v2026-09-27" : livePage ? pick("刷新 ≤ 60 秒", "Refresh ≤ 60s") : "2026-09-12 00:15";
   const bannerTitle = dexPage ? `${dex?.name ?? "DEX"} · ${pick("独立数据工作区", "data workspace")}` : buybacksIsCurrent ? pick("回购与协议金库", "Buybacks & protocol treasury") : overviewIsLive
     ? pick("研究总览已接入", "Research overview connected")
     : marketsIsLive

@@ -4,6 +4,9 @@ import { formatResearchDate, type ResearchArticle } from "@/lib/research";
 import type { MonthlyResearchReport } from "@/lib/monthly-research";
 
 export type ResearchView = "all" | "monthly" | "thematic";
+type ResearchCatalogItem =
+  | { type: "monthly"; published: string; key: string; report: MonthlyResearchReport }
+  | { type: "thematic"; published: string; key: string; article: ResearchArticle };
 
 export function ResearchTabs({ active, locale }: { active: ResearchView; locale: SeoLocale }) {
   const tabs = [
@@ -41,9 +44,8 @@ export function MonthlyResearchCard({ report, locale }: { report: MonthlyResearc
   </Link>;
 }
 
-export function ThematicResearchList({ articles, locale }: { articles: ResearchArticle[]; locale: SeoLocale }) {
-  return <section className="research-list" aria-label={locale === "zh" ? "专题研究文章" : "Thematic research articles"}>
-    {articles.map(article => <Link className="research-list-item" href={`/research/${article.slug}`} key={article.slug}>
+export function ThematicResearchCard({ article, locale }: { article: ResearchArticle; locale: SeoLocale }) {
+  return <Link className="research-list-item" href={`/research/${article.slug}`}>
       <div className="research-list-copy">
         <div className="research-tags"><span>THEMATIC RESEARCH</span>{article.tags.map(tag => <span key={tag}>{tag}</span>)}</div>
         <h2>{article.title}</h2>
@@ -55,6 +57,24 @@ export function ThematicResearchList({ articles, locale }: { articles: ResearchA
         </div>
       </div>
       <span className="research-list-arrow" aria-hidden="true">↗</span>
-    </Link>)}
+    </Link>;
+}
+
+export function ThematicResearchList({ articles, locale }: { articles: ResearchArticle[]; locale: SeoLocale }) {
+  return <section className="research-list" aria-label={locale === "zh" ? "专题研究文章" : "Thematic research articles"}>
+    {articles.map(article => <ThematicResearchCard key={article.slug} article={article} locale={locale} />)}
+  </section>;
+}
+
+export function AllResearchList({ reports, articles, locale }: { reports: MonthlyResearchReport[]; articles: ResearchArticle[]; locale: SeoLocale }) {
+  const items: ResearchCatalogItem[] = [
+    ...reports.map(report => ({ type: "monthly" as const, published: report.published, key: `monthly-${report.slug}`, report })),
+    ...articles.map(article => ({ type: "thematic" as const, published: article.published, key: `thematic-${article.slug}`, article })),
+  ].sort((a, b) => b.published.localeCompare(a.published));
+
+  return <section className="research-all-list" aria-label={locale === "zh" ? "全部研究内容" : "All research content"}>
+    {items.map(item => item.type === "monthly"
+      ? <MonthlyResearchCard key={item.key} report={item.report} locale={locale} />
+      : <ThematicResearchCard key={item.key} article={item.article} locale={locale} />)}
   </section>;
 }

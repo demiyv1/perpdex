@@ -1,5 +1,9 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 export type MonthlyResearchKpi = {
   value: string;
   zhLabel: string;
@@ -21,7 +25,19 @@ export type MonthlyResearchReport = {
   coverageStatus: "PARTIAL MONTH COVERAGE";
   validationStatus: "PASS";
   kpis: MonthlyResearchKpi[];
+  socialImage: string;
+  dataset: {
+    version: string;
+    publishedAt: string;
+    downloadUrl: string;
+    sha256: string;
+  };
 };
+
+const datasetDownloadUrl = "/downloads/research/variational/2026-09/Variational_Sep2026_Public_Research_Data.zip";
+const datasetSha256 = createHash("sha256")
+  .update(readFileSync(path.join(process.cwd(), "public", datasetDownloadUrl)))
+  .digest("hex");
 
 const reports: MonthlyResearchReport[] = [{
   slug: "variational-2026-09",
@@ -37,6 +53,13 @@ const reports: MonthlyResearchReport[] = [{
   language: "zh-CN",
   coverageStatus: "PARTIAL MONTH COVERAGE",
   validationStatus: "PASS",
+  socialImage: "/research/variational/2026-09/variational-2026-09-og.png",
+  dataset: {
+    version: "1.0",
+    publishedAt: "2026-10-01T00:00:00Z",
+    downloadUrl: datasetDownloadUrl,
+    sha256: datasetSha256,
+  },
   kpis: [
     { value: "+12.8%", zhLabel: "OI 均值", enLabel: "OI Mean" },
     { value: "+2.9%", zhLabel: "24h 成交", enLabel: "24h Volume" },

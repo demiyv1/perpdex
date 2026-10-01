@@ -7,7 +7,8 @@
     "build": "next build --webpack",
     "start": "next start --hostname 0.0.0.0",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "render:research:sep2026": "node scripts/render-variational-sep2026-assets.mjs"
   },
   "dependencies": {
     "decimal.js": "^10.6.0",

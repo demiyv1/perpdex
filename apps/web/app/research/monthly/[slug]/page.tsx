@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { VariationalSep2026Report } from "@/components/VariationalSep2026Report";
 import { getMonthlyResearchReport, getMonthlyResearchReports } from "@/lib/monthly-research";
-import { requestLocale, socialPreviewImage } from "@/lib/seo";
+import { requestLocale } from "@/lib/seo";
 
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://perpdex.io").replace(/\/$/, "");
 type Props = { params: Promise<{ slug: string }> };
@@ -18,7 +18,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const report = getMonthlyResearchReport(slug);
   if (!report) return {};
   const canonical = `${siteUrl}${report.href}`;
-  const description = "PerpDEX 对 Variational 2026 年 9 月中下旬市场结构、TVL、Swap、OI、市场集中度与金库余额的独立数据观察报告。";
+  const description = "9月下旬持仓扩张快于成交增长，Swap成交与持仓出现结构分化。PerpDEX 对 Variational 2026年9月数据进行结构化观察与验证。";
+  const socialDescription = "9月下旬持仓扩张快于成交增长，Swap成交与持仓出现结构分化。";
+  const socialImage = `${siteUrl}${report.socialImage}`;
   return {
     title: { absolute: `${report.title} | PerpDEX Research` },
     description,
@@ -33,20 +35,19 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       url: canonical,
       siteName: "perpdex.io",
       locale: "zh_CN",
-      title: `${report.title} | PerpDEX Research`,
-      description,
+      title: report.title,
+      description: socialDescription,
       publishedTime: `${report.published}T00:00:00.000Z`,
       modifiedTime: `${report.updated}T00:00:00.000Z`,
       authors: [`${siteUrl}/research`],
       tags: ["Variational", "Perp DEX", "Swap", "Open Interest", "TVL"],
-      images: [{ url: socialPreviewImage, width: 1200, height: 630, alt: report.title }],
+      images: [{ url: socialImage, width: 1200, height: 630, alt: report.title }],
     },
     twitter: {
       card: "summary_large_image",
-      title: `${report.title} | PerpDEX Research`,
-      description,
-      creator: "@0xkuncai",
-      images: [socialPreviewImage],
+      title: report.title,
+      description: socialDescription,
+      images: [socialImage],
     },
   };
 }
