@@ -18,6 +18,8 @@ export function LegalPage({
   introZh,
   introEn,
   sections,
+  effectiveDate = "2026-09-29",
+  version = "1.0",
 }: {
   eyebrow: string;
   titleZh: string;
@@ -25,6 +27,8 @@ export function LegalPage({
   introZh: string;
   introEn: string;
   sections: LegalSection[];
+  effectiveDate?: string;
+  version?: string;
 }) {
   const { locale, pick } = useLanguage();
 
@@ -34,8 +38,8 @@ export function LegalPage({
       <h1>{pick(titleZh, titleEn)}</h1>
       <p>{pick(introZh, introEn)}</p>
       <div className="legal-meta">
-        <span>{pick("生效日期", "Effective date")}: 2026-09-29</span>
-        <span>{pick("版本", "Version")}: 1.0</span>
+        <span>{pick("生效日期", "Effective date")}: {effectiveDate}</span>
+        <span>{pick("版本", "Version")}: {version}</span>
       </div>
     </header>
 
