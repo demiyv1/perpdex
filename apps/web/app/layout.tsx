@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/next-script-for-ga -- GA4 requires the canonical site-wide tag directly in <head>. */
 import type { Metadata } from "next";
 import "./globals.css";
 import "./dex.css";
@@ -57,5 +58,25 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const locale = await requestLocale();
-  return <html lang={locale === "zh" ? "zh-CN" : "en"}><body><LanguageProvider key={locale} initialLocale={locale}><AppShell>{children}</AppShell></LanguageProvider></body></html>;
+  return (
+    <html lang={locale === "zh" ? "zh-CN" : "en"}>
+      <head>
+        <script async src="https://www.googletagmanager.com/gtag/js?id=G-PH2FG7JXPK" />
+        <script
+          id="google-analytics"
+          dangerouslySetInnerHTML={{
+            __html: `window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', 'G-PH2FG7JXPK');`,
+          }}
+        />
+      </head>
+      <body>
+        <LanguageProvider key={locale} initialLocale={locale}>
+          <AppShell>{children}</AppShell>
+        </LanguageProvider>
+      </body>
+    </html>
+  );
 }
