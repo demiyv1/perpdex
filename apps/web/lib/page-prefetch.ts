@@ -25,7 +25,7 @@ export async function prefetchProtocolOverview(includeCapture = true): Promise<P
   const results = await Promise.allSettled([
     serverApiGet<MarketPayload>("/api/v1/markets?platform=Variational&instrument_type=SWAP&limit=100"),
     serverApiGet<ExperimentPayload>("/api/v1/experiments/long-hold?limit=50"),
-    serverApiGet<ListingPage>("/api/v1/listings?platform=Variational&limit=5"),
+    serverApiGet<ListingPage>("/api/v1/listings?platform=Variational&view=markets&limit=5"),
     serverApiGet<PlatformStatsPayload>("/api/v1/platform-stats"),
     serverApiGet<DataHealthPayload>("/api/v1/data-health"),
     serverApiGet<ProtocolVaultPayload>("/api/v1/protocol-vault?days=30"),

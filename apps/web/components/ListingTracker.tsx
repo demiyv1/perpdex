@@ -15,8 +15,14 @@ type ListingEvent = {
   platform: string;
   instrument_type: string;
   event: string;
+  first_observed_event?: string;
   detected_at: string;
   tradable_at: string | null;
+  tradable_confirmed_at?: string | null;
+  latest_event?: string;
+  latest_event_at?: string | null;
+  event_types?: string[];
+  event_count?: number;
   mapping_status: string;
   market_status: string;
   evidence_status: string;
@@ -24,6 +30,7 @@ type ListingEvent = {
   first_seen_at: string;
   last_seen_at: string;
   raw_response_id: string;
+  quote_raw_response_id?: string | null;
   na_reason: string;
 };
 
@@ -84,6 +91,16 @@ function EventName({ event }: { event: string }) {
   return <>{copy ? pick(copy[0], copy[1]) : event}</>;
 }
 
+function displayedEvent(item: ListingEvent, filter = "") {
+  return filter || item.latest_event || item.event;
+}
+
+function firstObservedLabel(item: ListingEvent, pick: (zh: string, en: string) => string) {
+  return item.first_observed_event === "BASELINE_OBSERVED"
+    ? pick("监测基线首次观测", "First observed at monitoring baseline")
+    : pick("首次系统发现", "First detected by system");
+}
+
 export function ListingTracker() {
   const { pick } = useLanguage();
   const [rows, setRows] = useState<ListingEvent[]>([]);
@@ -102,7 +119,7 @@ export function ListingTracker() {
 
   const load = useCallback(async (background = false) => {
     const requestId = ++sequence.current;
-    const params = new URLSearchParams({ platform: "Variational", limit: String(PAGE_SIZE) });
+    const params = new URLSearchParams({ platform: "Variational", limit: String(PAGE_SIZE), view: "markets" });
     if (eventFilter) params.set("event", eventFilter);
     if (search) params.set("search", search);
     if (cursor) params.set("cursor", cursor);
@@ -182,11 +199,12 @@ export function ListingTracker() {
     {loading && rows.length === 0 ? <div className="market-loading">{pick("正在读取上市事件账本…", "Loading listing event ledger…")}</div> : rows.length === 0 ? <EmptyState title={pick("当前筛选没有事件", "No events for this filter")} reason={pick("基线不是历史上市记录；只有监测开始后的可验证变化才会新增。", "The baseline is not listing history; only verifiable changes after monitoring began are added.")} /> : <div className="timeline listing-timeline">{rows.map((item, index) => <article key={item.id}>
       <span className="timeline-index">{String(history.length * PAGE_SIZE + index + 1).padStart(2, "0")}</span>
       <div>
-        <h3>{item.symbol} <StatusBadge tone={eventTone(item.event)}><EventName event={item.event} /></StatusBadge></h3>
+        <h3>{item.symbol} <StatusBadge tone={eventTone(displayedEvent(item, eventFilter))}><EventName event={displayedEvent(item, eventFilter)} /></StatusBadge></h3>
         <p>{item.name} · {item.platform} · {item.instrument_type}</p>
-        <p>{pick("系统发现", "Detected")} <span className="mono">{utc(item.detected_at)}</span></p>
-        <p>{pick("首次有效报价", "First valid quote")} <span className="mono">{utc(item.tradable_at)}</span></p>
-        <small>{pick("映射", "Mapping")} · {item.mapping_status} · EVIDENCE {item.evidence_status} · RAW {item.raw_response_id.slice(0, 8)}</small>
+        <p>{firstObservedLabel(item, pick)} <span className="mono">{utc(item.detected_at)}</span></p>
+        <p>{pick("首次有效报价（上游时间）", "First valid quote (provider time)")} <span className="mono">{utc(item.tradable_at)}</span></p>
+        {item.tradable_confirmed_at && <p>{pick("本站报价确认", "Quote confirmed by perpdex.io")} <span className="mono">{utc(item.tradable_confirmed_at)}</span></p>}
+        <small>{pick("映射", "Mapping")} · {item.mapping_status} · EVIDENCE {item.evidence_status} · {pick("里程碑", "MILESTONES")} {item.event_count ?? 1}</small>
       </div>
       <div className="listing-event-state"><StatusBadge tone={item.market_status === "OBSERVED" ? "good" : item.market_status === "NO_LONGER_OBSERVED" ? "critical" : "warning"}>{item.market_status}</StatusBadge><small>{pick("官方上市时间", "Official listing time")} · {item.official_listing_status}</small></div>
     </article>)}</div>}
@@ -203,7 +221,7 @@ export function ListingTracker() {
         setCursor(page?.next_cursor ?? null);
       }}>{pick("下一页", "Next")}</button>
     </div>
-    <p className="listing-disclaimer">{pick("当前在架市场会剔除最新完整市场集合中已不再观察到的标的；下架与重新出现事件仍永久保留在账本中，历史发现总数因此不会回退。首次发现时间不等同于官方上市时间。", "Current listed markets exclude instruments no longer present in the latest complete market set. Removal and reappearance events remain in the ledger, so the historical discovered total never decreases. First-seen time is not an official listing timestamp.")}</p>
+    <p className="listing-disclaimer">{pick("默认按资产合并里程碑，同一标的只显示一行；首次系统发现、上游首次有效报价与本站确认时间分别记录。当前在架市场会剔除最新完整市场集合中已不再观察到的标的；底层事件证据仍永久保留。首次发现时间不等同于官方上市时间。", "Milestones are consolidated by market by default, so each instrument appears once. System discovery, the provider quote timestamp and perpdex.io confirmation time remain separate. Current listed markets exclude instruments no longer present in the latest complete market set, while the underlying event evidence remains append-only. First-seen time is not an official listing timestamp.")}</p>
   </>;
 }
 
@@ -219,7 +237,7 @@ export function RecentListingEvents({ initialPage = null }: { initialPage?: List
     setRefreshing(true);
     try {
       const response = await cachedApiFetch(
-        `${API_BASE}/api/v1/listings?platform=Variational&limit=5`,
+        `${API_BASE}/api/v1/listings?platform=Variational&view=markets&limit=5`,
         { signal: controller.signal },
         // This compact view must use the same fresh ledger window as the full
         // tracker. Cache Storage remains a failure fallback inside the helper.
@@ -245,14 +263,14 @@ export function RecentListingEvents({ initialPage = null }: { initialPage?: List
   return <>
     {failed && <div className="market-alert critical"><strong>REFRESH_FAILED</strong><span>{pick("保留最后一次成功的上市事件。", "Showing the last successful listing events.")}</span></div>}
     <div className="event-list">{rows.map((item) => <div key={item.id}>
-      <span className={`event-dot ${item.event.toLowerCase()}`} />
+      <span className={`event-dot ${displayedEvent(item).toLowerCase()}`} />
       <strong>{item.symbol}</strong>
-      <span><EventName event={item.event} /></span>
+      <span><EventName event={item.latest_event ?? item.event} /></span>
       <small>
-        {pick("系统发现", "Detected")} {utc(item.detected_at)}
-        {item.tradable_at ? ` · ${pick("首次有效报价", "First valid quote")} ${utc(item.tradable_at)}` : ""}
+        {firstObservedLabel(item, pick)} {utc(item.detected_at)}
+        {item.tradable_at ? ` · ${pick("首次有效报价（上游时间）", "First valid quote (provider time)")} ${utc(item.tradable_at)}` : ""}
       </small>
-      <StatusBadge tone={eventTone(item.event)}>{item.market_status}</StatusBadge>
+      <StatusBadge tone={eventTone(item.latest_event ?? item.event)}>{item.market_status}</StatusBadge>
     </div>)}</div>
     <Link className="listing-home-link" href="/dex/variational/listings">{refreshing ? pick("正在同步事件…", "Syncing events…") : pick("查看完整上市追踪", "Open full listings tracker")} →</Link>
   </>;

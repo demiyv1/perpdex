@@ -178,7 +178,7 @@ export function ResearchOverview({
       const [marketsResponse, experimentsResponse, listingsResponse, platformResponse, healthResponse, protocolVaultResponse, platformHistoryResponse, olpOverviewResponse] = await Promise.all([
         cachedApiFetch(`${API_BASE}/api/v1/markets?platform=Variational&instrument_type=SWAP&limit=100`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold?limit=50`, {}, { preferCache: !background }),
-        cachedApiFetch(`${API_BASE}/api/v1/listings?platform=Variational&limit=5`, {}, { preferCache: !background }),
+        cachedApiFetch(`${API_BASE}/api/v1/listings?platform=Variational&view=markets&limit=5`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/platform-stats`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/data-health`, {}, { preferCache: !background }),
         cachedApiFetch(`${API_BASE}/api/v1/protocol-vault?days=30`, {}, { preferCache: !background }),

@@ -131,6 +131,59 @@ def test_recent_listing_events_match_full_tracker_prefix() -> None:
     ]
 
 
+def test_listing_market_view_merges_discovery_and_quote_milestones() -> None:
+    records = [
+        {
+            "id": "quote-event",
+            "market_id": "variational:SOFI",
+            "event": "FIRST_VALID_TRADABLE",
+            "detected_at": "2026-09-30T21:02:33+00:00",
+            "tradable_at": "2026-09-30T21:01:19+00:00",
+            "first_seen_at": "2026-09-30T20:10:18+00:00",
+            "raw_response_id": "quote-raw",
+            "symbol": "SOFI",
+        },
+        {
+            "id": "discovery-event",
+            "market_id": "variational:SOFI",
+            "event": "FIRST_SEEN_BY_CARRYSCOPE",
+            "detected_at": "2026-09-30T20:10:18+00:00",
+            "tradable_at": None,
+            "first_seen_at": "2026-09-30T20:10:18+00:00",
+            "raw_response_id": "discovery-raw",
+            "symbol": "SOFI",
+        },
+    ]
+
+    rows = api_module._listing_market_milestones(records)
+
+    assert len(rows) == 1
+    assert rows[0]["detected_at"] == "2026-09-30T20:10:18+00:00"
+    assert rows[0]["tradable_at"] == "2026-09-30T21:01:19+00:00"
+    assert rows[0]["tradable_confirmed_at"] == "2026-09-30T21:02:33+00:00"
+    assert rows[0]["first_observed_event"] == "FIRST_SEEN_BY_CARRYSCOPE"
+    assert rows[0]["latest_event"] == "FIRST_VALID_TRADABLE"
+    assert rows[0]["event_count"] == 2
+    assert rows[0]["raw_response_id"] == "discovery-raw"
+    assert rows[0]["quote_raw_response_id"] == "quote-raw"
+
+
+def test_listing_market_view_is_unique_and_exposes_time_semantics() -> None:
+    response = client.get("/api/v1/listings", params={"view": "markets", "limit": 100})
+
+    assert response.status_code == 200
+    payload = response.json()
+    market_ids = [row["market_id"] for row in payload["data"]["items"]]
+    assert len(market_ids) == len(set(market_ids))
+    assert payload["meta"]["response_view"] == "markets"
+    assert payload["meta"]["time_semantics"] == {
+        "detected_at": "SYSTEM_FIRST_OBSERVED_AT",
+        "tradable_at": "PROVIDER_QUOTE_SOURCE_AT",
+        "tradable_confirmed_at": "CARRYSCOPE_CAPTURE_CONFIRMED_AT",
+    }
+    assert client.get("/api/v1/listings", params={"view": "invalid"}).status_code == 422
+
+
 def test_listing_market_scope_separates_current_from_historical() -> None:
     records = [
         {"market_id": "variational:BTC", "market_status": "OBSERVED"},

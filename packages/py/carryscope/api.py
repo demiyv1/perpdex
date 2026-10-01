@@ -1126,6 +1126,84 @@ def _listing_market_scope(
     }
 
 
+def _listing_market_milestones(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse the append-only event ledger into one milestone row per market."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in records:
+        market_id = str(item.get("market_id") or item.get("id") or "")
+        if not market_id:
+            continue
+        grouped.setdefault(market_id, []).append(item)
+
+    milestones: list[dict[str, Any]] = []
+    for market_id, events in grouped.items():
+        # Repository rows are newest first. Keep that order so the aggregated
+        # market list is still driven by the latest verifiable milestone.
+        latest = events[0]
+        initial_events = [
+            item
+            for item in events
+            if item.get("event") in {"BASELINE_OBSERVED", "FIRST_SEEN_BY_CARRYSCOPE"}
+        ]
+        initial = min(
+            initial_events,
+            key=lambda item: str(item.get("detected_at") or ""),
+            default=None,
+        )
+        quote_events = [item for item in events if item.get("event") == "FIRST_VALID_TRADABLE"]
+        first_quote = min(
+            quote_events,
+            key=lambda item: str(item.get("tradable_at") or item.get("detected_at") or ""),
+            default=None,
+        )
+
+        row = dict(latest)
+        row.update(
+            {
+                "id": f"market:{market_id}",
+                "market_id": market_id,
+                "event": latest.get("event", "UNKNOWN"),
+                "first_observed_event": (
+                    initial.get("event") if initial is not None else "UNKNOWN"
+                ),
+                "detected_at": (
+                    initial.get("detected_at")
+                    if initial is not None
+                    else latest.get("first_seen_at") or latest.get("detected_at")
+                ),
+                "detected_at_semantics": (
+                    "MONITORING_BASELINE_AT"
+                    if initial is not None and initial.get("event") == "BASELINE_OBSERVED"
+                    else "SYSTEM_FIRST_OBSERVED_AT"
+                ),
+                "tradable_at": (
+                    first_quote.get("tradable_at") if first_quote is not None else None
+                ),
+                "tradable_at_semantics": "PROVIDER_QUOTE_SOURCE_AT",
+                "tradable_confirmed_at": (
+                    first_quote.get("detected_at") if first_quote is not None else None
+                ),
+                "tradable_confirmed_at_semantics": "CARRYSCOPE_CAPTURE_CONFIRMED_AT",
+                "latest_event": latest.get("event", "UNKNOWN"),
+                "latest_event_at": latest.get("detected_at"),
+                "event_types": sorted(
+                    {str(item.get("event", "UNKNOWN")) for item in events}
+                ),
+                "event_count": len(events),
+                "raw_response_id": (
+                    initial.get("raw_response_id")
+                    if initial is not None
+                    else latest.get("raw_response_id")
+                ),
+                "quote_raw_response_id": (
+                    first_quote.get("raw_response_id") if first_quote is not None else None
+                ),
+            }
+        )
+        milestones.append(row)
+    return milestones
+
+
 @api_get("/api/v1/listings", tags=["research"])
 def listings(
     cursor: str | None = None,
@@ -1133,6 +1211,7 @@ def listings(
     event: str | None = None,
     platform: str | None = None,
     search: str | None = Query(None, max_length=100),
+    view: Literal["events", "markets"] = "events",
 ) -> JSONResponse:
     all_records = repository.listings()
     current_market_ids: set[str] | None = None
@@ -1157,7 +1236,22 @@ def listings(
         event_name = str(item.get("event", "UNKNOWN"))
         event_counts[event_name] = event_counts.get(event_name, 0) + 1
     records = all_records
-    if event:
+    if view == "markets":
+        matching_market_ids = (
+            {
+                str(item.get("market_id") or item.get("id") or "")
+                for item in all_records
+                if item.get("event") == event
+            }
+            if event
+            else None
+        )
+        records = _listing_market_milestones(all_records)
+        if matching_market_ids is not None:
+            records = [
+                item for item in records if str(item.get("market_id")) in matching_market_ids
+            ]
+    elif event:
         records = [item for item in records if item["event"] == event]
     if platform:
         records = [item for item in records if item.get("platform") == platform]
@@ -1200,7 +1294,11 @@ def listings(
                     else max(last_seen_values) if last_seen_values else meta["retrieved_at"]
                 ),
                 "latest_event_at": max(detected_values) if detected_values else None,
-                "calculation_version": "listing-monitor-v2",
+                "calculation_version": (
+                    "listing-monitor-v3-market-milestones"
+                    if view == "markets"
+                    else "listing-monitor-v2"
+                ),
                 "data_confidence": "PARTIALLY_VERIFIED",
                 "validation_status": "PARTIAL",
                 "sample_size": len(records),
@@ -1219,6 +1317,22 @@ def listings(
                 "tracked_market_count": market_scope["historical_market_count"],
             }
         )
+    meta.update(
+        {
+            "response_view": view,
+            "time_semantics": {
+                "detected_at": (
+                    "SYSTEM_FIRST_OBSERVED_AT"
+                    if view == "markets"
+                    else "EVENT_RECORDED_AT"
+                ),
+                "tradable_at": "PROVIDER_QUOTE_SOURCE_AT",
+                "tradable_confirmed_at": (
+                    "CARRYSCOPE_CAPTURE_CONFIRMED_AT" if view == "markets" else None
+                ),
+            },
+        }
+    )
     return paginated_response(records, cursor, limit, cache_seconds=60, meta=meta)
 
 
