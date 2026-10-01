@@ -2650,7 +2650,7 @@ class OLPIndexer:
                 ):
                     session.add(
                         OLPMetricSnapshot(
-                            id=_id("metric", key, now),
+                            id=_id("metric", key, now, CALCULATION_VERSION),
                             metric_key=key,
                             timestamp=now,
                             value=value,
