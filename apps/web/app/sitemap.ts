@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { hasActivePartnerLinks } from "@/lib/partner-links";
 import { localizedPath } from "@/lib/seo";
+import { getMonthlyResearchReports } from "@/lib/monthly-research";
 import { getResearchArticles } from "@/lib/research";
 
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://perpdex.io").replace(/\/$/, "");
@@ -27,6 +28,8 @@ const routes = [
   "/experiments/long-hold",
   "/methodology",
   "/research",
+  "/research/monthly",
+  "/research/thematic",
   "/author/0xkuncai",
   "/disclaimer",
   "/privacy",
@@ -55,6 +58,11 @@ const liveRoutes = new Set([
 ]);
 
 const staticLastModified = new Date("2026-09-29T00:00:00.000Z");
+const routeLastModified = new Map<string, Date>([
+  ["/research", new Date("2026-10-02T00:00:00.000Z")],
+  ["/research/monthly", new Date("2026-10-02T00:00:00.000Z")],
+  ["/research/thematic", new Date("2026-10-02T00:00:00.000Z")],
+]);
 
 function utcDayStart(): Date {
   const now = new Date();
@@ -65,7 +73,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const liveLastModified = utcDayStart();
   const staticRoutes = routes.flatMap(path => (["zh", "en"] as const).map(locale => ({
     url: `${siteUrl}${localizedPath(path, locale)}`,
-    lastModified: liveRoutes.has(path) ? liveLastModified : staticLastModified,
+    lastModified: liveRoutes.has(path) ? liveLastModified : routeLastModified.get(path) ?? staticLastModified,
     alternates: {
       languages: {
         "zh-CN": `${siteUrl}${localizedPath(path, "zh")}`,
@@ -84,5 +92,15 @@ export default function sitemap(): MetadataRoute.Sitemap {
       },
     },
   }));
-  return [...staticRoutes, ...articles];
+  const monthlyReports = getMonthlyResearchReports().map(report => ({
+    url: `${siteUrl}${report.href}`,
+    lastModified: new Date(`${report.updated}T00:00:00.000Z`),
+    alternates: {
+      languages: {
+        "zh-CN": `${siteUrl}${report.href}`,
+        "x-default": `${siteUrl}${report.href}`,
+      },
+    },
+  }));
+  return [...staticRoutes, ...articles, ...monthlyReports];
 }

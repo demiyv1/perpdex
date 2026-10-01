@@ -1,42 +1,48 @@
-import { LocalizedLink as Link } from "@/components/LocalizedLink";
-import { formatResearchDate, getResearchArticles } from "@/lib/research";
+import { MonthlyResearchCard, ResearchTabs, ThematicResearchList } from "@/components/ResearchCatalog";
+import { getMonthlyResearchReports } from "@/lib/monthly-research";
+import { getResearchArticles } from "@/lib/research";
 import { localizedMetadata, requestLocale } from "@/lib/seo";
 
 export function generateMetadata() {
   return localizedMetadata({
     path: "/research",
     zhTitle: "独立研究",
-    enTitle: "Research",
-    zhDescription: "perpdex.io 关于链上衍生品、RWA 市场、协议经济与全球金融市场结构的独立研究。",
-    enDescription: "Independent perpdex.io research on onchain derivatives, RWA markets, protocol economics and global market structure.",
+    enTitle: "Independent Research",
+    zhDescription: "基于公开 API、链上数据与可复核计算，对 Perp DEX 的增长、市场结构、价值捕获与机制变化进行持续观察。",
+    enDescription: "Independent research using public APIs, on-chain data and reproducible calculations to observe Perp DEX growth, market structure, value capture and mechanism changes.",
   });
 }
 
 export default async function ResearchIndexPage() {
-  const [locale, articles] = await Promise.all([requestLocale(), Promise.resolve(getResearchArticles())]);
+  const [locale, reports, articles] = await Promise.all([
+    requestLocale(),
+    Promise.resolve(getMonthlyResearchReports()),
+    Promise.resolve(getResearchArticles()),
+  ]);
   return <main className="research-index">
     <header className="research-index-hero">
-      <span>PERP DEX · RESEARCH</span>
-      <h1>{locale === "zh" ? "独立研究" : "Research"}</h1>
+      <span>PERP DEX · INDEPENDENT RESEARCH</span>
+      <h1>{locale === "zh" ? "独立研究" : "Independent Research"}</h1>
       <p>{locale === "zh"
-        ? "独立研究、行业观察，以及关于链上衍生品和全球金融市场结构的长期思考。"
-        : "Independent research, industry observations and long-term thinking on onchain derivatives and global market structure."}</p>
+        ? "基于公开 API、链上数据与可复核计算，对 Perp DEX 的增长、市场结构、价值捕获与机制变化进行持续观察。"
+        : "Ongoing observation of Perp DEX growth, market structure, value capture and mechanism changes using public APIs, on-chain data and reproducible calculations."}</p>
     </header>
+    <ResearchTabs active="all" locale={locale} />
 
-    <section className="research-list" aria-label={locale === "zh" ? "研究文章" : "Research articles"}>
-      {articles.map(article => <Link className="research-list-item" href={`/research/${article.slug}`} key={article.slug}>
-        <div className="research-list-copy">
-          <div className="research-tags">{article.tags.map(tag => <span key={tag}>{tag}</span>)}</div>
-          <h2>{article.title}</h2>
-          <p>{article.description}</p>
-          <div className="research-list-meta">
-            <time dateTime={article.published}>{formatResearchDate(article.published, locale)}</time>
-            <span aria-hidden="true">·</span>
-            <span>{article.author}</span>
-          </div>
-        </div>
-        <span className="research-list-arrow" aria-hidden="true">↗</span>
-      </Link>)}
+    <section className="research-section-block" aria-labelledby="monthly-heading">
+      <header className="research-section-heading">
+        <div><span>MONTHLY RESEARCH</span><h2 id="monthly-heading">{locale === "zh" ? "月度报告" : "Monthly Research"}</h2></div>
+        <p>{locale === "zh" ? "固定观察框架、明确数据窗口，形成可持续复核的时间序列。" : "A consistent observation framework with explicit data windows and reproducible time series."}</p>
+      </header>
+      {reports.map(report => <MonthlyResearchCard key={report.slug} report={report} locale={locale} />)}
+    </section>
+
+    <section className="research-section-block" aria-labelledby="thematic-heading">
+      <header className="research-section-heading">
+        <div><span>THEMATIC RESEARCH</span><h2 id="thematic-heading">{locale === "zh" ? "专题研究" : "Thematic Research"}</h2></div>
+        <p>{locale === "zh" ? "非固定周期的机制、行业结构与长期命题研究。" : "Long-form studies on mechanisms, market structure and long-term industry questions."}</p>
+      </header>
+      <ThematicResearchList articles={articles} locale={locale} />
     </section>
   </main>;
 }
