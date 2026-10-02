@@ -122,8 +122,8 @@ export function VariationalSep2026Report({ report, locale }: { report: MonthlyRe
           </tbody></table></TableWrap>
 
           <span className="monthly-section-kicker">01 · CAPITAL</span><h2 id="tvl">1. TVL增长有证据，净入金仍待核验</h2>
-          <p>公开历史聚合序列的TVL由8月31日的$164.29M增至9月30日的$264.62M，增加$100.34M，增幅61.1%。这是一条来源一致的月度序列，但来源标记为<code>Surf project-defi-metrics / PUBLIC_HISTORY_AGGREGATOR</code>，不是Variational官方历史API。</p>
-          <p>官方API在9月18日至30日的可用观察值由$224.26M增至$264.76M，增幅18.1%。两条序列在重叠日期的最大绝对相对差约0.3%。这一接近程度支持数值交叉检查，但不证明聚合来源独立于官方，也不能把官方缺失的前半月历史补写成官方数据。</p>
+          <p>公开历史序列的TVL由8月31日的$164.29M增至9月30日的$264.62M，增加$100.34M，增幅61.1%。这组月度数据来自第三方公开历史数据服务，并非Variational官方历史API。</p>
+          <p>官方API在9月18日至30日的可用观察值由$224.26M增至$264.76M，增幅18.1%。两条序列在重叠日期的最大绝对相对差约0.3%，说明数值基本一致。但由于无法确认第三方历史数据是否与官方同源，它只能用于交叉核对，不能用来补齐官方缺失的前半月历史。</p>
           <p>官方API文档把TVL定义为Settlement Pools与OLP vault的锁定价值。<sup><a href="#ref-1">[1]</a></sup>因此，本期只能描述平台报告的锁定资本规模增加。TVL变化不能直接等同于用户净存款，或判断变化来自用户、OLP、盈亏结算中的哪一项。</p>
           <ReportFigure src="01_tvl_perpdex_dark_v1.png" width={1600} height={720} alt="TVL历史与官方观察值" title="TVL历史与官方观察值" source="公开历史聚合序列 + Variational 官方 API" window="月度比较：2026-08-31 → 2026-09-30；官方 API 重叠观察：2026-09-18 → 2026-09-30 UTC" note="公开历史序列上游来源未独立确认；重叠日期最大绝对相对差约 0.3%。" />
 
