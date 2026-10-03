@@ -18,8 +18,8 @@ function numberOrNull(value: string | null | undefined) {
   return Number.isFinite(result) ? result : null;
 }
 
-function compact(value: number) {
-  return Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+function compact(value: number, locale: "zh" | "en") {
+  return Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }
 
 function path(values: Array<number | null>, x: (index: number) => number, y: (value: number) => number) {
@@ -54,7 +54,7 @@ function indexes(length: number) {
 }
 
 export function PerBillionComparisonTrend({ platforms }: { platforms: CapturePlatform[] }) {
-  const { pick } = useLanguage();
+  const { locale, pick } = useLanguage();
   const { ref, width } = useChartWidth();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const days = Array.from(new Set(platforms.flatMap(platform => platform.series.map(point => point.day)))).sort();
@@ -101,7 +101,7 @@ export function PerBillionComparisonTrend({ platforms }: { platforms: CapturePla
     >
       {[0, .5, 1].map(step => {
         const value = minValue + span * step;
-        return <g key={step}><line x1={left} x2={right} y1={y(value)} y2={y(value)} stroke="#343944" strokeDasharray="3 6" /><text x={left - 8} y={y(value) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(value)}</text></g>;
+        return <g key={step}><line x1={left} x2={right} y1={y(value)} y2={y(value)} stroke="#343944" strokeDasharray="3 6" /><text x={left - 8} y={y(value) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(value, locale)}</text></g>;
       })}
       {minValue < 0 && maxValue > 0 && <line x1={left} x2={right} y1={y(0)} y2={y(0)} stroke="#758195" strokeWidth="1" />}
       {chartRows.map(row => <path key={row.id} d={path(row.values, x, y)} fill="none" stroke={colors[row.id]} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />)}
@@ -121,40 +121,74 @@ export function PerBillionComparisonTrend({ platforms }: { platforms: CapturePla
 }
 
 export function VariationalBusinessTrend({ data }: { data: VariationalBusinessData | null }) {
-  const { pick } = useLanguage();
+  const { locale, pick } = useLanguage();
   const { ref, width } = useChartWidth();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const points = data?.series ?? [];
+  const allPoints = data?.series ?? [];
+  const firstObservedIndex = allPoints.findIndex(point =>
+    point.perp_volume != null
+    || point.swap_volume != null
+    || (point.treasury_income ?? point.reference_buyback) != null
+    || point.income_per_billion != null,
+  );
+  const points = firstObservedIndex < 0 ? allPoints : allPoints.slice(firstObservedIndex);
   const perpVolume = points.map(point => numberOrNull(point.perp_volume));
   const swapVolume = points.map(point => numberOrNull(point.swap_volume));
   const treasuryIncome = points.map(point => numberOrNull(point.treasury_income ?? point.reference_buyback));
   const incomePerBillion = points.map(point => numberOrNull(point.income_per_billion));
-  const volumes = [...perpVolume, ...swapVolume].filter((value): value is number => value != null);
+  const totalVolume = points.map((_, index) => (
+    perpVolume[index] == null || swapVolume[index] == null
+      ? null
+      : perpVolume[index] + swapVolume[index]
+  ));
+  const volumes = totalVolume.filter((value): value is number => value != null);
   const incomes = treasuryIncome.filter((value): value is number => value != null);
   const normalized = incomePerBillion.filter((value): value is number => value != null);
   const maxVolume = Math.max(1, ...volumes);
   const maxIncome = Math.max(1, ...incomes);
   const maxNormalized = Math.max(1, ...normalized);
-  const height = 320, left = 58, right = width - 102, top = 30, bottom = height - 38;
-  const x = (index: number) => left + index * ((right - left) / Math.max(1, points.length - 1));
-  const yVolume = (value: number) => bottom - value / maxVolume * (bottom - top);
-  const yIncome = (value: number) => bottom - value / maxIncome * (bottom - top);
-  const yNormalized = (value: number) => bottom - value / maxNormalized * (bottom - top);
-  const series = [
-    { key: "perp-volume", label: pick("Perp 成交额 · USD", "Perp volume · USD"), values: perpVolume, color: "#77a8ff", y: yVolume, dash: undefined },
-    { key: "swap-volume", label: pick("Swap 成交额 · USD", "Swap volume · USD"), values: swapVolume, color: "#58cfc1", y: yVolume, dash: undefined },
-    { key: "treasury-income", label: pick("金库正向余额增量（实验）· USDC", "Positive treasury balance change (experimental) · USDC"), values: treasuryIncome, color: "#d58fff", y: yIncome, dash: "7 5" },
-    { key: "income-per-billion", label: pick("每 1B 成交额余额增量 · USDC", "Balance change per USD 1B traded · USDC"), values: incomePerBillion, color: "#f4bc69", y: yNormalized, dash: "2 5" },
+  const height = 454;
+  const left = 62;
+  const right = width - 18;
+  const volumeTop = 38, volumeBottom = 206;
+  const treasuryTop = 252, treasuryBottom = 316;
+  const efficiencyTop = 362, efficiencyBottom = 414;
+  const step = (right - left) / Math.max(1, points.length);
+  const x = (index: number) => left + (index + .5) * step;
+  const barWidth = Math.max(2, Math.min(13, step * .68));
+  const yVolume = (value: number) => volumeBottom - value / maxVolume * (volumeBottom - volumeTop);
+  const yIncome = (value: number) => treasuryBottom - value / maxIncome * (treasuryBottom - treasuryTop);
+  const yNormalized = (value: number) => efficiencyBottom - value / maxNormalized * (efficiencyBottom - efficiencyTop);
+  const volumeDays = totalVolume.filter(value => value != null).length;
+  const treasuryDays = treasuryIncome.filter(value => value != null).length;
+  const alignedDays = points.filter((_, index) => totalVolume[index] != null && treasuryIncome[index] != null).length;
+  const legend = [
+    { key: "perp-volume", label: pick("Perp 成交额", "Perp volume"), color: "#77a8ff", shape: "bar" },
+    { key: "swap-volume", label: pick("Swap 成交额", "Swap volume"), color: "#58cfc1", shape: "bar" },
+    { key: "treasury-income", label: pick("金库正向余额增量（实验）", "Positive treasury balance change (experimental)"), color: "#d58fff", shape: "bar" },
+    { key: "income-per-billion", label: pick("每 1B 成交额对应增量", "Change per USD 1B traded"), color: "#f4bc69", shape: "line" },
   ];
+  const panelGrid = (top: number, bottom: number, maximum: number) => [0, .5, 1].map(ratio => {
+    const y = bottom - ratio * (bottom - top);
+    return <g key={ratio}>
+      <line x1={left} x2={right} y1={y} y2={y} stroke="#343944" strokeDasharray="3 6" />
+      <text x={left - 8} y={y + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(maximum * ratio, locale)}</text>
+    </g>;
+  });
   return <div ref={ref} className="value-comparison-chart">
-    <div className="value-comparison-legend">{series.map(row => <span key={row.key}><i style={{ background: row.color }} />{row.label}</span>)}</div>
+    <div className="value-chart-coverage">
+      <span><b>{volumeDays}</b> {pick("个成交结构日", "volume-mix days")}</span>
+      <span><b>{treasuryDays}</b> {pick("个金库增量日", "treasury-change days")}</span>
+      <span><b>{alignedDays}</b> {pick("个同日可比样本", "aligned daily samples")}</span>
+    </div>
+    <div className="value-comparison-legend">{legend.map(row => <span key={row.key}><i className={`legend-${row.shape}`} style={{ background: row.color }} />{row.label}</span>)}</div>
     <div className="daily-chart-stage">
     <svg
       className="interactive-daily-chart"
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       tabIndex={points.length ? 0 : -1}
-      aria-label={pick("Variational Perp 与 Swap 成交额、金库正向余额增量和每 10 亿美元成交额余额增量的 90 天曲线；悬停或使用左右方向键查看当日数据", "90-day Variational Perp and Swap volume, positive treasury balance change, and balance change per USD 1B traded; hover or use the arrow keys to inspect daily data")}
+      aria-label={pick("Variational Perp 与 Swap 成交结构、金库正向余额增量和每 10 亿美元成交额对应增量的共享时间轴图表；悬停或使用左右方向键查看当日数据", "Shared-timeline chart of Variational Perp and Swap volume mix, positive treasury balance change, and change per USD 1B traded; hover or use the arrow keys to inspect daily data")}
       onPointerMove={(event) => setActiveIndex(chartPointerIndex(event, width, left, right, points.length))}
       onPointerLeave={() => setActiveIndex(null)}
       onPointerDown={(event) => setActiveIndex(chartPointerIndex(event, width, left, right, points.length))}
@@ -166,13 +200,38 @@ export function VariationalBusinessTrend({ data }: { data: VariationalBusinessDa
         setActiveIndex((current) => Math.min(points.length - 1, Math.max(0, (current ?? points.length - 1) + (event.key === "ArrowRight" ? 1 : -1))));
       }}
     >
-      <text x={left} y={14} fill="#77a8ff" fontSize="9">{pick("左轴：成交额 USD", "Left: volume USD")}</text>
-      <text x={right} y={14} textAnchor="end" fill="#d58fff" fontSize="9">{pick("右轴：余额增量 USDC", "Right: balance change USDC")}</text>
-      <text x={width - 4} y={14} textAnchor="end" fill="#f4bc69" fontSize="9">{pick("外轴：USDC / 1B", "Outer: USDC / 1B")}</text>
-      {[0, .5, 1].map(step => <g key={step}><line x1={left} x2={right} y1={bottom - step * (bottom - top)} y2={bottom - step * (bottom - top)} stroke="#343944" strokeDasharray="3 6" /><text x={left - 8} y={bottom - step * (bottom - top) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(maxVolume * step)}</text><text x={right + 7} y={bottom - step * (bottom - top) + 4} textAnchor="start" fill="#d58fff" fontSize="9">{compact(maxIncome * step)}</text><text x={width - 4} y={bottom - step * (bottom - top) + 4} textAnchor="end" fill="#f4bc69" fontSize="9">{compact(maxNormalized * step)}</text></g>)}
-      {series.map(row => <path key={row.key} d={path(row.values, x, row.y)} fill="none" stroke={row.color} strokeWidth="2.2" strokeDasharray={row.dash} strokeLinecap="round" strokeLinejoin="round" />)}
-      {activeIndex != null && <line className="chart-active-guide" x1={x(activeIndex)} x2={x(activeIndex)} y1={top} y2={bottom} stroke="#aeb9ca" strokeDasharray="3 4" />}
-      {series.flatMap(row => row.values.map((value, index) => value == null ? null : <circle key={`${row.key}-${points[index]?.day}`} cx={x(index)} cy={row.y(value)} r={activeIndex === index ? "4" : "2"} fill={row.color} stroke={activeIndex === index ? "#eef3ff" : "none"} strokeWidth="1.5" />))}
+      <text x={left} y={20} fill="#c5cedc" fontSize="10" fontWeight="600">{pick("成交结构", "VOLUME MIX")}</text>
+      <text x={right} y={20} textAnchor="end" fill="#8f99aa" fontSize="9">USD · {pick("堆叠柱", "stacked")}</text>
+      {panelGrid(volumeTop, volumeBottom, maxVolume)}
+      {points.map((point, index) => {
+        const perp = perpVolume[index], swap = swapVolume[index];
+        if (perp == null || swap == null) return <line key={`volume-missing-${point.day}`} x1={x(index) - 2} x2={x(index) + 2} y1={volumeBottom} y2={volumeBottom} stroke="#687386" strokeWidth="2" />;
+        const perpTop = yVolume(perp);
+        const totalTop = yVolume(perp + swap);
+        return <g key={`volume-${point.day}`}>
+          <rect x={x(index) - barWidth / 2} y={perpTop} width={barWidth} height={volumeBottom - perpTop} rx="1" fill="#77a8ff" opacity={activeIndex === index ? 1 : .78} />
+          <rect x={x(index) - barWidth / 2} y={totalTop} width={barWidth} height={perpTop - totalTop} rx="1" fill="#58cfc1" opacity={activeIndex === index ? 1 : .88} />
+        </g>;
+      })}
+
+      <text x={left} y={235} fill="#c5cedc" fontSize="10" fontWeight="600">{pick("金库正向余额增量（实验）", "POSITIVE TREASURY CHANGE (EXPERIMENTAL)")}</text>
+      <text x={right} y={235} textAnchor="end" fill="#8f99aa" fontSize="9">USDC</text>
+      {panelGrid(treasuryTop, treasuryBottom, maxIncome)}
+      {points.map((point, index) => {
+        const value = treasuryIncome[index];
+        if (value == null) return <line key={`income-missing-${point.day}`} x1={x(index) - 2} x2={x(index) + 2} y1={treasuryBottom} y2={treasuryBottom} stroke="#687386" strokeWidth="2" />;
+        const top = yIncome(value);
+        return <rect key={`income-${point.day}`} x={x(index) - barWidth / 2} y={top} width={barWidth} height={treasuryBottom - top} rx="1" fill="#d58fff" opacity={activeIndex === index ? 1 : .78} />;
+      })}
+
+      <text x={left} y={345} fill="#c5cedc" fontSize="10" fontWeight="600">{pick("每 1B 成交额对应增量", "CHANGE PER USD 1B TRADED")}</text>
+      <text x={right} y={345} textAnchor="end" fill="#8f99aa" fontSize="9">USDC / 1B USD</text>
+      {panelGrid(efficiencyTop, efficiencyBottom, maxNormalized)}
+      <path d={path(incomePerBillion, x, yNormalized)} fill="none" stroke="#f4bc69" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      {incomePerBillion.map((value, index) => value == null
+        ? <line key={`efficiency-missing-${points[index]?.day}`} x1={x(index) - 2} x2={x(index) + 2} y1={efficiencyBottom} y2={efficiencyBottom} stroke="#687386" strokeWidth="2" />
+        : <circle key={`efficiency-${points[index]?.day}`} cx={x(index)} cy={yNormalized(value)} r={activeIndex === index ? "4" : "2.2"} fill="#f4bc69" stroke={activeIndex === index ? "#eef3ff" : "none"} strokeWidth="1.5" />)}
+      {activeIndex != null && <line className="chart-active-guide" x1={x(activeIndex)} x2={x(activeIndex)} y1={volumeTop} y2={efficiencyBottom} stroke="#aeb9ca" strokeDasharray="3 4" />}
       {indexes(points.length).map(index => <text key={index} x={x(index)} y={height - 9} textAnchor="middle" fill="#8f99aa" fontSize="10">{points[index]?.day.slice(5)}</text>)}
       {!volumes.length && !incomes.length && !normalized.length && <text x={width / 2} y={height / 2} textAnchor="middle" fill="#8f99aa" fontSize="13">{pick("等待 Variational 业务分拆与金库日快照", "Awaiting Variational business-split and treasury daily snapshots")}</text>}
     </svg>
@@ -184,7 +243,7 @@ export function VariationalBusinessTrend({ data }: { data: VariationalBusinessDa
         { label: pick("Perp 成交额", "Perp volume"), value: points[activeIndex].perp_volume, unit: "USD", color: "#77a8ff" },
         { label: pick("Swap 成交额", "Swap volume"), value: points[activeIndex].swap_volume, unit: "USD", color: "#58cfc1" },
         { label: pick("金库正向余额增量（实验）", "Positive treasury balance change (experimental)"), value: points[activeIndex].treasury_income ?? points[activeIndex].reference_buyback, unit: "USDC", color: "#d58fff" },
-        { label: pick("每 1B 成交额余额增量", "Balance change per USD 1B traded"), value: points[activeIndex].income_per_billion, unit: "USDC / 1B USD", color: "#f4bc69" },
+        { label: pick("每 1B 成交额对应增量", "Change per USD 1B traded"), value: points[activeIndex].income_per_billion, unit: "USDC / 1B USD", color: "#f4bc69" },
       ]}
     />}
     </div>

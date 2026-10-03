@@ -7,7 +7,25 @@ export const dexes = [
 export type DexId = typeof dexes[number]["id"];
 export type CapturePoint = { day: string; capture: string | null; balance: string | null; volume: string | null; per_billion: string | null; coverage: string; volume_coverage: string; run_id: string | null; captured_at: string | null; volume_captured_at: string | null; reason: string | null; estimated: boolean };
 export type CapturePlatform = { id: string; token: string; unit: string; kind: string; source: string; series: CapturePoint[]; available_days: number; volume_available_days: number; cumulative_buyback: string | null; cumulative_verified_days: number; cumulative_since: string | null; cumulative_basis: string; annualized_reference_7d: string | null; annualized_reference_30d: string | null; annualized_reference_unit: string | null; data_status: string };
-export type VariationalBusinessPoint = { day: string; perp_volume: string | null; swap_volume: string | null; reference_buyback: string | null; treasury_income: string | null; income_per_billion: string | null; treasury_change: string | null; daily_treasury_increase: string | null; coverage: string; reason: string };
+export type VariationalBusinessPoint = {
+  day: string;
+  perp_volume: string | null;
+  swap_volume: string | null;
+  reference_buyback: string | null;
+  treasury_income: string | null;
+  income_per_billion: string | null;
+  treasury_change: string | null;
+  daily_treasury_increase: string | null;
+  coverage: string;
+  volume_coverage?: string;
+  treasury_coverage?: string;
+  volume_source?: string | null;
+  volume_observed_at?: string | null;
+  volume_snapshot_delay_seconds?: number | null;
+  volume_market_count?: number | null;
+  missing_fields?: string[];
+  reason: string;
+};
 export type VariationalBusinessData = { reference_rate: string; reference_basis: string; reference_note: string; business_value_basis: string; series: VariationalBusinessPoint[] };
 export function dexSections(id: DexId) {
   if (id === "variational") return [

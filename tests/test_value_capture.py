@@ -19,6 +19,7 @@ from carryscope.models import (
     PlatformMetricDailySnapshot,
     ProtocolVaultDailySnapshot,
     ProtocolVolumeDailySnapshot,
+    VariationalListingSnapshot,
 )
 from carryscope.repository import DatabaseRepository
 from carryscope.value_capture import annualized_reference_amount, overview, per_billion
@@ -211,6 +212,97 @@ def test_four_platform_window_cumulative_buybacks_and_volume(tmp_path):
         result["variational_business"]["business_value_basis"]
         == "VOLUME_ONLY_NO_BUYBACK_ALLOCATION"
     )
+
+
+def test_variational_business_recovers_split_from_near_boundary_listing_snapshot(
+    tmp_path,
+):
+    url = f"sqlite:///{tmp_path / 'listing-recovery.db'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    with Session(engine) as session, session.begin():
+        for ticker, name, volume in (
+            ("BTC", "BTC", 700_000_000),
+            ("XAUS", "Swap on XAU", 300_000_000),
+        ):
+            session.add(
+                VariationalListingSnapshot(
+                    id=f"listing-{ticker}",
+                    timestamp=datetime(2026, 9, 20, 0, 3, tzinfo=UTC),
+                    ticker=ticker,
+                    name=name,
+                    mark_price=1,
+                    volume_24h=volume,
+                    long_oi=1,
+                    short_oi=1,
+                    funding_rate=None,
+                    funding_interval_s=None,
+                    base_spread_bps=None,
+                    quote_updated_at=None,
+                    quotes={},
+                )
+            )
+        session.add(
+            VariationalListingSnapshot(
+                id="listing-too-late",
+                timestamp=datetime(2026, 9, 19, 4, tzinfo=UTC),
+                ticker="ETH",
+                name="ETH",
+                mark_price=1,
+                volume_24h=1,
+                long_oi=1,
+                short_oi=1,
+                funding_rate=None,
+                funding_interval_s=None,
+                base_spread_bps=None,
+                quote_updated_at=None,
+                quotes={},
+            )
+        )
+        session.add_all(
+            [
+                ProtocolVaultDailySnapshot(
+                    id="vault-start",
+                    snapshot_date_utc=datetime(2026, 9, 19, tzinfo=UTC),
+                    retrieved_at=datetime(2026, 9, 19, 0, 1, tzinfo=UTC),
+                    balance_usdc=1_000,
+                    source_block_number=1,
+                    wallet_address="wallet",
+                    token_contract="usdc",
+                    chain="arbitrum",
+                    source="test",
+                    data_quality="PASS",
+                    calculation_version="v1",
+                ),
+                ProtocolVaultDailySnapshot(
+                    id="vault-end",
+                    snapshot_date_utc=datetime(2026, 9, 20, tzinfo=UTC),
+                    retrieved_at=datetime(2026, 9, 20, 0, 1, tzinfo=UTC),
+                    balance_usdc=1_500,
+                    source_block_number=2,
+                    wallet_address="wallet",
+                    token_contract="usdc",
+                    chain="arbitrum",
+                    source="test",
+                    data_quality="PASS",
+                    calculation_version="v1",
+                ),
+            ]
+        )
+    repository = DatabaseRepository(Settings(database_url=url, data_mode="live"))
+    result = overview(repository, today=date(2026, 9, 21))
+    business = {row["day"]: row for row in result["variational_business"]["series"]}
+    recovered = business["2026-09-19"]
+    assert Decimal(recovered["perp_volume"]) == Decimal("700000000")
+    assert Decimal(recovered["swap_volume"]) == Decimal("300000000")
+    assert Decimal(recovered["treasury_income"]) == Decimal("500")
+    assert Decimal(recovered["income_per_billion"]) == Decimal("500")
+    assert recovered["volume_source"] == "VARIATIONAL_LISTING_SNAPSHOT_RECOVERY"
+    assert recovered["volume_snapshot_delay_seconds"] == 180
+    assert recovered["volume_market_count"] == 2
+    assert recovered["missing_fields"] == []
+    assert business["2026-09-18"]["perp_volume"] is None
+    engine.dispose()
 
 
 @pytest.mark.parametrize("command", ["id", "status; id", "status\nid", "cat /etc/passwd", "internal-sftp", "status --help"])

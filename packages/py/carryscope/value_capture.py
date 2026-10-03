@@ -6,12 +6,16 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, localcontext
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .buyback_hyperliquid import USDC_ID
 from .buyback_store import _stamp
-from .models import BuybackCaptureRun, ProtocolVolumeDailySnapshot
+from .models import (
+    BuybackCaptureRun,
+    ProtocolVolumeDailySnapshot,
+    VariationalListingSnapshot,
+)
 from .repository import DatabaseRepository
 
 PLATFORMS = [
@@ -53,6 +57,7 @@ VARIATIONAL_REFERENCE_NOTE = (
     "‘协议金库收入’按每日正向 USDC 余额增量计算，属于实验口径；"
     "充值和调拨也会改变余额，因此不等于经审计收入或已执行回购"
 )
+VARIATIONAL_LISTING_RECOVERY_MAX_DELAY = timedelta(hours=3)
 
 
 def per_billion(capture: str | None, volume: str | None, *, aligned: bool) -> str | None:
@@ -104,6 +109,90 @@ def _capture(platform: str, summary: dict[str, Any]) -> str | None:
     return None
 
 
+def _variational_listing_volume_fallbacks(
+    session: Session,
+    days: list[str],
+) -> dict[str, dict[str, Any]]:
+    """Recover UTC-boundary business splits from persisted listing snapshots.
+
+    A listing snapshot reports trailing-24h volume.  Only the first complete batch
+    observed shortly after the following UTC boundary is eligible; later snapshots
+    are not used to invent a historical day.
+    """
+    if not days:
+        return {}
+    requested = set(days)
+    first_boundary = datetime.combine(
+        date.fromisoformat(min(days)) + timedelta(days=1),
+        datetime.min.time(),
+        tzinfo=UTC,
+    )
+    last_boundary = datetime.combine(
+        date.fromisoformat(max(days)) + timedelta(days=1),
+        datetime.min.time(),
+        tzinfo=UTC,
+    )
+    rows = session.execute(
+        select(
+            VariationalListingSnapshot.timestamp,
+            func.count(VariationalListingSnapshot.id).label("market_count"),
+            func.sum(
+                case(
+                    (
+                        VariationalListingSnapshot.name.like("Swap on %"),
+                        VariationalListingSnapshot.volume_24h,
+                    ),
+                    else_=Decimal(0),
+                )
+            ).label("swap_volume"),
+            func.sum(
+                case(
+                    (
+                        ~VariationalListingSnapshot.name.like("Swap on %"),
+                        VariationalListingSnapshot.volume_24h,
+                    ),
+                    else_=Decimal(0),
+                )
+            ).label("perp_volume"),
+        )
+        .where(
+            VariationalListingSnapshot.timestamp >= first_boundary,
+            VariationalListingSnapshot.timestamp
+            <= last_boundary + VARIATIONAL_LISTING_RECOVERY_MAX_DELAY,
+        )
+        .group_by(VariationalListingSnapshot.timestamp)
+        .order_by(VariationalListingSnapshot.timestamp)
+    ).all()
+    recovered: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        observed_at = row.timestamp
+        if observed_at.tzinfo is None:
+            observed_at = observed_at.replace(tzinfo=UTC)
+        observed_at = observed_at.astimezone(UTC)
+        boundary = datetime.combine(observed_at.date(), datetime.min.time(), tzinfo=UTC)
+        delay = observed_at - boundary
+        day = (observed_at.date() - timedelta(days=1)).isoformat()
+        if (
+            day not in requested
+            or day in recovered
+            or delay < timedelta(0)
+            or delay > VARIATIONAL_LISTING_RECOVERY_MAX_DELAY
+            or int(row.market_count or 0) == 0
+            or row.perp_volume is None
+            or row.swap_volume is None
+        ):
+            continue
+        recovered[day] = {
+            "perp_volume_24h_usd": str(row.perp_volume),
+            "swap_volume_24h_usd": str(row.swap_volume),
+            "observed_at": observed_at.isoformat(),
+            "delay_seconds": int(delay.total_seconds()),
+            "market_count": int(row.market_count),
+            "source": "VARIATIONAL_LISTING_SNAPSHOT_RECOVERY",
+        }
+    return recovered
+
+
 def overview(repository: DatabaseRepository, *, today: date | None = None) -> dict[str, Any]:
     today = today or datetime.now(UTC).date()
     first = today - timedelta(days=WINDOW_DAYS)
@@ -147,8 +236,22 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 ProtocolVolumeDailySnapshot.id.desc(),
             )
         ).all()
+        volume_attempts = _best_attempts(volume_rows)
+        missing_variational_days = []
+        for day in dates:
+            row = volume_attempts.get(("variational", day))
+            subtotals = (row.source_evidence or {}).get("business_subtotals", {}) if row else {}
+            if (
+                subtotals.get("perp_volume_24h_usd") is None
+                or subtotals.get("swap_volume_24h_usd") is None
+            ):
+                missing_variational_days.append(day)
+        variational_listing_fallbacks = _variational_listing_volume_fallbacks(
+            session,
+            missing_variational_days,
+        )
     buybacks = _best_attempts(buyback_rows)
-    volumes = _best_attempts(volume_rows)
+    volumes = volume_attempts
     vault_history = repository.protocol_vault_history(365)
     vault_by_date = {row["snapshot_date_utc"][:10]: row for row in vault_history}
     legacy_variational_volume = {
@@ -183,6 +286,13 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 if legacy:
                     volume = legacy["total_volume_24h_usd"]
                     volume_at = legacy["retrieved_at"]
+                recovered_split = variational_listing_fallbacks.get(day)
+                if recovered_split:
+                    volume = str(
+                        Decimal(recovered_split["perp_volume_24h_usd"])
+                        + Decimal(recovered_split["swap_volume_24h_usd"])
+                    )
+                    volume_at = recovered_split["observed_at"]
             balance = None
             treasury_change = None
             treasury_increase = None
@@ -239,6 +349,21 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     if volume_row
                     else {}
                 )
+                split_source = "PROTOCOL_VOLUME_DAILY_SNAPSHOT"
+                split_observed_at = volume_at
+                split_delay_seconds = None
+                split_market_count = None
+                if (
+                    subtotals.get("perp_volume_24h_usd") is None
+                    or subtotals.get("swap_volume_24h_usd") is None
+                ):
+                    recovered_split = variational_listing_fallbacks.get(day)
+                    if recovered_split:
+                        subtotals = recovered_split
+                        split_source = recovered_split["source"]
+                        split_observed_at = recovered_split["observed_at"]
+                        split_delay_seconds = recovered_split["delay_seconds"]
+                        split_market_count = recovered_split["market_count"]
                 perp_volume = subtotals.get("perp_volume_24h_usd")
                 swap_volume = subtotals.get("swap_volume_24h_usd")
                 business_volume = None
@@ -267,6 +392,29 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                             and swap_volume is not None
                             else "UNKNOWN"
                         ),
+                        "volume_coverage": (
+                            "PASS"
+                            if perp_volume is not None and swap_volume is not None
+                            else "MISSING"
+                        ),
+                        "treasury_coverage": "PASS" if amount is not None else "MISSING",
+                        "volume_source": (
+                            split_source
+                            if perp_volume is not None and swap_volume is not None
+                            else None
+                        ),
+                        "volume_observed_at": split_observed_at,
+                        "volume_snapshot_delay_seconds": split_delay_seconds,
+                        "volume_market_count": split_market_count,
+                        "missing_fields": [
+                            field
+                            for field, value in (
+                                ("perp_volume", perp_volume),
+                                ("swap_volume", swap_volume),
+                                ("treasury_income", amount),
+                            )
+                            if value is None
+                        ],
                         "reason": "VARIATIONAL_TREASURY_INCREASE_100_PERCENT_MODEL",
                     }
                 )
@@ -349,5 +497,5 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             "business_value_basis": "VOLUME_ONLY_NO_BUYBACK_ALLOCATION",
             "series": variational_business_series,
         },
-        "methodology_version": "value-capture-daily-v10",
+        "methodology_version": "value-capture-daily-v11",
     }

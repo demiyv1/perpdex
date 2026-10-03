@@ -5,8 +5,8 @@ import type { CapturePoint } from "@/lib/dex";
 import { chartPointerIndex, DailyChartTooltip } from "./DailyChartTooltip";
 import { useLanguage } from "./Language";
 
-function compact(value: number) {
-  return Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+function compact(value: number, locale: "zh" | "en") {
+  return Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }
 
 function linePath(values: Array<number | null>, x: (index: number) => number, y: (value: number) => number) {
@@ -23,7 +23,7 @@ function linePath(values: Array<number | null>, x: (index: number) => number, y:
 export function CaptureVolumeTrend({ points, unit, label, accent, captureLabel: captureLabelOverride }: {
   points: CapturePoint[]; unit: string; label: string; accent: string; captureLabel?: string;
 }) {
-  const { pick } = useLanguage();
+  const { locale, pick } = useLanguage();
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -70,7 +70,7 @@ export function CaptureVolumeTrend({ points, unit, label, accent, captureLabel: 
         setActiveIndex((current) => Math.min(points.length - 1, Math.max(0, (current ?? points.length - 1) + (event.key === "ArrowRight" ? 1 : -1))));
       }}
     >
-      {[0, .5, 1].map(step => <g key={step}><line x1={plotLeft} x2={plotRight} y1={plotBottom - step * (plotBottom - plotTop)} y2={plotBottom - step * (plotBottom - plotTop)} stroke="#343944" strokeDasharray="3 6" /><text x={plotLeft - 7} y={plotBottom - step * (plotBottom - plotTop) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(maxVolume * step)}</text><text x={plotRight + 7} y={plotBottom - step * (plotBottom - plotTop) + 4} textAnchor="start" fill="#8f99aa" fontSize="10">{compact(maxBuyback * step)}</text></g>)}
+      {[0, .5, 1].map(step => <g key={step}><line x1={plotLeft} x2={plotRight} y1={plotBottom - step * (plotBottom - plotTop)} y2={plotBottom - step * (plotBottom - plotTop)} stroke="#343944" strokeDasharray="3 6" /><text x={plotLeft - 7} y={plotBottom - step * (plotBottom - plotTop) + 4} textAnchor="end" fill="#8f99aa" fontSize="10">{compact(maxVolume * step, locale)}</text><text x={plotRight + 7} y={plotBottom - step * (plotBottom - plotTop) + 4} textAnchor="start" fill="#8f99aa" fontSize="10">{compact(maxBuyback * step, locale)}</text></g>)}
       <path d={linePath(volume, x, yVolume)} fill="none" stroke="#77a8ff" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
       <path d={linePath(buyback, x, yBuyback)} fill="none" stroke={accent} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
       {activeIndex != null && <line className="chart-active-guide" x1={x(activeIndex)} x2={x(activeIndex)} y1={plotTop} y2={plotBottom} stroke="#aeb9ca" strokeDasharray="3 4" />}
