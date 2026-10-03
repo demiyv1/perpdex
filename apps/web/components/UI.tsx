@@ -1,7 +1,8 @@
 "use client";
 
 import { LocalizedLink as Link } from "./LocalizedLink";
-import type { ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Tone } from "@/lib/demo";
 import type { LocalizedText } from "@/lib/i18n";
 import { useLanguage } from "./Language";
@@ -21,6 +22,69 @@ export function StatusBadge({ children, tone }: { children: ReactNode; tone?: To
   return <span className={`status-pill ${resolved}`}>{children}</span>;
 }
 
+function DefinitionHelp({ definition }: { definition: string }) {
+  const tooltipId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState({ left: 0, top: 0, width: 280, placement: "above" as "above" | "below" });
+
+  const updatePosition = () => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 24);
+    const left = Math.min(Math.max(12, rect.left + rect.width / 2 - width / 2), window.innerWidth - width - 12);
+    const placement = rect.top >= 120 ? "above" : "below";
+    setPosition({
+      left,
+      top: placement === "above" ? rect.top - 9 : rect.bottom + 9,
+      width,
+      placement,
+    });
+  };
+
+  const show = () => {
+    updatePosition();
+    setOpen(true);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const reposition = () => updatePosition();
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    return () => {
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+    };
+  }, [open]);
+
+  return <>
+    <button
+      ref={triggerRef}
+      type="button"
+      className="metric-definition"
+      aria-label={definition}
+      aria-describedby={open ? tooltipId : undefined}
+      aria-expanded={open}
+      onMouseEnter={show}
+      onMouseLeave={() => setOpen(false)}
+      onFocus={show}
+      onBlur={() => setOpen(false)}
+      onClick={show}
+    >?</button>
+    {open && createPortal(
+      <span
+        id={tooltipId}
+        role="tooltip"
+        className={`definition-tooltip definition-tooltip-${position.placement}`}
+        style={{ left: position.left, top: position.top, width: position.width }}
+      >{definition}</span>,
+      document.body,
+    )}
+  </>;
+}
+
 export function MetricCard({ label, value, detail, definition, tone = "info", sample = "n=0", validation = "NOT_TESTED", meta, source = { zh: "演示数据", en: "Demo data" }, sourceTone }: { label: LocalizedText; value: string; detail: LocalizedText; definition?: LocalizedText; tone?: Tone; sample?: string; validation?: string; meta?: string; source?: LocalizedText; sourceTone?: Tone }) {
   const { text } = useLanguage();
   const sourceLabel = text(source);
@@ -31,13 +95,13 @@ export function MetricCard({ label, value, detail, definition, tone = "info", sa
     /官方|Official/i.test(sourceLabel) ? "info" : tone
   );
   const definitionText = definition ? text(definition) : null;
-  return <article className={`metric-card tone-${tone}`}><div className="metric-label"><span className="metric-title">{text(label)}{definitionText && <span className="metric-definition" title={definitionText} aria-label={definitionText} tabIndex={0}>?</span>}</span><span className="metric-source"><i className={`signal signal-${resolvedSourceTone}`} />{sourceLabel}</span></div><strong>{value}</strong><small>{text(detail)}</small><div className="card-meta">{meta ?? `FIXTURE · 00:15Z · ${sample} · ${validation}`}</div></article>;
+  return <article className={`metric-card tone-${tone}`}><div className="metric-label"><span className="metric-title">{text(label)}{definitionText && <DefinitionHelp definition={definitionText} />}</span><span className="metric-source"><i className={`signal signal-${resolvedSourceTone}`} />{sourceLabel}</span></div><strong>{value}</strong><small>{text(detail)}</small><div className="card-meta">{meta ?? `FIXTURE · 00:15Z · ${sample} · ${validation}`}</div></article>;
 }
 
 export function DefinedTerm({ children, definition }: { children: ReactNode; definition: LocalizedText }) {
   const { text } = useLanguage();
   const definitionText = text(definition);
-  return <span className="defined-term">{children}<span className="metric-definition" title={definitionText} aria-label={definitionText} tabIndex={0}>?</span></span>;
+  return <span className="defined-term">{children}<DefinitionHelp definition={definitionText} /></span>;
 }
 
 export function Panel({ title, sub, action, children, className = "" }: { title: LocalizedText; sub?: LocalizedText; action?: ReactNode; children: ReactNode; className?: string }) {
