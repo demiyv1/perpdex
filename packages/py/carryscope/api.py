@@ -146,8 +146,9 @@ def _buyback_meta(
         "na_reason": na_reason if sample_size == 0 else None,
         "data_mode": settings.data_mode,
         "notice": (
-            "Official API executions; coverage is provider-window coverage, "
-            "not an independent chain audit."
+            "Mixed-source value-capture series. Each platform declares whether a point is "
+            "a verified execution, a partially observed ledger subtotal, or an experimental "
+            "treasury-balance reference. Coverage must be evaluated per point."
         ),
     }
 
@@ -913,6 +914,32 @@ def markets(
     if source_meta is not None:
         source_meta["sample_size"] = len(records)
     return paginated_response(records, cursor, limit, meta=source_meta)
+
+
+@api_get("/api/v1/swap-costs", tags=["markets"])
+def swap_costs() -> JSONResponse:
+    """Return every Variational Swap needed by the 100K cost table.
+
+    Execution metrics are calculated server-side from the mark and the same
+    public size_100k indicative RFQ.  The endpoint is intentionally unpaginated
+    so one shared snapshot covers the full table without per-market requests.
+    """
+
+    records, source_meta = _market_source("markets")
+    records = [
+        item
+        for item in records
+        if item.get("platform") == "Variational" and item.get("instrument_type") == "SWAP"
+    ]
+    records = _sort_records(records, "symbol", "asc")
+    if source_meta is not None:
+        source_meta["sample_size"] = len(records)
+        source_meta["calculation_version"] = "variational-indicative-execution-v1"
+        source_meta["notice"] = (
+            "Variational 全部 Swap 的 100K 公开指示性 RFQ 成本；"
+            "页面每 30 秒读取统一市场快照，不按资产请求上游"
+        )
+    return api_response({"items": records}, sample_size=len(records), cache_seconds=30, meta=source_meta)
 
 
 @api_get("/api/v1/experiments/long-hold", tags=["experiments"])
@@ -1709,7 +1736,7 @@ def olp_methodology() -> JSONResponse:
             "External Core OLP inflow is not confirmed user funding or team funding.",
             "An OLPToPoolTransfer event name does not prove its olpWallet is the configured Core "
             "OLP vault.",
-            "A Pool counterparty address is not a confirmed user EOA.",
+            "In Omni's User-to-OLP pool model, otherAddresses represent the user-side settlement party; the address may differ from the user's connected wallet EOA.",
             "Public chain events do not currently reveal a verifiable instrument, side, quantity "
             "or entry price for a user.",
             "Pool balance is not OLP equity.",

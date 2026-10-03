@@ -73,6 +73,22 @@ def test_parser_accepts_instrument_reference_shape_with_context_in_header() -> N
     assert schedules["UKOIL"].label == "Mon–Fri 00:00–17:00, 20:00–24:00 ET"
 
 
+def test_parser_accepts_official_h2_instrument_reference_and_new_swap() -> None:
+    current_h2 = CURRENT_DOCUMENT.replace("### Instrument Reference", "## Instrument Reference")
+    current_h2 = current_h2.replace(
+        "| COPP | Copper futures | Daily blend | Curve carry | 00:00-17:00 & 18:00-23:59 |",
+        "| COPP | Copper futures | Daily blend | Curve carry | 00:00-17:00 & 18:00-23:59 |\n"
+        "| VXI | VIX futures | Daily blend | Curve carry | 00:00-17:00 & 18:00-23:59 |",
+    )
+    schedules = parse_swap_schedules(current_h2)
+    matches = match_swap_schedules([("VXIP", "SWAP")], schedules)
+
+    assert schedules["VXI"].windows == ((0, 1020), (1080, 1440))
+    assert matches[0].validation_status == "PASS"
+    assert matches[0].document_market == "VXI"
+    assert matches[0].match_basis == "TRAILING_SWAP_SUFFIX"
+
+
 @pytest.mark.parametrize(
     "document",
     [

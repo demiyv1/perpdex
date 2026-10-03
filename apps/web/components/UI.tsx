@@ -21,7 +21,7 @@ export function StatusBadge({ children, tone }: { children: ReactNode; tone?: To
   return <span className={`status-pill ${resolved}`}>{children}</span>;
 }
 
-export function MetricCard({ label, value, detail, tone = "info", sample = "n=0", validation = "NOT_TESTED", meta, source = { zh: "演示数据", en: "Demo data" }, sourceTone }: { label: LocalizedText; value: string; detail: LocalizedText; tone?: Tone; sample?: string; validation?: string; meta?: string; source?: LocalizedText; sourceTone?: Tone }) {
+export function MetricCard({ label, value, detail, definition, tone = "info", sample = "n=0", validation = "NOT_TESTED", meta, source = { zh: "演示数据", en: "Demo data" }, sourceTone }: { label: LocalizedText; value: string; detail: LocalizedText; definition?: LocalizedText; tone?: Tone; sample?: string; validation?: string; meta?: string; source?: LocalizedText; sourceTone?: Tone }) {
   const { text } = useLanguage();
   const sourceLabel = text(source);
   const resolvedSourceTone = sourceTone ?? (
@@ -30,7 +30,14 @@ export function MetricCard({ label, value, detail, tone = "info", sample = "n=0"
     /链上|On-chain/i.test(sourceLabel) ? "good" :
     /官方|Official/i.test(sourceLabel) ? "info" : tone
   );
-  return <article className={`metric-card tone-${tone}`}><div className="metric-label"><span>{text(label)}</span><span className="metric-source"><i className={`signal signal-${resolvedSourceTone}`} />{sourceLabel}</span></div><strong>{value}</strong><small>{text(detail)}</small><div className="card-meta">{meta ?? `FIXTURE · 00:15Z · ${sample} · ${validation}`}</div></article>;
+  const definitionText = definition ? text(definition) : null;
+  return <article className={`metric-card tone-${tone}`}><div className="metric-label"><span className="metric-title">{text(label)}{definitionText && <span className="metric-definition" title={definitionText} aria-label={definitionText} tabIndex={0}>?</span>}</span><span className="metric-source"><i className={`signal signal-${resolvedSourceTone}`} />{sourceLabel}</span></div><strong>{value}</strong><small>{text(detail)}</small><div className="card-meta">{meta ?? `FIXTURE · 00:15Z · ${sample} · ${validation}`}</div></article>;
+}
+
+export function DefinedTerm({ children, definition }: { children: ReactNode; definition: LocalizedText }) {
+  const { text } = useLanguage();
+  const definitionText = text(definition);
+  return <span className="defined-term">{children}<span className="metric-definition" title={definitionText} aria-label={definitionText} tabIndex={0}>?</span></span>;
 }
 
 export function Panel({ title, sub, action, children, className = "" }: { title: LocalizedText; sub?: LocalizedText; action?: ReactNode; children: ReactNode; className?: string }) {

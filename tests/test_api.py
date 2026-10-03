@@ -25,6 +25,7 @@ PUBLIC_ENDPOINTS = [
     "/api/v1/assets",
     "/api/v1/assets/asset-brent",
     "/api/v1/markets",
+    "/api/v1/swap-costs",
     "/api/v1/observations",
     "/api/v1/listings",
     "/api/v1/netting",
@@ -344,6 +345,14 @@ def test_live_market_routes_support_aggregate_and_strict_swap_views(
     assert swaps[0]["na_reason"] == "QUOTE_UNAVAILABLE"
     assert swaps[0]["trading_status"] == "UNKNOWN"
     assert swaps[0]["trading_status_reason"] == "UNMAPPED_SWAP_SCHEDULE"
+
+    swap_costs_response = client.get("/api/v1/swap-costs")
+    assert swap_costs_response.status_code == 200
+    assert swap_costs_response.headers["cache-control"].startswith("public, max-age=30")
+    swap_costs = swap_costs_response.json()
+    assert swap_costs["meta"]["sample_size"] == 1
+    assert [item["symbol"] for item in swap_costs["data"]["items"]] == ["XTESTS"]
+    assert "indicative_execution_100k" in swap_costs["data"]["items"][0]
 
     perps_response = client.get(
         "/api/v1/markets",

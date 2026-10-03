@@ -6,6 +6,7 @@ import { ValueCaptureOverview } from "@/components/ValueCaptureOverview";
 import { ProtocolOverviewContent } from "@/components/ProtocolOverviewContent";
 import { ProtocolAccessPanel } from "@/components/ProtocolAccessPanel";
 import { MarketExplorer } from "@/components/MarketExplorer";
+import { SwapCostSimulator } from "@/components/SwapCostSimulator";
 import { ListingTracker } from "@/components/ListingTracker";
 import { BuybackDashboard } from "@/components/BuybackDashboard";
 import { VariationalDataHealth } from "@/components/VariationalDataHealth";
@@ -15,7 +16,7 @@ import { Localized } from "@/components/Language";
 import { Panel } from "@/components/UI";
 import { bi } from "@/lib/i18n";
 import { breadcrumbSchema, localizedMetadata, localizedPath, requestLocale } from "@/lib/seo";
-import { prefetchMarketPage, prefetchOlpPage, prefetchProtocolOverview, prefetchValueCapture } from "@/lib/page-prefetch";
+import { prefetchMarketPage, prefetchOlpPage, prefetchProtocolOverview, prefetchSwapCosts, prefetchValueCapture } from "@/lib/page-prefetch";
 
 type Props = { params: Promise<{ dex: string; section?: string[] }>; searchParams: Promise<{ view?: string }> };
 
@@ -42,6 +43,12 @@ const variationalSeo: Record<string, {
     enTitle: "Variational Markets: Funding Rates, Long/Short OI & Swap Status",
     zhDescription: "查看 Variational 全部市场的 Long/Short OI、净敞口方向、24H 成交额、资金或融资费率，以及 Swap 开闭市和报价状态。",
     enDescription: "Explore Variational Long/Short OI, net exposure direction, 24h volume, funding or financing rates, and Swap trading and quote status across all markets.",
+  },
+  "swap-costs": {
+    zhTitle: "Variational Swap 模拟交易成本：100K 指示性报价与滑点",
+    enTitle: "Variational Swap Simulated Trading Cost: $100K Quotes & Slippage",
+    zhDescription: "一次查看 Variational 全部 Swap 的 10 万美元指示性 BID、ASK、模拟买卖成本、价格改善与即时往返价差，每 30 秒刷新本站快照。",
+    enDescription: "Compare $100K indicative BID, ASK, simulated buy and sell costs, price improvement and immediate round-trip spread across every Variational Swap, refreshed every 30 seconds.",
   },
   listings: {
     zhTitle: "Variational 新资产、市场变更与上市发现追踪",
@@ -131,6 +138,7 @@ export default async function DexPage({ params, searchParams }: Props) {
     ...(childLabel ? [{ name: locale === "zh" ? childLabel.zh : childLabel.en, path: `/dex/${dex.id}/${routeKey}` }] : []),
   ], locale);
   const marketInitial = current === "markets" ? await prefetchMarketPage(view) : null;
+  const swapCostsInitial = current === "swap-costs" ? await prefetchSwapCosts() : null;
   const olpView: OlpView | null = routeKey === "settlements" ? "settlements"
     : routeKey === "onchain" ? "overview"
       : routeKey === "onchain/olp" ? "olp"
@@ -146,6 +154,7 @@ export default async function DexPage({ params, searchParams }: Props) {
     {needsDailyData && !enabled ? <div className="empty-state"><Localized zh="每日采集尚未启用。" en="Daily collection is not enabled." /></div>
       : current === "executions" ? <BuybackDashboard />
       : current === "markets" ? <Panel title={bi("Variational 市场", "Variational markets")} sub={bi("官方公开市场数据 · 费率单位逐项标注", "Official public market data · rate units labeled explicitly")}><Suspense fallback={<div className="market-loading">Loading…</div>}><MarketExplorer key={view} view={view} basePath="/dex/variational/markets" initialPage={marketInitial?.payload ?? null} initialEtag={marketInitial?.etag ?? null} initialError={marketInitial?.error ?? null} /></Suspense></Panel>
+      : current === "swap-costs" ? <Panel title={bi("模拟交易成本（swap）", "Simulated Trading Cost (Swap)")} sub={bi("全部 Swap · 100K 指示性 RFQ · 30 秒页面刷新", "All Swaps · $100K indicative RFQ · 30-second page refresh")}><SwapCostSimulator initialData={swapCostsInitial?.payload ?? null} initialEtag={swapCostsInitial?.etag ?? null} initialError={swapCostsInitial?.error ?? null} /></Panel>
       : current === "listings" ? <Panel title={bi("市场发现与变更", "Market discovery & changes")} sub={bi("首次发现不等于官方上市时间", "First observed is not official listing time")}><ListingTracker /></Panel>
       : olpView ? <VariationalOlpMonitor view={olpView} initialData={olpInitial?.data ?? null} initialError={olpInitial?.error ?? null} />
       : current === "data-health" ? <VariationalDataHealth />

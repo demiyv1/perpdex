@@ -10,6 +10,7 @@ import type {
 } from "@/components/ResearchOverview";
 import type { ListingPage } from "@/components/ListingTracker";
 import type { MarketApiPage, MarketView } from "@/components/MarketExplorer";
+import type { SwapCostPayload } from "@/components/SwapCostSimulator";
 import type { CursorPage, OlpMetricPoint, OlpOverview, OlpOverviewInitialData, OlpView, Pool, Risk, RiskMarket } from "@/components/OlpMonitor";
 import type { ProtocolOverviewInitialData } from "@/components/ProtocolOverviewContent";
 import type { CaptureData, CapturePayload } from "@/components/useCaptureData";
@@ -90,6 +91,10 @@ export async function prefetchMarketPage(view: MarketView) {
   if (view === "swaps") params.set("instrument_type", "SWAP");
   const endpoint = view === "assets" ? "/api/v1/assets" : "/api/v1/markets";
   return serverApiGet<MarketApiPage>(`${endpoint}?${params}`);
+}
+
+export async function prefetchSwapCosts() {
+  return serverApiGet<SwapCostPayload>("/api/v1/swap-costs");
 }
 
 export async function prefetchValueCapture(): Promise<ServerApiResult<CaptureData>> {

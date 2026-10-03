@@ -51,8 +51,8 @@ const sections: LegalSection[] = [
   {
     titleZh: "公开链上地址",
     titleEn: "Public blockchain addresses",
-    paragraphsZh: ["链上核验页面展示的地址、交易哈希和事件来自公开区块链。本站不据此确认现实身份，也不会把对手方地址直接描述为已确认用户。若地址标签或分类存在错误，可以通过下方渠道提出纠正。"],
-    paragraphsEn: ["Addresses, transaction hashes and events shown in on-chain views come from public blockchains. perpdex.io does not use them to confirm real-world identity and does not describe a counterparty address as a confirmed user. Label or classification errors can be reported through the contact channel below."],
+    paragraphsZh: ["链上核验页面展示的地址、交易哈希和事件来自公开区块链。对于 Omni 的 User ↔ OLP 结算池，本站将非 OLP 一侧显示为“用户侧结算地址”；该地址不一定等同于用户连接钱包的 EOA，本站也不据此确认现实身份。若地址标签或分类存在错误，可以通过下方渠道提出纠正。"],
+    paragraphsEn: ["Addresses, transaction hashes and events shown in on-chain views come from public blockchains. For Omni's bilateral User ↔ OLP Settlement Pools, perpdex.io labels the non-OLP side as a user-side settlement address. It may differ from the user's connected wallet EOA and is not used to establish real-world identity. Label or classification errors can be reported through the contact channel below."],
   },
   {
     titleZh: "你的选择与请求",

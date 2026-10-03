@@ -33,8 +33,8 @@ const sections: LegalSection[] = [
   {
     titleZh: "链上推导的限制",
     titleEn: "Limits of on-chain inference",
-    paragraphsZh: ["链上地址、Pool、转账和余额只能证明公开账本上发生的相应事实。外部流入或净注资不等于已确认用户充值、团队注资、利润或收入；资金流代理不等于已确认的开仓或平仓；对手方地址不等于已确认用户 EOA；Pool 余额不等于 OLP 权益；推定 OLP 敞口不等于实际外部对冲；金库余额与推定敞口之比不等于偿付能力或资本充足率。"],
-    paragraphsEn: ["On-chain addresses, pools, transfers and balances establish only the corresponding public-ledger facts. External inflow or net contribution is not verified user funding, team funding, profit or revenue; a flow proxy is not a confirmed opening or closing position; a counterparty address is not a confirmed user EOA; a pool balance is not OLP equity; implied OLP exposure is not an observed external hedge; and a vault-to-implied-exposure ratio is not solvency or capital adequacy."],
+    paragraphsZh: ["链上地址、Pool、转账和余额只能证明公开账本上发生的相应事实。用户侧结算地址代表 User ↔ OLP Pool 中非 OLP 的一侧，但不一定是用户连接钱包 EOA，也不能确认现实身份；外部流入或净注资不等于已确认用户充值、团队注资、利润或收入；资金流代理不等于已确认的开仓或平仓；Pool 余额不等于 OLP 权益；推定 OLP 敞口不等于实际外部对冲；金库余额与推定敞口之比不等于偿付能力或资本充足率。"],
+    paragraphsEn: ["On-chain addresses, pools, transfers and balances establish only the corresponding public-ledger facts. A user-side settlement address represents the non-OLP side of a User ↔ OLP Pool, but may differ from the user's connected wallet EOA and does not establish real-world identity. External inflow or net contribution is not verified user funding, team funding, profit or revenue; a flow proxy is not a confirmed opening or closing position; a pool balance is not OLP equity; implied OLP exposure is not an observed external hedge; and a vault-to-implied-exposure ratio is not solvency or capital adequacy."],
   },
   {
     titleZh: "独立性与第三方权利",

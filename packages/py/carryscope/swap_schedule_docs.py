@@ -13,7 +13,7 @@ from .trading_hours import SwapSchedule
 
 SWAP_DOCUMENT_URL = "https://docs.variational.io/omni/trading/swaps.md"
 SWAP_DOCUMENT_HOST = "docs.variational.io"
-SWAP_DOCUMENT_PARSER_VERSION = "variational-swap-doc-v2"
+SWAP_DOCUMENT_PARSER_VERSION = "variational-swap-doc-v3"
 SAFE_DOCUMENT_HEADERS = ("date", "last-modified", "etag", "cache-control", "content-type")
 
 _HOURS_PATTERN = re.compile(
@@ -125,7 +125,11 @@ def parse_swap_schedules(markdown: str) -> dict[str, SwapSchedule]:
     heading_indices = [
         index
         for index, line in enumerate(lines)
-        if line.strip().lower() in {"### instrument reference", "### closed hours"}
+        if re.fullmatch(
+            r"#{2,6}\s+(?:instrument reference|closed hours)",
+            line.strip(),
+            flags=re.IGNORECASE,
+        )
     ]
     if not heading_indices:
         raise SwapDocumentSchemaError("Swap schedule heading not found")

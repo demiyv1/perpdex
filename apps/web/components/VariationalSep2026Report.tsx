@@ -94,11 +94,11 @@ export function VariationalSep2026Report({ report, locale }: { report: MonthlyRe
       <section className="monthly-kpi-section" aria-labelledby="at-a-glance">
         <header><div><span>AT A GLANCE</span><h2 id="at-a-glance">9月下旬的结构变化</h2></div><small>核心比较：9/17–23 vs 9/24–30 UTC</small></header>
         <div className="monthly-kpi-grid">
-          <div className="good"><strong>+12.8%</strong><span>市场 OI 均值</span><small>后窗口相对前窗口</small></div>
-          <div className="good"><strong>+2.9%</strong><span>平均 24h 成交</span><small>同样 7 日、工作日结构一致</small></div>
-          <div className="caution"><strong>−8.6%</strong><span>日均周转指标</span><small>成交 / 市场 OI 观察代理</small></div>
-          <div><strong>54.8%</strong><span>已识别 Swap 成交份额</span><small>9/18–30 快照加权值</small></div>
-          <div><strong>79.5%</strong><span>Top 5 成交份额</span><small>市场结构高度集中</small></div>
+          <div className="good"><strong>+12.8%</strong><span>市场 OI 日均值</span><small>每日 Long + Short OI 汇总；后窗口相对前窗口</small></div>
+          <div className="good"><strong>+2.9%</strong><span>滚动 24H 成交快照日均值</span><small>两组各 7 日且工作日结构一致；不是精确自然日成交</small></div>
+          <div className="caution"><strong>−8.6%</strong><span>成交 / OI 周转观察值</span><small>每日滚动 24H 成交 ÷ 当时市场 OI，再取日均</small></div>
+          <div><strong>54.8%</strong><span>已识别 Swap 成交观察份额</span><small>9/18–30 每日滚动 24H 快照值加权</small></div>
+          <div><strong>79.5%</strong><span>前五大市场成交观察份额</span><small>不是用户集中度；表示市场成交结构集中</small></div>
           <div><strong>+$1.28M</strong><span>金库 USDC 余额净变化</span><small>余额变化 ≠ 协议收入</small></div>
         </div>
       </section>
