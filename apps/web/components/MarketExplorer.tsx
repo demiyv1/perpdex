@@ -95,12 +95,17 @@ type MarketRow = {
 };
 
 type Quote = { bid: string; ask: string };
-type QuoteImpact = { kind: "COST" | "IMPROVEMENT" | "NEUTRAL"; amount_usd: string; bps: string };
+type BuyTakerCost = {
+  execution_price: string;
+  immediate_unwind_price: string;
+  position_quantity: string;
+  spread_cost_usd: string;
+  spread_cost_bp: string;
+  trading_fee_usd: string;
+};
 type IndicativeExecution100k = {
   reference_notional_usd: string;
-  long_entry: QuoteImpact;
-  short_entry: QuoteImpact;
-  immediate_round_trip: QuoteImpact;
+  buy_taker: BuyTakerCost;
   price_basis: string;
   calculation_version: string;
 };

@@ -95,25 +95,30 @@ def test_market_projection_preserves_missing_quote_and_ambiguous_funding() -> No
 
 
 def test_backend_calculates_100k_indicative_execution_metrics_with_decimal() -> None:
-    result = indicative_execution_metrics_100k("100", "99", "101")
+    result = indicative_execution_metrics_100k("99", "101")
     assert result is not None
     assert result["reference_notional_usd"] == "100000"
-    assert result["long_entry"]["kind"] == "COST"
-    assert Decimal(result["long_entry"]["amount_usd"]) == Decimal("100000") / Decimal("101")
-    assert result["short_entry"]["kind"] == "COST"
-    assert Decimal(result["short_entry"]["amount_usd"]) == Decimal("100000") / Decimal("99")
-    assert result["immediate_round_trip"]["kind"] == "COST"
-    assert Decimal(result["immediate_round_trip"]["bps"]) == Decimal("200")
-    assert result["calculation_version"] == "variational-indicative-execution-v1"
+    buy = result["buy_taker"]
+    assert Decimal(buy["execution_price"]) == Decimal("101")
+    assert Decimal(buy["immediate_unwind_price"]) == Decimal("99")
+    assert Decimal(buy["position_quantity"]) == Decimal("100000") / Decimal("101")
+    assert Decimal(buy["spread_cost_usd"]) == (
+        Decimal("2") * Decimal("100000") / Decimal("101")
+    )
+    assert Decimal(buy["spread_cost_bp"]) == (
+        Decimal("2") / Decimal("101") * Decimal("10000")
+    )
+    assert buy["trading_fee_usd"] == "0"
+    assert result["calculation_version"] == "variational-indicative-execution-v3"
 
 
-def test_backend_labels_price_improvement_and_rejects_invalid_quotes() -> None:
-    result = indicative_execution_metrics_100k("100", "98", "99")
+def test_backend_taker_cost_never_uses_mark_or_returns_negative_cost() -> None:
+    result = indicative_execution_metrics_100k("101", "101")
     assert result is not None
-    assert result["long_entry"]["kind"] == "IMPROVEMENT"
-    assert result["short_entry"]["kind"] == "COST"
-    assert indicative_execution_metrics_100k("100", "101", "99") is None
-    assert indicative_execution_metrics_100k("100", None, "101") is None
+    assert Decimal(result["buy_taker"]["spread_cost_usd"]) == Decimal("0")
+    assert Decimal(result["buy_taker"]["spread_cost_bp"]) == Decimal("0")
+    assert indicative_execution_metrics_100k("101", "99") is None
+    assert indicative_execution_metrics_100k(None, "101") is None
 
 
 def test_provider_caches_for_sixty_seconds_and_redacts_headers() -> None:

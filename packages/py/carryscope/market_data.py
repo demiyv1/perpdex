@@ -13,7 +13,7 @@ from .trading_hours import SwapSchedule, evaluate_trading_status
 
 QUOTE_FRESHNESS_SECONDS = 600
 INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD = Decimal("100000")
-INDICATIVE_EXECUTION_CALCULATION_VERSION = "variational-indicative-execution-v1"
+INDICATIVE_EXECUTION_CALCULATION_VERSION = "variational-indicative-execution-v3"
 
 
 def _decimal(value: Decimal | None) -> str | None:
@@ -42,50 +42,38 @@ def _positive_decimal(value: Any) -> Decimal | None:
     return result if result.is_finite() and result > 0 else None
 
 
-def _quote_impact(amount_usd: Decimal, bps: Decimal) -> dict[str, str]:
-    kind = "COST" if amount_usd > 0 else "IMPROVEMENT" if amount_usd < 0 else "NEUTRAL"
-    return {
-        "kind": kind,
-        "amount_usd": str(abs(amount_usd)),
-        "bps": str(abs(bps)),
-    }
-
-
 def indicative_execution_metrics_100k(
-    mark_value: Any,
     bid_value: Any,
     ask_value: Any,
 ) -> dict[str, Any] | None:
-    """Calculate server-authoritative price impact for the public 100K indicative RFQ.
+    """Calculate taker-only spread cost for the public USD 100K indicative RFQ.
 
-    The quote remains indicative rather than an executable fill. A price better than mark is
-    represented as ``IMPROVEMENT`` instead of a negative cost.
+    Variational does not expose a public order book or a maker execution path here,
+    so Mark is deliberately excluded. A simulated buy consumes ASK. Its spread cost
+    is the loss from immediately unwinding the same quantity at BID; BP is that
+    positive USD cost divided by the USD 100,000 entry notional.
     """
-    mark = _positive_decimal(mark_value)
     bid = _positive_decimal(bid_value)
     ask = _positive_decimal(ask_value)
-    if mark is None or bid is None or ask is None or ask < bid:
+    if bid is None or ask is None or ask < bid:
         return None
 
     notional = INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD
-    long_delta = ask - mark
-    short_delta = mark - bid
     spread = ask - bid
+    quantity = notional / ask
+    spread_cost_usd = spread * quantity
+    spread_cost_bp = (spread_cost_usd / notional) * Decimal("10000")
     return {
         "reference_notional_usd": str(notional),
-        "long_entry": _quote_impact(
-            long_delta * (notional / ask),
-            (long_delta / mark) * Decimal("10000"),
-        ),
-        "short_entry": _quote_impact(
-            short_delta * (notional / bid),
-            (short_delta / mark) * Decimal("10000"),
-        ),
-        "immediate_round_trip": _quote_impact(
-            spread * (notional / ask),
-            (spread / mark) * Decimal("10000"),
-        ),
-        "price_basis": "MARK_AND_SIZE_100K_INDICATIVE_RFQ",
+        "buy_taker": {
+            "execution_price": str(ask),
+            "immediate_unwind_price": str(bid),
+            "position_quantity": str(quantity),
+            "spread_cost_usd": str(spread_cost_usd),
+            "spread_cost_bp": str(spread_cost_bp),
+            "trading_fee_usd": "0",
+        },
+        "price_basis": "SIZE_100K_ASK_ENTRY_AND_SAME_QUANTITY_BID_UNWIND",
         "calculation_version": INDICATIVE_EXECUTION_CALCULATION_VERSION,
     }
 

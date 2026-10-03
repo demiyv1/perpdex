@@ -21,6 +21,7 @@ from .fixtures import meta as fixture_meta
 from .formulas import netting_metrics
 from .long_hold import EXPERIMENT_VERSION, TRADE_XYZ_MAPPINGS, cost_events_csv
 from .market_data import (
+    INDICATIVE_EXECUTION_CALCULATION_VERSION,
     assets_from_snapshot,
     indicative_execution_metrics_100k,
     markets_from_snapshot,
@@ -726,7 +727,6 @@ def _attach_indicative_execution_metrics(
         quotes = item.get("quotes")
         reference = quotes.get("size_100k") if isinstance(quotes, dict) else None
         item["indicative_execution_100k"] = indicative_execution_metrics_100k(
-            item.get("mark_price"),
             reference.get("bid") if isinstance(reference, dict) else None,
             reference.get("ask") if isinstance(reference, dict) else None,
         )
@@ -934,9 +934,9 @@ def swap_costs() -> JSONResponse:
     records = _sort_records(records, "symbol", "asc")
     if source_meta is not None:
         source_meta["sample_size"] = len(records)
-        source_meta["calculation_version"] = "variational-indicative-execution-v1"
+        source_meta["calculation_version"] = INDICATIVE_EXECUTION_CALCULATION_VERSION
         source_meta["notice"] = (
-            "Variational 全部 Swap 的 100K 公开指示性 RFQ 成本；"
+            "Variational 全部 Swap 的 100K 公开指示性 RFQ 买入吃单价差成本；"
             "页面每 30 秒读取统一市场快照，不按资产请求上游"
         )
     return api_response({"items": records}, sample_size=len(records), cache_seconds=30, meta=source_meta)

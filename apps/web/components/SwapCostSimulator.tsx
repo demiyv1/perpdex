@@ -8,7 +8,7 @@ import { useVisiblePolling } from "./useVisiblePolling";
 import { DefinedTerm, StatusBadge } from "./UI";
 
 type SwapCostRow = MarketApiPage["data"]["items"][number];
-type QuoteImpact = NonNullable<SwapCostRow["indicative_execution_100k"]>["long_entry"];
+type BuyTakerCost = NonNullable<SwapCostRow["indicative_execution_100k"]>["buy_taker"];
 
 export type SwapCostPayload = {
   data: { items: SwapCostRow[] };
@@ -54,24 +54,25 @@ function unavailableReason(row: SwapCostRow, pick: (zh: string, en: string) => s
   return pick("当前不可计算", "Not currently calculable");
 }
 
-function impactLabel(impact: QuoteImpact, pick: (zh: string, en: string) => string) {
-  if (impact.kind === "COST") return pick("成本", "Cost");
-  if (impact.kind === "IMPROVEMENT") return pick("价格改善", "Price improvement");
-  return pick("无价格偏差", "No price deviation");
+function bp(value: string | null | undefined) {
+  if (value == null) return "N/A";
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "N/A";
+  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(parsed)} BP`;
 }
 
-function ImpactCell({
-  impact,
+function BuyCostCell({
+  cost,
   reason,
 }: {
-  impact: QuoteImpact | null;
+  cost: BuyTakerCost | null;
   reason: string;
 }) {
   const { pick } = useLanguage();
-  if (!impact) return <span className="swap-cost-na"><strong>N/A</strong><small>{reason}</small></span>;
-  return <span className={`swap-cost-impact swap-cost-impact-${impact.kind.toLowerCase()}`}>
-    <strong>{impactLabel(impact, pick)} {number(impact.amount_usd, true)}</strong>
-    <small>{number(impact.bps)} bps</small>
+  if (!cost) return <span className="swap-cost-na"><strong>N/A</strong><small>{reason}</small></span>;
+  return <span className="swap-cost-impact swap-cost-impact-cost">
+    <strong>{number(cost.spread_cost_usd, true)}</strong>
+    <small>{pick("价差成本 · 非额外手续费", "Spread cost · not an additional fee")}</small>
   </span>;
 }
 
@@ -154,8 +155,8 @@ export function SwapCostSimulator({
     <div className="swap-cost-notice">
       <strong>{pick("100K 指示性 RFQ 模拟", "$100K INDICATIVE RFQ SIMULATION")}</strong>
       <p>{pick(
-        "Variational 不公开订单簿。本表使用统一市场快照中的 10 万美元 BID / ASK 指示性 RFQ，与同一快照的 Mark 比较；它不是保证成交价。页面每 30 秒读取本站数据库，统一上游市场快照仍按既定分钟任务采集，不按资产重复请求。",
-        "Variational does not publish an order book. This table compares the $100K indicative RFQ BID / ASK in the shared market snapshot with the same snapshot's Mark; it is not a guaranteed fill. The page reads the perpdex.io database every 30 seconds, while the canonical upstream market snapshot remains the shared minute job with no per-asset requests.",
+        "Variational 只向用户提供可接受的双边 RFQ，成本模拟统一按吃单处理。买入 100K 使用 ASK，成本按相同数量立即以 BID 反向成交产生的价差损失计算；折合 BP = 美元价差成本 ÷ 100,000 × 10,000。交易手续费按 0 记录。该报价是指示性报价，不是保证成交回报。页面每 30 秒读取本站数据库，不按资产重复请求上游。",
+        "Variational presents users with two-sided RFQs to accept, so every cost simulation uses taker execution. A USD 100K buy consumes ASK; cost is the spread loss from immediately reversing the same quantity at BID. Equivalent BP = USD spread cost / 100,000 × 10,000. Trading fee is recorded as zero. The quote is indicative, not a guaranteed fill. The page reads the perpdex.io database every 30 seconds without per-asset upstream requests.",
       )}</p>
     </div>
 
@@ -173,11 +174,10 @@ export function SwapCostSimulator({
         : <div className="table-scroll"><table className="market-table swap-cost-table"><thead><tr>
           <th>{pick("Swap 资产", "Swap Asset")}</th>
           <th>{pick("市场状态", "Market Status")}</th>
-          <th><DefinedTerm definition={{ zh: "平台用于估值的参考价格，不是保证成交价。", en: "Platform reference price used for valuation; not a guaranteed execution price." }}>{pick("Mark 参考价", "Mark Reference")}</DefinedTerm></th>
-          <th><DefinedTerm definition={{ zh: "官方公开的 10 万美元规模指示性 RFQ 卖出价和买入价，不是公开订单簿报价。", en: "Public indicative RFQ bid and ask for USD 100,000, not public order-book quotes." }}>{pick("100K 卖出 / 买入报价", "$100K Sell / Buy Quote")}</DefinedTerm></th>
-          <th>{pick("模拟买入成本 / 改善", "Simulated Buy Cost / Improvement")}</th>
-          <th>{pick("模拟卖出成本 / 改善", "Simulated Sell Cost / Improvement")}</th>
-          <th><DefinedTerm definition={{ zh: "同一数量按 ASK 买入后立即按 BID 卖出的指示性价差；Variational 交易手续费按 0 计算。", en: "Indicative spread from buying at ASK and immediately selling the same quantity at BID; Variational trading fee is treated as zero." }}>{pick("即时往返成本", "Immediate Round-trip Cost")}</DefinedTerm></th>
+          <th><DefinedTerm definition={{ zh: "Variational 对 10 万美元规模公开的双边指示性 RFQ。买入吃 ASK，反向卖出吃 BID；不是公开订单簿报价。", en: "Variational's public two-sided indicative RFQ for USD 100,000. A buy takes ASK and the reverse sale takes BID; this is not a public order-book quote." }}>{pick("100K BID / ASK", "$100K BID / ASK")}</DefinedTerm></th>
+          <th><DefinedTerm definition={{ zh: "买入 100K 时接受 ASK 的指示性成交价格。", en: "Indicative execution price when accepting ASK for a USD 100K buy." }}>{pick("100K 买入吃单价", "$100K Buy Taker Price")}</DefinedTerm></th>
+          <th><DefinedTerm definition={{ zh: "按 ASK 买入 100K 后，以相同数量按 BID 立即反向成交产生的美元价差损失。它不是额外手续费。", en: "USD spread loss from buying USD 100K at ASK and immediately reversing the same quantity at BID. It is not an additional fee." }}>{pick("买入价差成本", "Buy Spread Cost")}</DefinedTerm></th>
+          <th><DefinedTerm definition={{ zh: "美元价差成本 ÷ 100,000 × 10,000。只显示需要支付的非负成本 BP。", en: "USD spread cost / 100,000 × 10,000. Only the non-negative BP cost paid is shown." }}>{pick("折合点差成本（BP）", "Equivalent Spread Cost (BP)")}</DefinedTerm></th>
           <th>{pick("报价时间 / 证据", "Quote Time / Evidence")}</th>
         </tr></thead><tbody>{filteredRows.map(row => {
           const ready = isCalculable(row);
@@ -188,11 +188,10 @@ export function SwapCostSimulator({
           return <tr key={row.id}>
             <td><strong>{row.symbol}</strong><small>{row.name}</small></td>
             <td><StatusBadge tone={statusTone}>{row.trading_status}</StatusBadge><small>{row.trading_status_reason}</small></td>
-            <td className="mono">{number(row.mark_price)}</td>
             <td className="mono quote-pair">{quote ? <><span><i>BID</i> {number(quote.bid)}</span><span><i>ASK</i> {number(quote.ask)}</span></> : <span className="swap-cost-na"><strong>N/A</strong><small>{reason}</small></span>}</td>
-            <td><ImpactCell impact={metrics?.long_entry ?? null} reason={reason} /></td>
-            <td><ImpactCell impact={metrics?.short_entry ?? null} reason={reason} /></td>
-            <td><ImpactCell impact={metrics?.immediate_round_trip ?? null} reason={reason} /></td>
+            <td className="mono">{metrics ? number(metrics.buy_taker.execution_price) : "N/A"}</td>
+            <td><BuyCostCell cost={metrics?.buy_taker ?? null} reason={reason} /></td>
+            <td className="mono">{metrics ? bp(metrics.buy_taker.spread_cost_bp) : "N/A"}</td>
             <td><StatusBadge tone={ready ? "good" : "warning"}>{ready ? "OBSERVED_INDICATIVE" : row.freshness}</StatusBadge><small>{utc(row.quote_updated_at)}</small><small>{row.classification_status}</small></td>
           </tr>;
         })}</tbody></table></div>}

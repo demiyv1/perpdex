@@ -45,10 +45,10 @@ const variationalSeo: Record<string, {
     enDescription: "Explore Variational Long/Short OI, net exposure direction, 24h volume, funding or financing rates, and Swap trading and quote status across all markets.",
   },
   "swap-costs": {
-    zhTitle: "Variational Swap 模拟交易成本：100K 指示性报价与滑点",
-    enTitle: "Variational Swap Simulated Trading Cost: $100K Quotes & Slippage",
-    zhDescription: "一次查看 Variational 全部 Swap 的 10 万美元指示性 BID、ASK、模拟买卖成本、价格改善与即时往返价差，每 30 秒刷新本站快照。",
-    enDescription: "Compare $100K indicative BID, ASK, simulated buy and sell costs, price improvement and immediate round-trip spread across every Variational Swap, refreshed every 30 seconds.",
+    zhTitle: "Variational Swap 模拟交易成本：100K 吃单价差与 BP",
+    enTitle: "Variational Swap Simulated Trading Cost: $100K Taker Spread & BP",
+    zhDescription: "一次查看 Variational 全部 Swap 的 10 万美元指示性 BID、ASK、买入吃单价、美元价差成本及折合 BP，每 30 秒刷新本站快照。",
+    enDescription: "Compare $100K indicative BID and ASK, buy taker price, USD spread cost and equivalent BP across every Variational Swap, refreshed every 30 seconds.",
   },
   listings: {
     zhTitle: "Variational 新资产、市场变更与上市发现追踪",

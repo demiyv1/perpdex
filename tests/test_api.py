@@ -368,8 +368,16 @@ def test_live_market_routes_support_aggregate_and_strict_swap_views(
     assert perp["rate_na_reason"] == "FUNDING_DIRECTION_UNVERIFIED"
     execution = perp["indicative_execution_100k"]
     assert execution["reference_notional_usd"] == "100000"
-    assert execution["calculation_version"] == "variational-indicative-execution-v1"
-    assert execution["immediate_round_trip"]["kind"] == "COST"
+    assert execution["calculation_version"] == "variational-indicative-execution-v3"
+    buy = execution["buy_taker"]
+    assert Decimal(buy["execution_price"]) == Decimal("100006")
+    assert Decimal(buy["spread_cost_usd"]) == (
+        (Decimal("100006") - Decimal("99995"))
+        * (Decimal("100000") / Decimal("100006"))
+    )
+    assert Decimal(buy["spread_cost_bp"]) == (
+        Decimal(buy["spread_cost_usd"]) / Decimal("100000") * Decimal("10000")
+    )
 
     unknown_status = client.get(
         "/api/v1/markets",
