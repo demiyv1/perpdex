@@ -1,6 +1,7 @@
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
 import httpx
 from sqlalchemy import create_engine
@@ -13,6 +14,7 @@ from carryscope.protocol_volume import (
     fetch_aster_volume,
     fetch_hyperliquid_volume,
     fetch_lighter_volume,
+    fetch_variational_volume,
     variational_volume_from_payload,
 )
 
@@ -69,6 +71,31 @@ def test_lighter_and_variational_volume_reject_missing_or_negative_values():
 
 def test_protocol_volume_day_semantics_are_closed_utc_day():
     assert date.fromisoformat("2026-09-20").isoformat() == "2026-09-20"
+
+
+def test_variational_daily_volume_uses_three_minute_snapshot_window(monkeypatch):
+    captured = {}
+
+    def read_snapshot(_settings, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            cache_status="FRESH",
+            payload={"total_volume_24h": "3", "listings": []},
+            content_hash="hash",
+            retrieved_at=datetime(2026, 9, 21, tzinfo=UTC),
+        )
+
+    monkeypatch.setattr(
+        "carryscope.protocol_volume.read_variational_market_snapshot",
+        read_snapshot,
+    )
+    settings = Settings(variational_cache_seconds=60)
+
+    with httpx.Client(trust_env=False) as client:
+        observation = fetch_variational_volume(client, settings)
+
+    assert observation.volume_24h_usd == Decimal("3")
+    assert captured["fresh_seconds"] == 180
 
 
 def test_daily_collection_does_not_read_expired_snapshot(monkeypatch, tmp_path):

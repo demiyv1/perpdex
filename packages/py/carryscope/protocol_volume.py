@@ -23,6 +23,7 @@ HYPERLIQUID_SOURCE = (
 ASTER_SOURCE = "https://github.com/asterdex/api-docs"
 LIGHTER_SOURCE = "https://github.com/elliottech/lighter-python"
 VARIATIONAL_SOURCE = "https://docs.variational.io/technical-documentation/api"
+VARIATIONAL_DAILY_SNAPSHOT_FRESH_SECONDS = 180
 
 
 @dataclass(frozen=True)
@@ -142,6 +143,13 @@ def fetch_variational_volume(
     snapshot = read_variational_market_snapshot(
         settings,
         database_url=settings.database_ingest_url,
+        # The daily value-capture job runs near a minute-snapshot boundary.
+        # Keep this separate from the 60-second entry-execution gate so a
+        # harmless systemd scheduling race cannot discard the UTC-day sample.
+        fresh_seconds=max(
+            settings.variational_cache_seconds,
+            VARIATIONAL_DAILY_SNAPSHOT_FRESH_SECONDS,
+        ),
     )
     if snapshot.cache_status != "FRESH":
         raise ValueError("Variational canonical snapshot is stale")
