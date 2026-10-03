@@ -1718,6 +1718,10 @@ def olp_methodology() -> JSONResponse:
                 "sum(OLPToPoolTransfer.amount where olpWallet has no verified funding-source "
                 "classification)"
             ),
+            "user_deposits_yesterday": (
+                "sum(reconciled OLPToPoolTransfer.amount during the previous complete UTC day "
+                "from on-chain source addresses other than configured Core OLP and Loss Refund)"
+            ),
             "net_pool_deployment": (
                 "core_olp_to_pools - pools_to_core_olp; N/A while any funding source is unverified"
             ),

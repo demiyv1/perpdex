@@ -47,7 +47,7 @@ USDC_SCALE = Decimal(10) ** USDC_DECIMALS
 PARSER_VERSION = "olp-chain-v1"
 CORE_LEDGER_PARSER_VERSION = "olp-core-ledger-v1"
 CALCULATION_VERSION = "olp-monitor-p0-v6"
-SETTLEMENT_DAILY_CALCULATION_VERSION = "olp-settlement-daily-v1"
+SETTLEMENT_DAILY_CALCULATION_VERSION = "olp-settlement-daily-v2"
 RECONCILIATION_VERSION = "olp-transfer-reconciliation-v2"
 MIN_VALID_BLOCK_TIME = datetime(2020, 1, 1, tzinfo=UTC)
 
@@ -734,6 +734,56 @@ def settlement_daily_activity_counts(
         )
     )
     return new_pools, len(injection_pools | return_pools)
+
+
+def settlement_daily_user_deposits(
+    session: Session,
+    window_start: datetime,
+    window_end: datetime,
+    *,
+    core_address: str,
+) -> tuple[Decimal, int]:
+    """Sum reconciled non-Core/non-refund funding sources for one UTC day.
+
+    Product terminology treats each remaining on-chain source address as a
+    user source.  This classification is address-based and deliberately does
+    not attempt to establish the real-world identity behind the address.
+    """
+
+    events = list(
+        session.scalars(
+            select(ClearingEvent).where(
+                ClearingEvent.event_type == "olp_to_pool_transfer",
+                ClearingEvent.block_timestamp >= window_start,
+                ClearingEvent.block_timestamp < window_end,
+                ClearingEvent.reconciled.is_(True),
+            )
+        )
+    )
+    source_addresses = {
+        normalize_address(event.party_one)
+        for event in events
+        if event.party_one is not None
+    }
+    registered_sources = (
+        list(
+            session.scalars(
+                select(WalletRegistry).where(
+                    WalletRegistry.chain == "arbitrum",
+                    WalletRegistry.address.in_(source_addresses),
+                )
+            )
+        )
+        if source_addresses
+        else []
+    )
+    summary = olp_injection_source_summary(
+        events,
+        core_address=core_address,
+        wallet_roles={normalize_address(row.address): row.role for row in registered_sources},
+    )
+    addresses = cast(list[str], summary["unverified_addresses"])
+    return cast(Decimal, summary["unverified"]), len(addresses)
 
 
 class OLPIndexer:
@@ -2406,6 +2456,12 @@ class OLPIndexer:
             window_start,
             window_end,
         )
+        user_deposit_usdc, user_deposit_source_addresses = settlement_daily_user_deposits(
+            session,
+            window_start,
+            window_end,
+            core_address=self.settings.olp_vault_address,
+        )
         calculated_at = datetime.now(UTC)
         session.add(
             OLPSettlementDailySnapshot(
@@ -2415,6 +2471,8 @@ class OLPIndexer:
                 window_end_utc=window_end,
                 new_pool_addresses=new_pool_addresses,
                 active_pool_addresses=active_pool_addresses,
+                user_deposit_usdc=user_deposit_usdc,
+                user_deposit_source_addresses=user_deposit_source_addresses,
                 completeness="PASS",
                 calculation_version=SETTLEMENT_DAILY_CALCULATION_VERSION,
                 source_checkpoint_evidence={
@@ -2427,6 +2485,9 @@ class OLPIndexer:
                         }
                         for stream in required_streams
                     },
+                    "user_deposit_basis": (
+                        "RECONCILED_OLP_TO_POOL_TRANSFER_FROM_NON_CORE_NON_REFUND_ADDRESS"
+                    ),
                 },
                 calculated_at=calculated_at,
             )
@@ -2444,6 +2505,8 @@ class OLPIndexer:
             "day_utc": day_utc,
             "new_pool_addresses": new_pool_addresses,
             "active_pool_addresses": active_pool_addresses,
+            "user_deposit_usdc": str(user_deposit_usdc),
+            "user_deposit_source_addresses": user_deposit_source_addresses,
             "retention_days": self.settings.olp_settlement_daily_retention_days,
         }
 
@@ -3093,6 +3156,16 @@ class OLPReader:
                 "active_pool_addresses_yesterday": settlement_daily.active_pool_addresses
                 if settlement_daily
                 else None,
+                "user_deposit_usdc_yesterday": decimal_string(
+                    settlement_daily.user_deposit_usdc
+                )
+                if settlement_daily
+                else None,
+                "user_deposit_source_addresses_yesterday": (
+                    settlement_daily.user_deposit_source_addresses
+                    if settlement_daily
+                    else None
+                ),
                 # One-release compatibility aliases. Their basis is disclosed above.
                 "active_pools_24h": settlement_daily.active_pool_addresses
                 if settlement_daily

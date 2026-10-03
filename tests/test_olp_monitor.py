@@ -47,6 +47,7 @@ from carryscope.olp_monitor import (
     reconcile_olp_transfers,
     risk_metrics,
     settlement_daily_activity_counts,
+    settlement_daily_user_deposits,
     tvl_metrics,
     uint128_to_uuid,
     uuid_to_uint128,
@@ -189,6 +190,12 @@ def test_previous_utc_day_and_activity_counts_use_closed_calendar_day(tmp_path) 
         )
         session.commit()
         assert settlement_daily_activity_counts(session, window_start, window_end) == (1, 2)
+        assert settlement_daily_user_deposits(
+            session,
+            window_start,
+            window_end,
+            core_address="0x" + "44" * 20,
+        ) == (Decimal("0.000002"), 1)
     engine.dispose()
 
 

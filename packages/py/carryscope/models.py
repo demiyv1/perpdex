@@ -1172,7 +1172,7 @@ class OLPMetricSnapshot(AuditMixin, Base):
 
 
 class OLPSettlementDailySnapshot(AuditMixin, Base):
-    """Finalized activity counts for one complete UTC settlement day."""
+    """Finalized activity and funding totals for one complete UTC settlement day."""
 
     __tablename__ = "olp_settlement_daily_snapshots"
     __table_args__ = (
@@ -1192,6 +1192,8 @@ class OLPSettlementDailySnapshot(AuditMixin, Base):
     window_end_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     new_pool_addresses: Mapped[int] = mapped_column(Integer, nullable=False)
     active_pool_addresses: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_deposit_usdc: Mapped[Decimal | None] = mapped_column(Numeric(40, 18))
+    user_deposit_source_addresses: Mapped[int | None] = mapped_column(Integer)
     completeness: Mapped[str] = mapped_column(String(16), nullable=False)
     calculation_version: Mapped[str] = mapped_column(String(64), nullable=False)
     source_checkpoint_evidence: Mapped[dict[str, Any]] = mapped_column(
