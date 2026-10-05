@@ -24,6 +24,7 @@ from .market_data import (
     INDICATIVE_EXECUTION_CALCULATION_VERSION,
     assets_from_snapshot,
     indicative_execution_metrics_100k,
+    indicative_execution_na_reason_100k,
     markets_from_snapshot,
     snapshot_meta,
 )
@@ -725,10 +726,43 @@ def _attach_indicative_execution_metrics(
 ) -> list[dict[str, Any]]:
     for item in records:
         quotes = item.get("quotes")
-        reference = quotes.get("size_100k") if isinstance(quotes, dict) else None
-        item["indicative_execution_100k"] = indicative_execution_metrics_100k(
-            reference.get("bid") if isinstance(reference, dict) else None,
-            reference.get("ask") if isinstance(reference, dict) else None,
+        quote = quotes.get("size_100k") if isinstance(quotes, dict) else None
+        bid = quote.get("bid") if isinstance(quote, dict) else None
+        ask = quote.get("ask") if isinstance(quote, dict) else None
+        reference_price = item.get("mark_price")
+        quote_timestamp = item.get("quote_updated_at")
+        reference_timestamp = item.get("oi_updated_at") or item.get("retrieved_at")
+        item["reference_price"] = reference_price
+        item["reference_price_source"] = (
+            "VARIATIONAL_MARK_PRICE" if reference_price is not None else None
+        )
+        item["reference_timestamp"] = reference_timestamp
+        reason = indicative_execution_na_reason_100k(
+            bid,
+            ask,
+            reference_price,
+            quote_updated_at=quote_timestamp,
+            reference_updated_at=reference_timestamp,
+        )
+        if item.get("instrument_type") == "SWAP" and item.get("trading_status") != "OPEN":
+            reason = (
+                "MARKET_CLOSED"
+                if item.get("trading_status") == "CLOSED"
+                else "MARKET_STATUS_UNKNOWN"
+            )
+        elif item.get("instrument_type") == "SWAP" and item.get("freshness") != "FRESH":
+            reason = "QUOTE_STALE"
+        item["indicative_execution_100k_na_reason"] = reason
+        item["indicative_execution_100k"] = (
+            indicative_execution_metrics_100k(
+                bid,
+                ask,
+                reference_price,
+                quote_updated_at=quote_timestamp,
+                reference_updated_at=reference_timestamp,
+            )
+            if reason is None
+            else None
         )
     return records
 
@@ -920,8 +954,8 @@ def markets(
 def swap_costs() -> JSONResponse:
     """Return every Variational Swap needed by the 100K cost table.
 
-    Execution metrics are calculated server-side from the mark and the same
-    public size_100k indicative RFQ.  The endpoint is intentionally unpaginated
+    Directional execution metrics are calculated server-side from the mark and
+    the same public size_100k indicative RFQ. The endpoint is intentionally unpaginated
     so one shared snapshot covers the full table without per-market requests.
     """
 
@@ -936,7 +970,8 @@ def swap_costs() -> JSONResponse:
         source_meta["sample_size"] = len(records)
         source_meta["calculation_version"] = INDICATIVE_EXECUTION_CALCULATION_VERSION
         source_meta["notice"] = (
-            "Variational 全部 Swap 的 100K 公开指示性 RFQ 买入吃单价差成本；"
+            "Variational 全部 Swap 的 100K 方向性吃单成本：Long 使用 ASK、Short 使用 BID，"
+            "并相对同一市场快照中的 mark 计算；完整 BID/ASK 价差仅标记为往返成本；"
             "页面每 30 秒读取统一市场快照，不按资产请求上游"
         )
     return api_response({"items": records}, sample_size=len(records), cache_seconds=30, meta=source_meta)

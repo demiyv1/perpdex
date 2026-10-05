@@ -13,7 +13,8 @@ from .trading_hours import SwapSchedule, evaluate_trading_status
 
 QUOTE_FRESHNESS_SECONDS = 600
 INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD = Decimal("100000")
-INDICATIVE_EXECUTION_CALCULATION_VERSION = "variational-indicative-execution-v3"
+INDICATIVE_EXECUTION_MAX_TIME_SKEW_SECONDS = 600
+INDICATIVE_EXECUTION_CALCULATION_VERSION = "variational-directional-execution-v4"
 
 
 def _decimal(value: Decimal | None) -> str | None:
@@ -42,38 +43,121 @@ def _positive_decimal(value: Any) -> Decimal | None:
     return result if result.is_finite() and result > 0 else None
 
 
+def _parse_timestamp(value: datetime | str | None) -> datetime | None:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+
+def indicative_execution_na_reason_100k(
+    bid_value: Any,
+    ask_value: Any,
+    reference_value: Any,
+    *,
+    quote_updated_at: datetime | str | None,
+    reference_updated_at: datetime | str | None,
+) -> str | None:
+    bid = _positive_decimal(bid_value)
+    ask = _positive_decimal(ask_value)
+    reference = _positive_decimal(reference_value)
+    if bid is None or ask is None:
+        return "QUOTE_UNAVAILABLE"
+    if ask < bid:
+        return "INVALID_BID_ASK"
+    if reference is None:
+        return "REFERENCE_UNAVAILABLE"
+    quote_time = _parse_timestamp(quote_updated_at)
+    reference_time = _parse_timestamp(reference_updated_at)
+    if quote_time is None:
+        return "QUOTE_TIMESTAMP_UNAVAILABLE"
+    if reference_time is None:
+        return "REFERENCE_TIMESTAMP_UNAVAILABLE"
+    if abs((reference_time - quote_time).total_seconds()) > INDICATIVE_EXECUTION_MAX_TIME_SKEW_SECONDS:
+        return "REFERENCE_QUOTE_TIME_SKEW"
+    return None
+
+
 def indicative_execution_metrics_100k(
     bid_value: Any,
     ask_value: Any,
+    reference_value: Any,
+    *,
+    quote_updated_at: datetime | str | None = None,
+    reference_updated_at: datetime | str | None = None,
 ) -> dict[str, Any] | None:
-    """Calculate taker-only spread cost for the public USD 100K indicative RFQ.
+    """Calculate directional USD 100K taker costs against Variational Mark.
 
-    Variational does not expose a public order book or a maker execution path here,
-    so Mark is deliberately excluded. A simulated buy consumes ASK. Its spread cost
-    is the loss from immediately unwinding the same quantity at BID; BP is that
-    positive USD cost divided by the USD 100,000 entry notional.
+    Long consumes the public size_100k ASK and Short consumes BID. Both use the
+    same USD 100,000 notional quantity derived from the independent mark price.
+    The full ASK-to-BID loss remains available only as a separately labelled
+    round-trip metric.
     """
     bid = _positive_decimal(bid_value)
     ask = _positive_decimal(ask_value)
-    if bid is None or ask is None or ask < bid:
+    reference = _positive_decimal(reference_value)
+    if bid is None or ask is None or reference is None or ask < bid:
         return None
 
+    quote_time = _parse_timestamp(quote_updated_at)
+    reference_time = _parse_timestamp(reference_updated_at)
+    if quote_time is not None and reference_time is not None:
+        if (
+            abs((reference_time - quote_time).total_seconds())
+            > INDICATIVE_EXECUTION_MAX_TIME_SKEW_SECONDS
+        ):
+            return None
+
     notional = INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD
-    spread = ask - bid
-    quantity = notional / ask
-    spread_cost_usd = spread * quantity
-    spread_cost_bp = (spread_cost_usd / notional) * Decimal("10000")
+    quantity = notional / reference
+    long_cost_usd = quantity * (ask - reference)
+    short_cost_usd = quantity * (reference - bid)
+    round_trip_cost_usd = quantity * (ask - bid)
+    long_cost_bp = (long_cost_usd / notional) * Decimal("10000")
+    short_cost_bp = (short_cost_usd / notional) * Decimal("10000")
+    round_trip_cost_bp = (round_trip_cost_usd / notional) * Decimal("10000")
+    time_skew_seconds = (
+        str(abs((reference_time - quote_time).total_seconds()))
+        if quote_time is not None and reference_time is not None
+        else None
+    )
     return {
         "reference_notional_usd": str(notional),
-        "buy_taker": {
+        "reference_price": str(reference),
+        "reference_price_source": "VARIATIONAL_MARK_PRICE",
+        "reference_timestamp": _timestamp(reference_time),
+        "quote_timestamp": _timestamp(quote_time),
+        "reference_quote_time_skew_seconds": time_skew_seconds,
+        "long_entry": {
             "execution_price": str(ask),
-            "immediate_unwind_price": str(bid),
+            "reference_price": str(reference),
             "position_quantity": str(quantity),
-            "spread_cost_usd": str(spread_cost_usd),
-            "spread_cost_bp": str(spread_cost_bp),
+            "execution_cost_usd": str(long_cost_usd),
+            "execution_cost_bp": str(long_cost_bp),
             "trading_fee_usd": "0",
         },
-        "price_basis": "SIZE_100K_ASK_ENTRY_AND_SAME_QUANTITY_BID_UNWIND",
+        "short_entry": {
+            "execution_price": str(bid),
+            "reference_price": str(reference),
+            "position_quantity": str(quantity),
+            "execution_cost_usd": str(short_cost_usd),
+            "execution_cost_bp": str(short_cost_bp),
+            "trading_fee_usd": "0",
+        },
+        "round_trip": {
+            "ask_entry_price": str(ask),
+            "bid_unwind_price": str(bid),
+            "position_quantity": str(quantity),
+            "spread_cost_usd": str(round_trip_cost_usd),
+            "spread_cost_bp": str(round_trip_cost_bp),
+        },
+        "price_basis": "VARIATIONAL_MARK_WITH_SIZE_100K_BID_ASK",
+        "validation_status": "PASS",
         "calculation_version": INDICATIVE_EXECUTION_CALCULATION_VERSION,
     }
 

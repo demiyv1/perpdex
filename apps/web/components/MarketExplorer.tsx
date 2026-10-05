@@ -91,22 +91,40 @@ type MarketRow = {
   experiment_status?: string;
   experiment_opened_at?: string | null;
   experiment_na_reason?: string | null;
+  reference_price?: string | null;
+  reference_price_source?: string | null;
+  reference_timestamp?: string | null;
+  indicative_execution_100k_na_reason?: string | null;
   indicative_execution_100k?: IndicativeExecution100k | null;
 };
 
 type Quote = { bid: string; ask: string };
-type BuyTakerCost = {
+type DirectionalEntryCost = {
   execution_price: string;
-  immediate_unwind_price: string;
+  reference_price: string;
   position_quantity: string;
-  spread_cost_usd: string;
-  spread_cost_bp: string;
+  execution_cost_usd: string;
+  execution_cost_bp: string;
   trading_fee_usd: string;
 };
 type IndicativeExecution100k = {
   reference_notional_usd: string;
-  buy_taker: BuyTakerCost;
+  reference_price: string;
+  reference_price_source: string;
+  reference_timestamp: string | null;
+  quote_timestamp: string | null;
+  reference_quote_time_skew_seconds: string | null;
+  long_entry: DirectionalEntryCost;
+  short_entry: DirectionalEntryCost;
+  round_trip: {
+    ask_entry_price: string;
+    bid_unwind_price: string;
+    position_quantity: string;
+    spread_cost_usd: string;
+    spread_cost_bp: string;
+  };
   price_basis: string;
+  validation_status: string;
   calculation_version: string;
 };
 

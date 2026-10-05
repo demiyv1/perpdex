@@ -368,16 +368,27 @@ def test_live_market_routes_support_aggregate_and_strict_swap_views(
     assert perp["rate_na_reason"] == "FUNDING_DIRECTION_UNVERIFIED"
     execution = perp["indicative_execution_100k"]
     assert execution["reference_notional_usd"] == "100000"
-    assert execution["calculation_version"] == "variational-indicative-execution-v3"
-    buy = execution["buy_taker"]
-    assert Decimal(buy["execution_price"]) == Decimal("100006")
-    assert Decimal(buy["spread_cost_usd"]) == (
-        (Decimal("100006") - Decimal("99995"))
-        * (Decimal("100000") / Decimal("100006"))
+    assert execution["reference_price"] == "100000.25"
+    assert execution["reference_price_source"] == "VARIATIONAL_MARK_PRICE"
+    assert execution["reference_quote_time_skew_seconds"] == "30.0"
+    assert execution["calculation_version"] == "variational-directional-execution-v4"
+    long_entry = execution["long_entry"]
+    short_entry = execution["short_entry"]
+    quantity = Decimal("100000") / Decimal("100000.25")
+    assert Decimal(long_entry["execution_price"]) == Decimal("100006")
+    assert Decimal(long_entry["execution_cost_usd"]) == (
+        (Decimal("100006") - Decimal("100000.25")) * quantity
     )
-    assert Decimal(buy["spread_cost_bp"]) == (
-        Decimal(buy["spread_cost_usd"]) / Decimal("100000") * Decimal("10000")
+    assert Decimal(short_entry["execution_price"]) == Decimal("99995")
+    assert Decimal(short_entry["execution_cost_usd"]) == (
+        (Decimal("100000.25") - Decimal("99995")) * quantity
     )
+    assert Decimal(execution["round_trip"]["spread_cost_usd"]) == (
+        (Decimal("100006") - Decimal("99995")) * quantity
+    )
+    swap_execution = swap_costs["data"]["items"][0]
+    assert swap_execution["indicative_execution_100k"] is None
+    assert swap_execution["indicative_execution_100k_na_reason"] == "MARKET_STATUS_UNKNOWN"
 
     unknown_status = client.get(
         "/api/v1/markets",

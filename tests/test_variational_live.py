@@ -12,6 +12,7 @@ from carryscope.config import Settings
 from carryscope.market_data import (
     assets_from_snapshot,
     indicative_execution_metrics_100k,
+    indicative_execution_na_reason_100k,
     markets_from_snapshot,
 )
 from carryscope.providers import (
@@ -95,30 +96,62 @@ def test_market_projection_preserves_missing_quote_and_ambiguous_funding() -> No
 
 
 def test_backend_calculates_100k_indicative_execution_metrics_with_decimal() -> None:
-    result = indicative_execution_metrics_100k("99", "101")
+    result = indicative_execution_metrics_100k("99.95", "100.08", "100")
     assert result is not None
     assert result["reference_notional_usd"] == "100000"
-    buy = result["buy_taker"]
-    assert Decimal(buy["execution_price"]) == Decimal("101")
-    assert Decimal(buy["immediate_unwind_price"]) == Decimal("99")
-    assert Decimal(buy["position_quantity"]) == Decimal("100000") / Decimal("101")
-    assert Decimal(buy["spread_cost_usd"]) == (
-        Decimal("2") * Decimal("100000") / Decimal("101")
-    )
-    assert Decimal(buy["spread_cost_bp"]) == (
-        Decimal("2") / Decimal("101") * Decimal("10000")
-    )
-    assert buy["trading_fee_usd"] == "0"
-    assert result["calculation_version"] == "variational-indicative-execution-v3"
+    assert result["reference_price"] == "100"
+    assert result["reference_price_source"] == "VARIATIONAL_MARK_PRICE"
+    long_entry = result["long_entry"]
+    short_entry = result["short_entry"]
+    assert Decimal(long_entry["execution_price"]) == Decimal("100.08")
+    assert Decimal(short_entry["execution_price"]) == Decimal("99.95")
+    assert Decimal(long_entry["position_quantity"]) == Decimal("1000")
+    assert Decimal(short_entry["position_quantity"]) == Decimal("1000")
+    assert Decimal(long_entry["execution_cost_usd"]) == Decimal("80")
+    assert Decimal(long_entry["execution_cost_bp"]) == Decimal("8")
+    assert Decimal(short_entry["execution_cost_usd"]) == Decimal("50")
+    assert Decimal(short_entry["execution_cost_bp"]) == Decimal("5")
+    assert Decimal(result["round_trip"]["spread_cost_usd"]) == Decimal("130")
+    assert Decimal(result["round_trip"]["spread_cost_bp"]) == Decimal("13")
+    assert long_entry["trading_fee_usd"] == "0"
+    assert short_entry["trading_fee_usd"] == "0"
+    assert result["calculation_version"] == "variational-directional-execution-v4"
 
 
-def test_backend_taker_cost_never_uses_mark_or_returns_negative_cost() -> None:
-    result = indicative_execution_metrics_100k("101", "101")
+def test_backend_directional_cost_preserves_reference_price_improvement() -> None:
+    result = indicative_execution_metrics_100k("99.95", "99.98", "100")
     assert result is not None
-    assert Decimal(result["buy_taker"]["spread_cost_usd"]) == Decimal("0")
-    assert Decimal(result["buy_taker"]["spread_cost_bp"]) == Decimal("0")
-    assert indicative_execution_metrics_100k("101", "99") is None
-    assert indicative_execution_metrics_100k(None, "101") is None
+    assert Decimal(result["long_entry"]["execution_cost_usd"]) == Decimal("-20")
+    assert Decimal(result["long_entry"]["execution_cost_bp"]) == Decimal("-2")
+    assert Decimal(result["short_entry"]["execution_cost_usd"]) == Decimal("50")
+    assert indicative_execution_metrics_100k("101", "99", "100") is None
+    assert indicative_execution_metrics_100k(None, "101", "100") is None
+    assert indicative_execution_metrics_100k("99", "101", None) is None
+
+
+def test_backend_directional_cost_rejects_reference_quote_time_skew() -> None:
+    quote_time = datetime(2026, 9, 12, 0, 0, tzinfo=UTC)
+    reference_time = datetime(2026, 9, 12, 0, 10, 1, tzinfo=UTC)
+    assert (
+        indicative_execution_na_reason_100k(
+            "99",
+            "101",
+            "100",
+            quote_updated_at=quote_time,
+            reference_updated_at=reference_time,
+        )
+        == "REFERENCE_QUOTE_TIME_SKEW"
+    )
+    assert (
+        indicative_execution_metrics_100k(
+            "99",
+            "101",
+            "100",
+            quote_updated_at=quote_time,
+            reference_updated_at=reference_time,
+        )
+        is None
+    )
 
 
 def test_provider_caches_for_sixty_seconds_and_redacts_headers() -> None:

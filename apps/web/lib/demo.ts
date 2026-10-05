@@ -148,8 +148,8 @@ export const methodology = [
   },
   {
     title: "执行成本",
-    body: "TradeXYZ 使用同一时点 L2 逐层消费并计算固定名义金额 VWAP、最后一档部分成交、滑点和零折扣手续费；Variational 不公开订单簿，用户只能接受 OLP 提供的双边指示性 RFQ，因此 100K 模拟统一按吃单处理，不使用 Mark 或假设的中间价。买入按 ASK，价差成本等于按 ASK 买入后以相同数量按 BID 立即反向成交的美元损失；成本 BP = 美元价差成本 / 100,000 × 10,000。结果只显示非负支付成本，交易手续费按 0 记录。指示价不是 firm fill，陈旧报价或非开市状态不输出估算。",
-    tags: ["L2 SIMULATED FILL", "OBSERVED_INDICATIVE"],
+    body: "TradeXYZ 使用同一时点 L2 逐层消费并计算固定名义金额 VWAP、最后一档部分成交、滑点和零折扣手续费。Variational 不公开订单簿，100K 模拟统一按吃单处理，并复用同一官方全市场快照中的 mark 与 100K 双边指示性 RFQ：模拟数量 = 100,000 / mark；Long 偏移 = 数量 ×（ASK − mark）；Short 偏移 = 数量 ×（mark − BID）；BP = 偏移 USD / 100,000 × 10,000。页面只展示需要支付的正向执行成本，最低显示为 0；原始有符号偏移保留在 API 证据中。ASK 建仓后立即按 BID 反向成交的完整价差另列为 Round-trip cost，不冒充单边开仓成本。mark、报价或时间证据缺失，时间差超过 600 秒，报价陈旧或市场非开市时均停止计算。",
+    tags: ["DIRECTIONAL COST", "ROUND-TRIP SEPARATE", "OBSERVED_INDICATIVE"],
   },
   {
     title: "累计融资曲线",
