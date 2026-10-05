@@ -47,19 +47,15 @@ function unavailableReason(row: SwapCostRow, pick: (zh: string, en: string) => s
     return pick("交易时段待官方文档核验", "Schedule pending official-document verification");
   }
   if (row.trading_status === "UNKNOWN") return pick("当前交易状态未知", "Current trading status unknown");
-  if (!row.quotes?.size_100k) return pick("官方当前未提供 100K 报价", "No current official $100K quote");
+  if (!row.quotes?.size_1k || !row.quotes?.size_100k) {
+    return pick("官方当前未同时提供 1K 与 100K 报价", "No current paired $1K and $100K quote");
+  }
   if (row.freshness !== "FRESH") return pick("报价已陈旧", "Quote is stale");
-  if (row.indicative_execution_100k_na_reason === "REFERENCE_UNAVAILABLE") {
-    return pick("可靠参考价不可用", "Reliable reference price unavailable");
+  if (row.indicative_execution_100k_na_reason === "INVALID_QUOTE_GEOMETRY") {
+    return pick("同快照报价结构异常", "Invalid same-snapshot quote geometry");
   }
-  if (row.indicative_execution_100k_na_reason === "REFERENCE_TIMESTAMP_UNAVAILABLE") {
-    return pick("参考价时间不可用", "Reference timestamp unavailable");
-  }
-  if (row.indicative_execution_100k_na_reason === "REFERENCE_QUOTE_TIME_SKEW") {
-    return pick("参考价与报价时间差过大", "Reference and quote timestamps are too far apart");
-  }
-  if (row.indicative_execution_100k_na_reason === "INVALID_BID_ASK") {
-    return pick("BID / ASK 数据无效", "Invalid BID / ASK data");
+  if (row.indicative_execution_100k_na_reason === "QUOTE_TIMESTAMP_UNAVAILABLE") {
+    return pick("报价时间不可用", "Quote timestamp unavailable");
   }
   if (!row.indicative_execution_100k) return pick("成本计算证据不完整", "Cost calculation evidence incomplete");
   return pick("当前不可计算", "Not currently calculable");
@@ -99,15 +95,13 @@ function DirectionalCostCell({
   const { pick } = useLanguage();
   if (value == null) return <span className="swap-cost-na"><strong>N/A</strong><small>{reason}</small></span>;
   const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return <span className="swap-cost-na"><strong>N/A</strong><small>{reason}</small></span>;
-  const payableValue = parsed > 0 ? value : "0";
-  const payable = parsed > 0;
-  const display = format === "usd" ? money(payableValue) : bp(payableValue);
-  return <span className={`swap-cost-impact ${payable ? "swap-cost-impact-cost" : "swap-cost-impact-neutral"}`}>
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return <span className="swap-cost-na"><strong>N/A</strong><small>{pick("同快照报价结构异常", "Invalid same-snapshot quote geometry")}</small></span>;
+  }
+  const display = format === "usd" ? money(value) : bp(value);
+  return <span className="swap-cost-impact swap-cost-impact-cost">
     <strong>{display}</strong>
-    <small>{payable
-      ? pick("需要支付的隐含执行成本", "Implied execution cost payable")
-      : pick("当前无需支付执行成本", "No execution cost payable")}</small>
+    <small>{pick("预计执行成本", "Estimated execution cost")}</small>
   </span>;
 }
 
@@ -125,6 +119,7 @@ function isCalculable(row: SwapCostRow) {
   return Boolean(
     row.trading_status === "OPEN"
       && row.freshness === "FRESH"
+      && row.quotes?.size_1k
       && row.quotes?.size_100k
       && row.indicative_execution_100k,
   );
@@ -198,14 +193,14 @@ export function SwapCostSimulator({
     </div>
 
     <div className="swap-cost-notice">
-      <strong>{pick("100K 指示性 RFQ 模拟", "$100K INDICATIVE RFQ SIMULATION")}</strong>
+      <strong>{pick("100K 模拟执行成本", "$100K ESTIMATED EXECUTION COST")}</strong>
       <p>{pick(
-        "本页模拟在 Variational Swap 市场建立 100,000 USD 名义仓位需要支付的方向性执行成本。做多按 100K ASK 吃单，做空按 100K BID 吃单，并相对于同一全市场快照中的 Variational mark 计算报价偏移，以 USD 与 BP 分别展示。页面只展示需要支付的成本，最低显示为 0。若参考价不可用、报价陈旧、市场闭市或两者时间差超过 600 秒，则方向成本显示 N/A。报价仅用于指示性研究，不代表保证成交价格。页面每 30 秒读取本站数据库，不按资产重复请求上游。",
-        "This page simulates the directional execution cost payable when opening a USD 100,000 notional position in Variational Swap markets. Long takes the $100K ASK and Short takes the $100K BID, each measured against the Variational mark from the same full-market snapshot and shown in USD and BP. The page shows cost payable only, floored at zero. Directional cost is N/A when reference data is unavailable, the quote is stale, the market is closed, or timestamp skew exceeds 600 seconds. Quotes are indicative research inputs, not guaranteed fills. The page reads the perpdex.io database every 30 seconds without per-asset upstream requests.",
+        "本页使用 Variational 同一 quotes.updated_at 报价快照中的 1K RFQ 与 100K RFQ，模拟建立 100,000 USD 名义 Long / Short 仓位时的预计执行成本。Long 对比 100K ASK，Short 对比 100K BID，并以同快照 1K BID / ASK 中点作为小额报价基准。结果以 USD 与 BP 表示，仅作为当前同快照 RFQ 报价偏离的预计执行成本，不代表保证成交价格。页面每 30 秒读取本站数据库，不按资产重复请求上游。",
+        "This page uses the $1K and $100K RFQs from the same Variational quotes.updated_at snapshot to estimate the execution cost of establishing a USD 100,000 Long or Short position. Long is compared with the $100K ASK, Short with the $100K BID, using the same-snapshot $1K BID / ASK midpoint as the small-quote reference. Results are shown in USD and BP solely as Estimated Execution Cost based on current same-snapshot RFQ quote deviation; they are not guaranteed fill prices. The page reads the perpdex.io database every 30 seconds without per-asset upstream requests.",
       )}</p>
       <p>{pick(
-        "往返完整价差表示按当前 ASK 建仓后立即按 BID 反向成交的理论报价损失，与单边开仓成本不是同一指标。",
-        "The full round-trip spread is the theoretical quote loss from entering at ASK and immediately reversing at BID; it is not the same metric as one-way entry cost.",
+        "100K 即时往返价差与单边开仓成本属于不同指标，不混合计算。报价缺失、陈旧、闭市或同快照报价结构异常时显示 N/A，不使用旧值或归零。",
+        "The $100K immediate round-trip spread and one-way entry cost are separate metrics and are not mixed. Missing, stale, closed-market or invalid same-snapshot quotes display N/A without stale-value substitution or zero flooring.",
       )}</p>
     </div>
 
@@ -223,12 +218,11 @@ export function SwapCostSimulator({
         : <div className="table-scroll"><table className="market-table swap-cost-table"><thead><tr>
           <th>{pick("Swap 资产", "Swap Asset")}</th>
           <th>{pick("市场状态", "Market Status")}</th>
-          <th><DefinedTerm definition={{ zh: "Variational 官方全市场快照中的 mark，用于计算方向报价相对偏移；不是保证成交价，也不是 BID/ASK 中间价。", en: "Variational mark from the official full-market snapshot, used to measure directional quote deviation. It is neither a guaranteed fill nor the BID/ASK midpoint." }}>{pick("参考价", "Reference")}</DefinedTerm></th>
-          <th><DefinedTerm definition={{ zh: "Variational 对 10 万美元规模公开的双边指示性 RFQ。买入吃 ASK，反向卖出吃 BID；不是公开订单簿报价。", en: "Variational's public two-sided indicative RFQ for USD 100,000. A buy takes ASK and the reverse sale takes BID; this is not a public order-book quote." }}>{pick("100K BID / ASK", "$100K BID / ASK")}</DefinedTerm></th>
-          <th className="swap-long"><DefinedTerm definition={{ zh: "100,000 ÷ 参考价得到模拟数量；做多成本 = 模拟数量 ×（ASK − 参考价）。", en: "Simulated quantity = 100,000 / reference; Long cost = quantity × (ASK − reference)." }}>{pick("做多 100K 成本", "LONG $100K Cost")}</DefinedTerm></th>
-          <th className="swap-long"><DefinedTerm definition={{ zh: "做多成本 USD ÷ 100,000 × 10,000。页面只显示需要支付的正向成本，最低为 0 BP。", en: "Long cost USD / 100,000 × 10,000. The page shows payable positive cost only, with a floor of 0 BP." }}>{pick("做多成本 BP", "LONG Cost BP")}</DefinedTerm></th>
-          <th className="swap-short"><DefinedTerm definition={{ zh: "100,000 ÷ 参考价得到模拟数量；做空成本 = 模拟数量 ×（参考价 − BID）。", en: "Simulated quantity = 100,000 / reference; Short cost = quantity × (reference − BID)." }}>{pick("做空 100K 成本", "SHORT $100K Cost")}</DefinedTerm></th>
-          <th className="swap-short"><DefinedTerm definition={{ zh: "做空成本 USD ÷ 100,000 × 10,000。页面只显示需要支付的正向成本，最低为 0 BP。", en: "Short cost USD / 100,000 × 10,000. The page shows payable positive cost only, with a floor of 0 BP." }}>{pick("做空成本 BP", "SHORT Cost BP")}</DefinedTerm></th>
+          <th><DefinedTerm definition={{ zh: "Variational 对 10 万美元规模公开的双边指示性 RFQ；下方同时列出同一 quotes.updated_at 下的 1K 报价中点作为计算基准。", en: "Variational's public two-sided indicative RFQ for USD 100,000; the same quotes.updated_at $1K quote midpoint is shown below as the calculation reference." }}>{pick("100K BID / ASK", "$100K BID / ASK")}</DefinedTerm></th>
+          <th className="swap-long"><DefinedTerm definition={{ zh: "Long 使用 100K ASK；预计成本 = 100,000 ×（100K ASK ÷ 同快照 1K 中点 − 1）。", en: "Long uses the $100K ASK; estimated cost = 100,000 × ($100K ASK / same-snapshot $1K midpoint − 1)." }}>{pick("LONG $100K 预计成本", "LONG $100K Estimated Cost")}</DefinedTerm></th>
+          <th className="swap-long"><DefinedTerm definition={{ zh: "LONG 预计成本 USD ÷ 100,000 × 10,000。", en: "LONG estimated cost USD / 100,000 × 10,000." }}>{pick("LONG 成本 BP", "LONG Cost BP")}</DefinedTerm></th>
+          <th className="swap-short"><DefinedTerm definition={{ zh: "Short 使用 100K BID；预计成本 = 100,000 ×（1 − 100K BID ÷ 同快照 1K 中点）。", en: "Short uses the $100K BID; estimated cost = 100,000 × (1 − $100K BID / same-snapshot $1K midpoint)." }}>{pick("SHORT $100K 预计成本", "SHORT $100K Estimated Cost")}</DefinedTerm></th>
+          <th className="swap-short"><DefinedTerm definition={{ zh: "SHORT 预计成本 USD ÷ 100,000 × 10,000。", en: "SHORT estimated cost USD / 100,000 × 10,000." }}>{pick("SHORT 成本 BP", "SHORT Cost BP")}</DefinedTerm></th>
           <th><DefinedTerm definition={{ zh: "按参考价对应的固定数量，以 ASK 建仓并立即按 BID 反向成交的理论完整价差损失；不等于单边开仓成本。", en: "The theoretical full spread loss from entering at ASK and immediately reversing at BID for the fixed reference-price quantity; not a one-way entry cost." }}>{pick("往返完整价差", "Round-trip Spread")}</DefinedTerm></th>
           <th>{pick("报价时间 / 证据", "Quote Time / Evidence")}</th>
         </tr></thead><tbody>{filteredRows.map(row => {
@@ -240,14 +234,13 @@ export function SwapCostSimulator({
           return <tr key={row.id}>
             <td><strong>{row.symbol}</strong><small>{row.name}</small></td>
             <td><StatusBadge tone={statusTone}>{row.trading_status}</StatusBadge><small>{row.trading_status_reason}</small></td>
-            <td className="mono"><strong>{number(row.reference_price)}</strong><small>{row.reference_price_source ?? "REFERENCE_UNAVAILABLE"}</small></td>
-            <td className="mono quote-pair">{quote ? <><span><i>BID</i> {number(quote.bid)}</span><span><i>ASK</i> {number(quote.ask)}</span></> : <span className="swap-cost-na"><strong>N/A</strong><small>{reason}</small></span>}</td>
+            <td className="mono quote-pair">{quote ? <><span><i>BID</i> {number(quote.bid)}</span><span><i>ASK</i> {number(quote.ask)}</span>{metrics && <small>{pick("同快照 1K 中点", "Same-snapshot $1K midpoint")} {number(metrics.quote_reference_mid)}</small>}</> : <span className="swap-cost-na"><strong>N/A</strong><small>{reason}</small></span>}</td>
             <td className="swap-long"><DirectionalCostCell value={metrics?.long_entry.execution_cost_usd} format="usd" reason={reason} /></td>
             <td className="swap-long"><DirectionalCostCell value={metrics?.long_entry.execution_cost_bp} format="bp" reason={reason} /></td>
             <td className="swap-short"><DirectionalCostCell value={metrics?.short_entry.execution_cost_usd} format="usd" reason={reason} /></td>
             <td className="swap-short"><DirectionalCostCell value={metrics?.short_entry.execution_cost_bp} format="bp" reason={reason} /></td>
             <td><RoundTripCell row={row} reason={reason} /></td>
-            <td><StatusBadge tone={ready ? "good" : "warning"}>{ready ? "OBSERVED_INDICATIVE" : row.indicative_execution_100k_na_reason ?? row.freshness}</StatusBadge><small>{pick("报价", "Quote")} {utc(row.quote_updated_at)}</small><small>{pick("参考价", "Reference")} {utc(row.reference_timestamp)}</small>{metrics?.reference_quote_time_skew_seconds && <small>Δt {metrics.reference_quote_time_skew_seconds}s</small>}<small>{row.classification_status}</small></td>
+            <td><StatusBadge tone={ready ? "good" : "warning"}>{ready ? "OBSERVED_INDICATIVE" : row.indicative_execution_100k_na_reason ?? row.freshness}</StatusBadge><small>{metrics?.quality_status ?? "NOT_TESTED"} · {pick("同快照报价", "Same-snapshot quote")} {utc(row.quote_updated_at)}</small>{metrics && <small>{metrics.calculation_version}</small>}<small>{row.classification_status}</small></td>
           </tr>;
         })}</tbody></table></div>}
   </>;

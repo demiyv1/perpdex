@@ -12,7 +12,7 @@ export function DexHeader({ id, section = "", routeKey = section }: { id: DexId;
     "": ["Variational 数据、市场与链上研究", "Variational Data, Markets & On-chain Research"],
     treasury: ["Variational 协议金库与日收入参考", "Variational Treasury & Daily Income Reference"],
     markets: ["Variational 市场、OI 与资金费率", "Variational Markets, OI & Funding Rates"],
-    "swap-costs": ["Variational Swap 模拟交易成本", "Variational Swap Simulated Trading Cost"],
+    "swap-costs": ["Variational Swap 模拟执行成本", "Variational Swap Estimated Execution Cost"],
     listings: ["Variational 新资产与上市追踪", "Variational New Markets & Listing Tracker"],
     settlements: ["Variational Settlement Pools 结算账本", "Variational Settlement Pools Ledger"],
     onchain: ["Variational 链上核验数据", "Variational On-chain Verification"],

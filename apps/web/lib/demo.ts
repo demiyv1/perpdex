@@ -148,7 +148,7 @@ export const methodology = [
   },
   {
     title: "执行成本",
-    body: "TradeXYZ 使用同一时点 L2 逐层消费并计算固定名义金额 VWAP、最后一档部分成交、滑点和零折扣手续费。Variational 不公开订单簿，100K 模拟统一按吃单处理，并复用同一官方全市场快照中的 mark 与 100K 双边指示性 RFQ：模拟数量 = 100,000 / mark；Long 偏移 = 数量 ×（ASK − mark）；Short 偏移 = 数量 ×（mark − BID）；BP = 偏移 USD / 100,000 × 10,000。页面只展示需要支付的正向执行成本，最低显示为 0；原始有符号偏移保留在 API 证据中。ASK 建仓后立即按 BID 反向成交的完整价差另列为 Round-trip cost，不冒充单边开仓成本。mark、报价或时间证据缺失，时间差超过 600 秒，报价陈旧或市场非开市时均停止计算。",
+    body: "Variational 100K 模拟执行成本使用同一 quotes.updated_at 下的 1K 与 100K 双边指示性 RFQ：基准价 =（1K BID + 1K ASK）/ 2；模拟数量 = 100,000 / 基准价；Long 预计执行成本 = 数量 ×（100K ASK − 基准价）；Short 预计执行成本 = 数量 ×（基准价 − 100K BID）；BP = 预计执行成本 USD / 100,000 × 10,000。1K/100K 任一报价缺失、BID 高于 ASK、100K 报价未包围基准价、报价陈旧或市场非开市时停止计算并显示 N/A，不归零、不使用旧值。100K ASK 建仓后立即按 100K BID 反向成交的完整价差另列为 Round-trip cost，不冒充单边开仓成本。",
     tags: ["DIRECTIONAL COST", "ROUND-TRIP SEPARATE", "OBSERVED_INDICATIVE"],
   },
   {

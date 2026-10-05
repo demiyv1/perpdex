@@ -368,20 +368,21 @@ def test_live_market_routes_support_aggregate_and_strict_swap_views(
     assert perp["rate_na_reason"] == "FUNDING_DIRECTION_UNVERIFIED"
     execution = perp["indicative_execution_100k"]
     assert execution["reference_notional_usd"] == "100000"
-    assert execution["reference_price"] == "100000.25"
-    assert execution["reference_price_source"] == "VARIATIONAL_MARK_PRICE"
-    assert execution["reference_quote_time_skew_seconds"] == "30.0"
-    assert execution["calculation_version"] == "variational-directional-execution-v4"
+    reference = (Decimal("100000") + Decimal("100001")) / Decimal("2")
+    assert Decimal(execution["reference_price"]) == reference
+    assert execution["reference_price_source"] == "VARIATIONAL_SIZE_1K_QUOTE_MIDPOINT"
+    assert execution["reference_quote_time_skew_seconds"] == "0"
+    assert execution["calculation_version"] == "variational-100k-directional-quote-cost-v1"
     long_entry = execution["long_entry"]
     short_entry = execution["short_entry"]
-    quantity = Decimal("100000") / Decimal("100000.25")
+    quantity = Decimal("100000") / reference
     assert Decimal(long_entry["execution_price"]) == Decimal("100006")
     assert Decimal(long_entry["execution_cost_usd"]) == (
-        (Decimal("100006") - Decimal("100000.25")) * quantity
+        (Decimal("100006") - reference) * quantity
     )
     assert Decimal(short_entry["execution_price"]) == Decimal("99995")
     assert Decimal(short_entry["execution_cost_usd"]) == (
-        (Decimal("100000.25") - Decimal("99995")) * quantity
+        (reference - Decimal("99995")) * quantity
     )
     assert Decimal(execution["round_trip"]["spread_cost_usd"]) == (
         (Decimal("100006") - Decimal("99995")) * quantity

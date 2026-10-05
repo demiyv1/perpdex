@@ -726,23 +726,19 @@ def _attach_indicative_execution_metrics(
 ) -> list[dict[str, Any]]:
     for item in records:
         quotes = item.get("quotes")
-        quote = quotes.get("size_100k") if isinstance(quotes, dict) else None
-        bid = quote.get("bid") if isinstance(quote, dict) else None
-        ask = quote.get("ask") if isinstance(quote, dict) else None
-        reference_price = item.get("mark_price")
+        quote_1k = quotes.get("size_1k") if isinstance(quotes, dict) else None
+        quote_100k = quotes.get("size_100k") if isinstance(quotes, dict) else None
+        quote_1k_bid = quote_1k.get("bid") if isinstance(quote_1k, dict) else None
+        quote_1k_ask = quote_1k.get("ask") if isinstance(quote_1k, dict) else None
+        quote_100k_bid = quote_100k.get("bid") if isinstance(quote_100k, dict) else None
+        quote_100k_ask = quote_100k.get("ask") if isinstance(quote_100k, dict) else None
         quote_timestamp = item.get("quote_updated_at")
-        reference_timestamp = item.get("oi_updated_at") or item.get("retrieved_at")
-        item["reference_price"] = reference_price
-        item["reference_price_source"] = (
-            "VARIATIONAL_MARK_PRICE" if reference_price is not None else None
-        )
-        item["reference_timestamp"] = reference_timestamp
         reason = indicative_execution_na_reason_100k(
-            bid,
-            ask,
-            reference_price,
+            quote_1k_bid,
+            quote_1k_ask,
+            quote_100k_bid,
+            quote_100k_ask,
             quote_updated_at=quote_timestamp,
-            reference_updated_at=reference_timestamp,
         )
         if item.get("instrument_type") == "SWAP" and item.get("trading_status") != "OPEN":
             reason = (
@@ -753,17 +749,21 @@ def _attach_indicative_execution_metrics(
         elif item.get("instrument_type") == "SWAP" and item.get("freshness") != "FRESH":
             reason = "QUOTE_STALE"
         item["indicative_execution_100k_na_reason"] = reason
-        item["indicative_execution_100k"] = (
+        metrics = (
             indicative_execution_metrics_100k(
-                bid,
-                ask,
-                reference_price,
+                quote_1k_bid,
+                quote_1k_ask,
+                quote_100k_bid,
+                quote_100k_ask,
                 quote_updated_at=quote_timestamp,
-                reference_updated_at=reference_timestamp,
-            )
-            if reason is None
-            else None
+            ) if reason is None else None
         )
+        item["reference_price"] = metrics.get("quote_reference_mid") if metrics else None
+        item["reference_price_source"] = (
+            metrics.get("reference_price_source") if metrics else None
+        )
+        item["reference_timestamp"] = quote_timestamp if metrics else None
+        item["indicative_execution_100k"] = metrics
     return records
 
 
@@ -954,9 +954,9 @@ def markets(
 def swap_costs() -> JSONResponse:
     """Return every Variational Swap needed by the 100K cost table.
 
-    Directional execution metrics are calculated server-side from the mark and
-    the same public size_100k indicative RFQ. The endpoint is intentionally unpaginated
-    so one shared snapshot covers the full table without per-market requests.
+    Directional execution metrics use the size_1k midpoint and size_100k bid/ask
+    from one public Variational quote snapshot. The endpoint is intentionally
+    unpaginated so one shared snapshot covers the full table without per-market requests.
     """
 
     records, source_meta = _market_source("markets")
@@ -970,8 +970,9 @@ def swap_costs() -> JSONResponse:
         source_meta["sample_size"] = len(records)
         source_meta["calculation_version"] = INDICATIVE_EXECUTION_CALCULATION_VERSION
         source_meta["notice"] = (
-            "Variational 全部 Swap 的 100K 方向性吃单成本：Long 使用 ASK、Short 使用 BID，"
-            "并相对同一市场快照中的 mark 计算；完整 BID/ASK 价差仅标记为往返成本；"
+            "Variational 全部 Swap 的 100K 多空方向预计执行成本：Long 使用 100K ASK、"
+            "Short 使用 100K BID，并相对同一 quotes 快照中的 1K 双边报价中点计算；"
+            "完整 100K BID/ASK 价差仅标记为往返成本；"
             "页面每 30 秒读取统一市场快照，不按资产请求上游"
         )
     return api_response({"items": records}, sample_size=len(records), cache_seconds=30, meta=source_meta)

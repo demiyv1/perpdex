@@ -31,7 +31,7 @@ export function dexSections(id: DexId) {
   if (id === "variational") return [
     { slug: "", zh: "平台总览", en: "Overview" }, { slug: "treasury", zh: "协议金库", en: "Treasury" },
     { slug: "markets", zh: "市场", en: "Markets" },
-    { slug: "swap-costs", zh: "模拟交易成本（swap）", en: "Simulated Trading Cost (Swap)" },
+    { slug: "swap-costs", zh: "模拟执行成本（Swap）", en: "Estimated Execution Cost (Swap)" },
     { slug: "listings", zh: "上市追踪", en: "Listings" },
     { slug: "settlements", zh: "结算账本", en: "Settlement Ledger" },
     { slug: "onchain", zh: "链上核验数据", en: "On-chain Verification" },

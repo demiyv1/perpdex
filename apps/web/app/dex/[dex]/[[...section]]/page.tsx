@@ -45,10 +45,10 @@ const variationalSeo: Record<string, {
     enDescription: "Explore Variational Long/Short OI, net exposure direction, 24h volume, funding or financing rates, and Swap trading and quote status across all markets.",
   },
   "swap-costs": {
-    zhTitle: "Variational Swap 模拟交易成本：100K 多空方向成本与 BP",
-    enTitle: "Variational Swap Simulated Trading Cost: $100K Long/Short Cost & BP",
-    zhDescription: "一次查看 Variational 全部 Swap 的参考价、10 万美元 BID/ASK、做多与做空单边隐含执行成本、对应 BP 及往返完整价差，每 30 秒刷新本站快照。",
-    enDescription: "Compare reference price, $100K BID/ASK, one-way Long and Short implied execution cost, BP and full round-trip spread across every Variational Swap, refreshed every 30 seconds.",
+    zhTitle: "Variational Swap 模拟执行成本：100K 多空方向成本与 BP",
+    enTitle: "Variational Swap Estimated Execution Cost: $100K Long/Short Cost & BP",
+    zhDescription: "使用同一 Variational 报价快照的 1K RFQ 中点与 100K BID/ASK，比较全部 Swap 做多与做空 10 万美元仓位的预计执行成本和 BP。",
+    enDescription: "Compare estimated Long and Short execution costs and BP for USD 100,000 across all Variational Swaps using the same-snapshot $1K RFQ midpoint and $100K BID/ASK.",
   },
   listings: {
     zhTitle: "Variational 新资产、市场变更与上市发现追踪",
@@ -154,7 +154,7 @@ export default async function DexPage({ params, searchParams }: Props) {
     {needsDailyData && !enabled ? <div className="empty-state"><Localized zh="每日采集尚未启用。" en="Daily collection is not enabled." /></div>
       : current === "executions" ? <BuybackDashboard />
       : current === "markets" ? <Panel title={bi("Variational 市场", "Variational markets")} sub={bi("官方公开市场数据 · 费率单位逐项标注", "Official public market data · rate units labeled explicitly")}><Suspense fallback={<div className="market-loading">Loading…</div>}><MarketExplorer key={view} view={view} basePath="/dex/variational/markets" initialPage={marketInitial?.payload ?? null} initialEtag={marketInitial?.etag ?? null} initialError={marketInitial?.error ?? null} /></Suspense></Panel>
-      : current === "swap-costs" ? <Panel title={bi("模拟交易成本（swap）", "Simulated Trading Cost (Swap)")} sub={bi("全部 Swap · 100K 多空方向吃单成本 · 30 秒页面刷新", "All Swaps · $100K directional taker cost · 30-second page refresh")}><SwapCostSimulator initialData={swapCostsInitial?.payload ?? null} initialEtag={swapCostsInitial?.etag ?? null} initialError={swapCostsInitial?.error ?? null} /></Panel>
+      : current === "swap-costs" ? <Panel title={bi("模拟执行成本（Swap）", "Estimated Execution Cost (Swap)")} sub={bi("全部 Swap · 100K 多空方向预计执行成本", "All Swaps · $100K Long/Short Estimated Execution Cost")}><SwapCostSimulator initialData={swapCostsInitial?.payload ?? null} initialEtag={swapCostsInitial?.etag ?? null} initialError={swapCostsInitial?.error ?? null} /></Panel>
       : current === "listings" ? <Panel title={bi("市场发现与变更", "Market discovery & changes")} sub={bi("首次发现不等于官方上市时间", "First observed is not official listing time")}><ListingTracker /></Panel>
       : olpView ? <VariationalOlpMonitor view={olpView} initialData={olpInitial?.data ?? null} initialError={olpInitial?.error ?? null} />
       : current === "data-health" ? <VariationalDataHealth />

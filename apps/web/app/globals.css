@@ -178,7 +178,7 @@ footer { padding: 22px 34px 30px; color: #61798b; border-top: 1px solid var(--li
 .swap-cost-notice { padding: 16px 18px; border-bottom: 1px solid var(--line-soft); background: radial-gradient(circle at 12% 0%, rgba(59,130,246,.10), transparent 32rem), rgba(8,21,30,.45); }
 .swap-cost-notice strong { color: var(--cyan); font: 10px ui-monospace, monospace; }
 .swap-cost-notice p { max-width: 1050px; margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.7; }
-.swap-cost-table { min-width: 1920px; }
+.swap-cost-table { min-width: 1780px; }
 .swap-cost-table td { vertical-align: top; }
 .swap-cost-table :is(th,td).swap-long { background: rgba(52,196,221,.035); }
 .swap-cost-table :is(th,td).swap-short { background: rgba(168,139,250,.035); }

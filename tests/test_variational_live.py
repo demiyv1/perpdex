@@ -96,11 +96,21 @@ def test_market_projection_preserves_missing_quote_and_ambiguous_funding() -> No
 
 
 def test_backend_calculates_100k_indicative_execution_metrics_with_decimal() -> None:
-    result = indicative_execution_metrics_100k("99.95", "100.08", "100")
+    quote_time = datetime(2026, 9, 12, 0, 0, tzinfo=UTC)
+    result = indicative_execution_metrics_100k(
+        "99.99",
+        "100.01",
+        "99.95",
+        "100.08",
+        quote_updated_at=quote_time,
+    )
     assert result is not None
     assert result["reference_notional_usd"] == "100000"
-    assert result["reference_price"] == "100"
-    assert result["reference_price_source"] == "VARIATIONAL_MARK_PRICE"
+    assert result["reference_price"] == "100.00"
+    assert result["quote_reference_mid"] == "100.00"
+    assert result["reference_price_source"] == "VARIATIONAL_SIZE_1K_QUOTE_MIDPOINT"
+    assert result["quote_1k"] == {"bid": "99.99", "ask": "100.01"}
+    assert result["quote_100k"] == {"bid": "99.95", "ask": "100.08"}
     long_entry = result["long_entry"]
     short_entry = result["short_entry"]
     assert Decimal(long_entry["execution_price"]) == Decimal("100.08")
@@ -115,40 +125,56 @@ def test_backend_calculates_100k_indicative_execution_metrics_with_decimal() -> 
     assert Decimal(result["round_trip"]["spread_cost_bp"]) == Decimal("13")
     assert long_entry["trading_fee_usd"] == "0"
     assert short_entry["trading_fee_usd"] == "0"
-    assert result["calculation_version"] == "variational-directional-execution-v4"
+    assert result["quality_status"] == "PASS"
+    assert result["calculation_version"] == "variational-100k-directional-quote-cost-v1"
 
 
-def test_backend_directional_cost_preserves_reference_price_improvement() -> None:
-    result = indicative_execution_metrics_100k("99.95", "99.98", "100")
-    assert result is not None
-    assert Decimal(result["long_entry"]["execution_cost_usd"]) == Decimal("-20")
-    assert Decimal(result["long_entry"]["execution_cost_bp"]) == Decimal("-2")
-    assert Decimal(result["short_entry"]["execution_cost_usd"]) == Decimal("50")
-    assert indicative_execution_metrics_100k("101", "99", "100") is None
-    assert indicative_execution_metrics_100k(None, "101", "100") is None
-    assert indicative_execution_metrics_100k("99", "101", None) is None
-
-
-def test_backend_directional_cost_rejects_reference_quote_time_skew() -> None:
+def test_backend_directional_cost_rejects_invalid_quote_geometry() -> None:
     quote_time = datetime(2026, 9, 12, 0, 0, tzinfo=UTC)
-    reference_time = datetime(2026, 9, 12, 0, 10, 1, tzinfo=UTC)
     assert (
         indicative_execution_na_reason_100k(
-            "99",
-            "101",
-            "100",
-            quote_updated_at=quote_time,
-            reference_updated_at=reference_time,
+            "99.99", "100.01", "100.02", "100.08", quote_updated_at=quote_time
         )
-        == "REFERENCE_QUOTE_TIME_SKEW"
+        == "INVALID_QUOTE_GEOMETRY"
+    )
+    assert (
+        indicative_execution_na_reason_100k(
+            "99.99", "100.01", "99.95", "99.98", quote_updated_at=quote_time
+        )
+        == "INVALID_QUOTE_GEOMETRY"
     )
     assert (
         indicative_execution_metrics_100k(
-            "99",
-            "101",
-            "100",
-            quote_updated_at=quote_time,
-            reference_updated_at=reference_time,
+            "99.99", "100.01", "99.95", "99.98", quote_updated_at=quote_time
+        )
+        is None
+    )
+    assert (
+        indicative_execution_metrics_100k(
+            None, "100.01", "99.95", "100.08", quote_updated_at=quote_time
+        )
+        is None
+    )
+
+
+def test_backend_directional_cost_requires_one_quote_timestamp() -> None:
+    assert (
+        indicative_execution_na_reason_100k(
+            "99.99",
+            "100.01",
+            "99.95",
+            "100.08",
+            quote_updated_at=None,
+        )
+        == "QUOTE_TIMESTAMP_UNAVAILABLE"
+    )
+    assert (
+        indicative_execution_metrics_100k(
+            "99.99",
+            "100.01",
+            "99.95",
+            "100.08",
+            quote_updated_at=None,
         )
         is None
     )

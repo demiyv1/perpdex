@@ -110,10 +110,13 @@ type DirectionalEntryCost = {
 type IndicativeExecution100k = {
   reference_notional_usd: string;
   reference_price: string;
+  quote_reference_mid: string;
   reference_price_source: string;
   reference_timestamp: string | null;
   quote_timestamp: string | null;
   reference_quote_time_skew_seconds: string | null;
+  quote_1k: Quote;
+  quote_100k: Quote;
   long_entry: DirectionalEntryCost;
   short_entry: DirectionalEntryCost;
   round_trip: {
@@ -124,6 +127,7 @@ type IndicativeExecution100k = {
     spread_cost_bp: string;
   };
   price_basis: string;
+  quality_status: string;
   validation_status: string;
   calculation_version: string;
 };
