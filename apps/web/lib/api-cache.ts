@@ -84,7 +84,18 @@ export async function cachedApiFetch(
   try {
     return await fetchAndCache(input, init);
   } catch (error) {
-    if (cached && cacheIsUsable) return cached;
+    // A stale successful response is safer than replacing known-good research
+    // data with a loading or N/A state. Callers surface its original timestamp
+    // and derive STALE from age while the next visible-page refresh retries.
+    if (cached) {
+      const headers = new Headers(cached.headers);
+      headers.set("x-perpdex-cache-status", "STALE");
+      return new Response(await cached.clone().arrayBuffer(), {
+        status: cached.status,
+        statusText: cached.statusText,
+        headers,
+      });
+    }
     throw error;
   }
 }

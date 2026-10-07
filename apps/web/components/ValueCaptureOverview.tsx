@@ -8,6 +8,7 @@ import { useLanguage } from "./Language";
 import { useCaptureData, type CaptureData } from "./useCaptureData";
 import { PerBillionComparisonTrend, VariationalBusinessTrend } from "./ValueCaptureComparisonCharts";
 import styles from "./ValueCaptureOverview.module.css";
+import { utcTimestamp } from "@/lib/data-freshness";
 
 const names: Record<string, string> = {
   hyperliquid: "Hyperliquid", aster: "Aster", lighter: "Lighter", variational: "Variational",
@@ -65,9 +66,15 @@ export function ValueCaptureOverview({ platformId, initialData = null }: { platf
   const { platforms, variationalBusiness, storagePolicy, error, loading } = useCaptureData(true, initialData);
   const expected = platformId ? dexes.filter(dex => dex.id === platformId) : dexes;
   const visible = expected.map(dex => platforms.find(platform => platform.id === dex.id) ?? emptyPlatform(dex.id));
+  const latestCapturedAt = platforms.flatMap(platform => platform.series.map(point => point.captured_at).filter((value): value is string => Boolean(value))).sort().at(-1) ?? null;
+  const captureFreshness = !latestCapturedAt
+    ? "UNAVAILABLE"
+    : platforms.some(platform => /STALE|FAILED|INCOMPLETE/.test(platform.data_status))
+      ? "STALE"
+      : "FRESH";
   return <section className={styles.root}>
     {!platformId && <header className={styles.heading}><div><span className={styles.eyebrow}>PROTOCOL INTELLIGENCE</span><h1>{pick("价值捕获", "Value capture")}</h1><p>{pick("按官方机制记录已核验回购；Variational 采用清晰标注的实验性参考口径，并在每日 UTC 边界保存 24H 成交额。", "Verified buybacks follow official mechanisms; Variational uses a clearly labeled experimental reference, paired with trailing 24-hour volume at each UTC boundary.")}</p></div><span className={styles.daily}>{pick("每日更新", "DAILY UPDATE")}<b>00:10 UTC</b></span></header>}
-    <div className={styles.statusRow}><span>{pick("统计窗口", "Window")}: 90D {pick("滚动", "rolling")}</span><span>{pick("本地留存", "Local retention")}: {storagePolicy?.database_retention_days ?? 92}D {pick("循环", "rolling")}</span><span>{pick("成交额口径", "Volume basis")}: {pick("UTC 0 点日界的滚动 24H", "Trailing 24H at the UTC day boundary")}</span><span className={styles.autoState}>{loading ? pick("读取中…", "Loading…") : pick("每日 UTC 0 点日界更新（00:10 采集）", "Updated at the UTC day boundary (captured 00:10)")}</span></div>
+    <div className={styles.statusRow}><span>{pick("统计窗口", "Window")}: 90D {pick("滚动", "rolling")}</span><span>{pick("本地留存", "Local retention")}: {storagePolicy?.database_retention_days ?? 92}D {pick("循环", "rolling")}</span><span>LAST_UPDATED_AT: {utcTimestamp(latestCapturedAt)}</span><span>{captureFreshness}</span><span className={styles.autoState}>{loading && platforms.length === 0 ? pick("读取已保存快照…", "Loading saved snapshot…") : pick("每日 UTC 0 点日界更新（00:10 采集）", "Updated at the UTC day boundary (captured 00:10)")}</span></div>
     {error && <p role="alert" className={styles.warning}>{pick("数据读取失败；页面保留上一次成功结果。", "Refresh failed; the last successful result is retained.")}</p>}
     <div className={`${styles.platforms} ${platformId ? styles.singlePlatform : ""}`}>
       {visible.map(platform => {

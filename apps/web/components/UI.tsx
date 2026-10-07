@@ -85,7 +85,7 @@ function DefinitionHelp({ definition }: { definition: string }) {
   </>;
 }
 
-export function MetricCard({ label, value, detail, definition, tone = "info", sample = "n=0", validation = "NOT_TESTED", meta, source = { zh: "演示数据", en: "Demo data" }, sourceTone }: { label: LocalizedText; value: string; detail: LocalizedText; definition?: LocalizedText; tone?: Tone; sample?: string; validation?: string; meta?: string; source?: LocalizedText; sourceTone?: Tone }) {
+export function MetricCard({ label, value, detail, definition, tone = "info", sample = "n=0", validation = "NOT_TESTED", meta, source = { zh: "演示数据", en: "Demo data" }, sourceTone, loading = false }: { label: LocalizedText; value: string; detail: LocalizedText; definition?: LocalizedText; tone?: Tone; sample?: string; validation?: string; meta?: string; source?: LocalizedText; sourceTone?: Tone; loading?: boolean }) {
   const { text } = useLanguage();
   const sourceLabel = text(source);
   const resolvedSourceTone = sourceTone ?? (
@@ -95,7 +95,15 @@ export function MetricCard({ label, value, detail, definition, tone = "info", sa
     /官方|Official/i.test(sourceLabel) ? "info" : tone
   );
   const definitionText = definition ? text(definition) : null;
-  return <article className={`metric-card tone-${tone}`}><div className="metric-label"><span className="metric-title">{text(label)}{definitionText && <DefinitionHelp definition={definitionText} />}</span><span className="metric-source"><i className={`signal signal-${resolvedSourceTone}`} />{sourceLabel}</span></div><strong>{value}</strong><small>{text(detail)}</small><div className="card-meta">{meta ?? `FIXTURE · 00:15Z · ${sample} · ${validation}`}</div></article>;
+  return <article className={`metric-card tone-${tone} ${loading ? "metric-card-loading" : ""}`} aria-busy={loading}><div className="metric-label"><span className="metric-title">{text(label)}{definitionText && <DefinitionHelp definition={definitionText} />}</span><span className="metric-source"><i className={`signal signal-${resolvedSourceTone}`} />{sourceLabel}</span></div>{loading ? <><span className="component-skeleton component-skeleton-value" /><span className="component-skeleton component-skeleton-detail" /><span className="component-skeleton component-skeleton-meta" /></> : <><strong>{value}</strong><small>{text(detail)}</small><div className="card-meta">{meta ?? `FIXTURE · 00:15Z · ${sample} · ${validation}`}</div></>}</article>;
+}
+
+export function ComponentSkeleton({ label, rows = 3 }: { label: LocalizedText; rows?: number }) {
+  const { text } = useLanguage();
+  return <div className="component-skeleton-block" role="status" aria-label={text(label)} aria-busy="true">
+    <span className="sr-only">{text(label)}</span>
+    {Array.from({ length: rows }, (_, index) => <span className="component-skeleton" key={index} />)}
+  </div>;
 }
 
 export function DefinedTerm({ children, definition }: { children: ReactNode; definition: LocalizedText }) {

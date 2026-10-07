@@ -19,7 +19,7 @@ import { serverApiGet, type ServerApiResult } from "./server-api";
 function settled<T>(result: PromiseSettledResult<ServerApiResult<T>>): ServerApiResult<T> {
   return result.status === "fulfilled"
     ? result.value
-    : { payload: null, etag: null, error: "API_UNAVAILABLE" };
+    : { payload: null, etag: null, error: "API_UNAVAILABLE", freshness: "UNAVAILABLE", lastUpdatedAt: null };
 }
 
 export async function prefetchProtocolOverview(includeCapture = true): Promise<ProtocolOverviewInitialData> {
@@ -34,7 +34,7 @@ export async function prefetchProtocolOverview(includeCapture = true): Promise<P
     serverApiGet<OlpOverviewPayload>("/api/v1/olp/overview"),
     includeCapture
       ? serverApiGet<CapturePayload>("/api/v1/value-capture")
-      : Promise.resolve({ payload: null, etag: null, error: null }),
+      : Promise.resolve({ payload: null, etag: null, error: null, freshness: "UNAVAILABLE" as const, lastUpdatedAt: null }),
   ] as const);
   const markets = settled(results[0]);
   const experiments = settled(results[1]);
@@ -47,32 +47,28 @@ export async function prefetchProtocolOverview(includeCapture = true): Promise<P
   const capture = settled(results[8]);
   const researchParts = [markets, experiments, listings, platform, health, protocolVault, platformHistory, olpOverview];
   const researchError = researchParts.find(item => item.error)?.error ?? null;
-  let research: ResearchSnapshot | null = null;
-  if (
-    markets.payload && experiments.payload && listings.payload && platform.payload
-    && health.payload && protocolVault.payload && platformHistory.payload && olpOverview.payload
-  ) {
-    research = {
-      markets: markets.payload.data.items,
-      experiments: experiments.payload.data.items,
-      marketMeta: markets.payload.meta,
-      experimentMeta: experiments.payload.meta,
-      listingMeta: listings.payload.meta,
-      platformStats: platform.payload.data,
-      platformMeta: platform.payload.meta,
-      dataHealth: health.payload.data,
-      healthMeta: health.payload.meta,
-      currentMarkets: listings.payload.meta.current_market_count ?? listings.payload.meta.tracked_market_count ?? 0,
-      historicalMarkets: listings.payload.meta.historical_market_count ?? listings.payload.meta.tracked_market_count ?? 0,
-      newListings: listings.payload.meta.event_counts?.FIRST_SEEN_BY_CARRYSCOPE ?? 0,
-      protocolVault: protocolVault.payload.data,
-      protocolVaultMeta: protocolVault.payload.meta,
-      platformHistory: platformHistory.payload.data,
-      platformHistoryMeta: platformHistory.payload.meta,
-      olpOverview: olpOverview.payload.data,
-      olpOverviewMeta: olpOverview.payload.meta,
-    };
-  }
+  // Keep independently successful database snapshots. One slow endpoint must
+  // never discard the other Last Known Good blocks or force a page-level loader.
+  const research: ResearchSnapshot = {
+    markets: markets.payload?.data.items ?? null,
+    experiments: experiments.payload?.data.items ?? null,
+    marketMeta: markets.payload?.meta ?? null,
+    experimentMeta: experiments.payload?.meta ?? null,
+    listingMeta: listings.payload?.meta ?? null,
+    platformStats: platform.payload?.data ?? null,
+    platformMeta: platform.payload?.meta ?? null,
+    dataHealth: health.payload?.data ?? null,
+    healthMeta: health.payload?.meta ?? null,
+    currentMarkets: listings.payload ? listings.payload.meta.current_market_count ?? listings.payload.meta.tracked_market_count ?? 0 : null,
+    historicalMarkets: listings.payload ? listings.payload.meta.historical_market_count ?? listings.payload.meta.tracked_market_count ?? 0 : null,
+    newListings: listings.payload ? listings.payload.meta.event_counts?.FIRST_SEEN_BY_CARRYSCOPE ?? 0 : null,
+    protocolVault: protocolVault.payload?.data ?? null,
+    protocolVaultMeta: protocolVault.payload?.meta ?? null,
+    platformHistory: platformHistory.payload?.data ?? null,
+    platformHistoryMeta: platformHistory.payload?.meta ?? null,
+    olpOverview: olpOverview.payload?.data ?? null,
+    olpOverviewMeta: olpOverview.payload?.meta ?? null,
+  };
   return {
     research,
     capture: includeCapture ? capture.payload?.data ?? null : null,
@@ -103,6 +99,8 @@ export async function prefetchValueCapture(): Promise<ServerApiResult<CaptureDat
     payload: result.payload?.data ?? null,
     etag: result.etag,
     error: result.error,
+    freshness: result.freshness,
+    lastUpdatedAt: result.lastUpdatedAt,
   };
 }
 

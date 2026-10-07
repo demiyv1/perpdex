@@ -5,7 +5,8 @@ import { cachedApiFetch } from "@/lib/api-cache";
 import type { MarketApiPage } from "./MarketExplorer";
 import { useLanguage } from "./Language";
 import { useVisiblePolling } from "./useVisiblePolling";
-import { DefinedTerm, StatusBadge } from "./UI";
+import { ComponentSkeleton, DefinedTerm, StatusBadge } from "./UI";
+import { dataFreshness, utcTimestamp } from "@/lib/data-freshness";
 
 type SwapCostRow = MarketApiPage["data"]["items"][number];
 
@@ -182,13 +183,15 @@ export function SwapCostSimulator({
   }, [rows, search]);
   const availableCount = rows.filter(isCalculable).length;
   const unavailableCount = rows.length - availableCount;
+  const snapshotFreshness = dataFreshness(meta, 5 * 60_000);
 
   return <>
     <div className="source-strip swap-cost-summary" role="status">
       <div><small>{pick("Swap 合约总数", "TOTAL SWAPS")}</small><strong>{rows.length || meta?.sample_size || "—"}</strong></div>
       <div><small>{pick("当前可计算", "CALCULABLE NOW")}</small><strong>{availableCount}</strong></div>
       <div><small>{pick("当前不可计算", "UNAVAILABLE NOW")}</small><strong>{unavailableCount}</strong></div>
-      <div><small>{pick("市场快照获取时间", "SNAPSHOT RETRIEVED")}</small><strong>{utc(meta?.retrieved_at)}</strong></div>
+      <div><small>LAST_UPDATED_AT</small><strong>{utcTimestamp(snapshotFreshness.lastUpdatedAt)}</strong></div>
+      <div><small>{pick("新鲜度", "FRESHNESS")}</small><strong>{snapshotFreshness.status}</strong></div>
       <div><small>{pick("页面刷新", "PAGE REFRESH")}</small><strong>{refreshing ? "REFRESHING" : "30 SEC"}</strong></div>
     </div>
 
@@ -217,7 +220,7 @@ export function SwapCostSimulator({
       <span className="filter-count">{loading ? pick("正在连接…", "Connecting…") : `${filteredRows.length} / ${rows.length}`}</span>
     </div>
 
-    {loading && rows.length === 0 ? <div className="market-loading"><span className="signal signal-info" /><strong>{pick("正在读取全部 Swap 指示性报价", "Reading all Swap indicative quotes")}</strong></div>
+    {loading && rows.length === 0 ? <ComponentSkeleton label={pick("正在读取已保存的 Swap 指示性报价", "Reading saved Swap indicative quotes")} rows={6} />
       : filteredRows.length === 0 ? <div className="market-loading"><strong>NO_SWAP_MATCH</strong><small>{pick("没有符合搜索条件的 Swap", "No Swap matches the search")}</small></div>
         : <div className="table-scroll"><table className="market-table swap-cost-table"><thead><tr>
           <th>{pick("Swap 资产", "Swap Asset")}</th>

@@ -498,6 +498,16 @@ footer { color: #506873; border-top-color: var(--line-soft); }
 
 .overview-alert { margin-bottom: 14px; }
 .overview-loading { margin: 0 0 18px; border-radius: 10px; }
+.component-skeleton-block { display:grid; gap:12px; min-height:150px; padding:20px; align-content:center; }
+.component-skeleton { display:block; height:12px; border-radius:999px; background:linear-gradient(90deg,rgba(114,143,168,.10),rgba(151,181,207,.24),rgba(114,143,168,.10)); background-size:220% 100%; animation:component-skeleton-pulse 1.45s ease-in-out infinite; }
+.component-skeleton:nth-child(2n) { width:72%; }
+.component-skeleton-value { width:58%; height:32px; margin:16px 0 10px; }
+.component-skeleton-detail { width:88%; }
+.component-skeleton-meta { width:68%; height:9px; margin-top:auto; }
+.metric-card-loading .metric-source { opacity:.6; }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+@keyframes component-skeleton-pulse { 0% { background-position:100% 0; } 100% { background-position:-120% 0; } }
+@media (prefers-reduced-motion: reduce) { .component-skeleton { animation:none; } }
 .overview-live-grid { margin: 16px 0; }
 .overview-study-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; padding: 1px; background: var(--line-soft); }
 .overview-study-list a { min-height: 78px; padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #0b1a24; transition: background .16s ease; }

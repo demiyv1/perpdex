@@ -2,10 +2,11 @@
 
 import { LocalizedLink as Link } from "./LocalizedLink";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DefinedTerm, StatusBadge } from "./UI";
+import { ComponentSkeleton, DefinedTerm, StatusBadge } from "./UI";
 import { useLanguage } from "./Language";
 import { cachedApiFetch } from "@/lib/api-cache";
 import { useVisiblePolling } from "./useVisiblePolling";
+import { dataFreshness, utcTimestamp } from "@/lib/data-freshness";
 
 export type MarketView = "assets" | "swaps";
 type Sort = "symbol" | "gross_oi" | "long_oi" | "short_oi" | "net_oi" | "volume_24h" | "netting";
@@ -23,6 +24,9 @@ type PageMeta = {
   upstream_rate_limit_count?: number;
   upstream_request_count?: number;
   notice: string;
+  source_timestamp?: string | null;
+  freshness_status?: string;
+  last_updated_at?: string | null;
 };
 
 type MarketRow = {
@@ -346,6 +350,7 @@ export function MarketExplorer({
     if (cursor) params.set("cursor", cursor);
     return `${view}:${params.toString()}`;
   })();
+  const snapshotFreshness = dataFreshness(meta, 5 * 60_000);
 
   useEffect(() => {
     if (loadedQueryKey.current === currentQueryKey) return;
@@ -385,7 +390,8 @@ export function MarketExplorer({
 
     <div className="source-strip" role="status">
       <div><small>{pick("数据模式", "DATA MODE")}</small><strong>{meta?.data_mode === "live" ? "LIVE" : loading ? "CONNECTING" : "UNKNOWN"}</strong></div>
-      <div><small>{pick("最近获取", "LAST RETRIEVED")}</small><strong>{utc(meta?.retrieved_at)}</strong></div>
+      <div><small>LAST_UPDATED_AT</small><strong>{utcTimestamp(snapshotFreshness.lastUpdatedAt)}</strong></div>
+      <div><small>{pick("新鲜度", "FRESHNESS")}</small><strong>{snapshotFreshness.status}</strong></div>
       <div><small>{pick("数据结构校验", "DATA SCHEMA")}</small><strong>{meta?.validation_status ?? "PENDING"}</strong></div>
       <div><small>{pick("结果数", "RESULTS")}</small><strong>{meta?.sample_size ?? "—"}</strong></div>
       <div><small>{pick("缓存与数据源请求", "CACHE / SOURCE REQUESTS")}</small><strong>{refreshing ? "REFRESHING" : meta?.cache_status ?? "—"} · {meta?.upstream_request_count ?? 0} REQ · {meta?.upstream_rate_limit_count ?? 0}×429</strong></div>
@@ -400,7 +406,7 @@ export function MarketExplorer({
       <span className="filter-count">{loading ? pick("正在连接…", "Connecting…") : `${rows.length} / ${meta?.sample_size ?? 0}`}</span>
     </div>
 
-    {loading && rows.length === 0 ? <div className="market-loading"><span className="signal signal-info" /><strong>{pick("正在读取 Variational 官方市场数据", "Reading official Variational market data")}</strong><small>{pick("首次连接通常需要数秒", "The first connection may take a few seconds")}</small></div> : rows.length === 0 ? <div className="market-loading"><strong>{view === "swaps" ? "NO_SWAP_NAME_MATCH" : "NO_MARKET_MATCH"}</strong><small>{pick("没有符合当前严格规则和搜索条件的结果", "No results match the current strict rules and search query")}</small></div> : <div className="table-scroll">
+    {loading && rows.length === 0 ? <ComponentSkeleton label={pick("正在读取 Variational 官方市场快照", "Reading the saved Variational market snapshot")} rows={6} /> : rows.length === 0 ? <div className="market-loading"><strong>{view === "swaps" ? "NO_SWAP_NAME_MATCH" : "NO_MARKET_MATCH"}</strong><small>{pick("没有符合当前严格规则和搜索条件的结果", "No results match the current strict rules and search query")}</small></div> : <div className="table-scroll">
       {view === "assets" ? <table className="market-table asset-oi-table"><thead><tr><th>{pick("资产", "Asset")}</th><th><DefinedTerm definition={{ zh: "平台用于估值的参考价格，不是保证成交的买入或卖出价格。", en: "Platform reference price used for valuation; not a guaranteed buy or sell execution price." }}>{pick("标记价格", "Mark price")}</DefinedTerm></th><th><DefinedTerm definition={{ zh: "Perp 显示当前周期原始资金费率；Swap 显示多头和空头各自的融资成本，并在数值后明确标注年化或点数口径。", en: "Perps show the raw current-period funding rate. Swaps show separate long and short financing, with annualized or points basis explicitly labeled." }}>{pick("持仓费率（按实际口径）", "Holding rate (native basis)")}</DefinedTerm></th><th>{pick("多头 OI (USDC)", "Long OI (USDC)")}</th><th>{pick("空头 OI (USDC)", "Short OI (USDC)")}</th><th><DefinedTerm definition={{ zh: "多头 OI + 空头 OI；表示用户两侧未平仓名义金额合计。", en: "Long OI + Short OI; total user open notional across both sides." }}>{pick("多空持仓合计（Gross OI）", "Total long + short OI (Gross OI)")}</DefinedTerm></th><th><DefinedTerm definition={{ zh: "多空抵消后的剩余金额：|多头 OI − 空头 OI|，方向由差值正负决定。", en: "Residual after offsetting long and short OI: |Long OI − Short OI|, with direction determined by the sign." }}>{pick("多空抵消后净敞口", "Net exposure after offsetting")}</DefinedTerm></th><th><DefinedTerm definition={{ zh: "|多头 OI − 空头 OI| ÷（多头 OI + 空头 OI）。", en: "|Long OI − Short OI| ÷ (Long OI + Short OI)." }}>{pick("净敞口比例", "Net exposure ratio")}</DefinedTerm></th><th><DefinedTerm definition={{ zh: "多头和空头可相互抵消的比例，等于 1 − 净敞口比例。", en: "Share of long and short OI that can offset each other, equal to 1 − net exposure ratio." }}>{pick("可相互抵消比例", "Offsettable share")}</DefinedTerm></th><th>{pick("过去 24H 成交额", "Trailing 24H Volume")}</th><th>{pick("数据更新时间", "Data freshness")}</th></tr></thead><tbody>{rows.map(row => <tr key={row.id}><td><strong>{row.symbol}</strong><small>{row.name} · {row.instrument_type}</small></td><td className="mono">{compactNumber(row.mark_price, true)}</td><td><HoldingRateCell row={row} compact /></td><td className="mono oi-long">{compactNumber(row.long_open_interest, true)}</td><td className="mono oi-short">{compactNumber(row.short_open_interest, true)}</td><td className="mono">{compactNumber(row.gross_open_interest, true)}</td><td><NetExposureCell row={row} /></td><td className="mono">{percent(row.net_open_interest_ratio)}</td><td className="mono">{percent(row.natural_netting_ratio)}</td><td className="mono">{compactNumber(row.volume_24h, true)}</td><td><StatusBadge>{row.freshness}</StatusBadge><small>OI {utc(row.oi_updated_at)}</small></td></tr>)}</tbody></table> : <table className="market-table swap-table"><thead><tr><th>{pick("Swap 合约", "Swap Contract")}</th><th>{pick("市场状态", "Market Status")}</th><th><DefinedTerm definition={{ zh: "平台用于估值的参考价格，不是保证成交价。", en: "Platform reference price used for valuation; not a guaranteed execution price." }}>{pick("标记价格", "Mark price")}</DefinedTerm></th><th><DefinedTerm definition={{ zh: "多头和空头分别显示支付或收取方向；p.a. 表示年化，pts/unit 表示每持仓单位的非年化点数。", en: "Long and short are shown separately with pay or receive direction; p.a. is annualized, while pts/unit is a non-annualized amount per position unit." }}>{pick("多头 / 空头融资成本", "Long / Short financing")}</DefinedTerm></th><th>{pick("多头 OI (USDC)", "Long OI (USDC)")}</th><th>{pick("空头 OI (USDC)", "Short OI (USDC)")}</th><th>{pick("多空持仓合计（Gross OI）", "Total long + short OI")}</th><th>{pick("多空抵消后净敞口", "Net exposure after offsetting")}</th><th>{pick("净敞口比例", "Net exposure ratio")}</th><th>{pick("可相互抵消比例", "Offsettable share")}</th><th>{pick("报价时间", "Quote Time")}</th><th>{pick("长期成本实验", "Long-Hold Study")}</th><th>{pick("Swap 识别与验证", "Swap identification")}</th></tr></thead><tbody>{rows.map(row => <tr key={row.id}><td><strong>{row.symbol}</strong><small>{row.name}</small></td><td><TradingStatusCell row={row} /></td><td className="mono">{compactNumber(row.mark_price, true)}</td><td><HoldingRateCell row={row} /></td><td className="mono oi-long">{compactNumber(row.long_open_interest, true)}</td><td className="mono oi-short">{compactNumber(row.short_open_interest, true)}</td><td className="mono">{compactNumber(row.gross_open_interest, true)}</td><td><NetExposureCell row={row} /></td><td className="mono">{percent(row.net_open_interest_ratio)}</td><td className="mono">{percent(row.natural_netting_ratio)}</td><td className="mono">{utc(row.quote_updated_at)}<small>{row.freshness}</small></td><td><StatusBadge tone="warning">{row.experiment_status ?? "WAITING"}</StatusBadge><small>{row.experiment_opened_at ? `OPEN ${utc(row.experiment_opened_at)}` : row.experiment_na_reason ?? "NOT_STARTED"}</small></td><td><StatusBadge>{row.classification_status}</StatusBadge><small>{row.classification_basis}</small></td></tr>)}</tbody></table>}
     </div>}
 

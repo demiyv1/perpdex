@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import { notFound, permanentRedirect } from "next/navigation";
 import { dexes, dexSections } from "@/lib/dex";
 import { DexHeader } from "@/components/DexHeader";
@@ -153,7 +152,7 @@ export default async function DexPage({ params, searchParams }: Props) {
     {current === "" && <ProtocolAccessPanel id={dex.id} />}
     {needsDailyData && !enabled ? <div className="empty-state"><Localized zh="每日采集尚未启用。" en="Daily collection is not enabled." /></div>
       : current === "executions" ? <BuybackDashboard />
-      : current === "markets" ? <Panel title={bi("Variational 市场", "Variational markets")} sub={bi("官方公开市场数据 · 费率单位逐项标注", "Official public market data · rate units labeled explicitly")}><Suspense fallback={<div className="market-loading">Loading…</div>}><MarketExplorer key={view} view={view} basePath="/dex/variational/markets" initialPage={marketInitial?.payload ?? null} initialEtag={marketInitial?.etag ?? null} initialError={marketInitial?.error ?? null} /></Suspense></Panel>
+      : current === "markets" ? <Panel title={bi("Variational 市场", "Variational markets")} sub={bi("官方公开市场数据 · 费率单位逐项标注", "Official public market data · rate units labeled explicitly")}><MarketExplorer key={view} view={view} basePath="/dex/variational/markets" initialPage={marketInitial?.payload ?? null} initialEtag={marketInitial?.etag ?? null} initialError={marketInitial?.error ?? null} /></Panel>
       : current === "swap-costs" ? <Panel title={bi("模拟执行成本（Swap）", "Estimated Execution Cost (Swap)")} sub={bi("全部 Swap · 100K 多空方向预计执行成本", "All Swaps · $100K Long/Short Estimated Execution Cost")}><SwapCostSimulator initialData={swapCostsInitial?.payload ?? null} initialEtag={swapCostsInitial?.etag ?? null} initialError={swapCostsInitial?.error ?? null} /></Panel>
       : current === "listings" ? <Panel title={bi("市场发现与变更", "Market discovery & changes")} sub={bi("首次发现不等于官方上市时间", "First observed is not official listing time")}><ListingTracker /></Panel>
       : olpView ? <VariationalOlpMonitor view={olpView} initialData={olpInitial?.data ?? null} initialError={olpInitial?.error ?? null} />

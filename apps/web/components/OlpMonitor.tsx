@@ -8,6 +8,7 @@ import { EmptyState, MetricCard, Panel, StatusBadge } from "./UI";
 import { LocalizedLink as Link } from "./LocalizedLink";
 import { cachedApiFetch } from "@/lib/api-cache";
 import { useVisiblePolling } from "./useVisiblePolling";
+import { dataFreshness, utcTimestamp } from "@/lib/data-freshness";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").replace(/\/$/, "");
 
@@ -276,9 +277,10 @@ export function OlpMonitor({ view, initialData = null, initialError = null }: { 
   const netDeploymentValue = hasSourceClassification ? overview?.net_pool_deployment_24h : null;
   const netDeploymentReason = overview?.metric_status?.net_pool_deployment_24h?.na_reason
     ?? (hasSourceClassification ? null : "SOURCE_CLASSIFICATION_PENDING");
+  const snapshotFreshness = dataFreshness({ retrieved_at: overview?.timestamp }, 15 * 60_000);
 
   return <>
-    <div className="olp-status-strip"><SourceBadge>ONCHAIN_VERIFIED</SourceBadge><SourceBadge>OFFICIAL_API</SourceBadge><SourceBadge>DERIVED</SourceBadge><SourceBadge>EXPERIMENTAL</SourceBadge><StatusBadge tone="info">{pick("OLP 核心账本", "OLP core ledger")}</StatusBadge><span>{pick("当前发布状态", "Publication state")}</span><StatusBadge tone={status === "READY_FOR_TEST_PUBLICATION" ? "good" : "warning"}>{status}</StatusBadge></div>
+    <div className="olp-status-strip"><SourceBadge>ONCHAIN_VERIFIED</SourceBadge><SourceBadge>OFFICIAL_API</SourceBadge><SourceBadge>DERIVED</SourceBadge><SourceBadge>EXPERIMENTAL</SourceBadge><StatusBadge tone="info">{pick("OLP 核心账本", "OLP core ledger")}</StatusBadge><span>LAST_UPDATED_AT {utcTimestamp(snapshotFreshness.lastUpdatedAt)}</span><StatusBadge tone={snapshotFreshness.status === "FRESH" ? "good" : "warning"}>{snapshotFreshness.status}</StatusBadge><span>{pick("当前发布状态", "Publication state")}</span><StatusBadge tone={status === "READY_FOR_TEST_PUBLICATION" ? "good" : "warning"}>{status}</StatusBadge></div>
     {error && <div className="market-alert"><strong>REFRESH_FAILED</strong><span>{pick("保留最后成功数据；API 暂时不可用。", "Keeping the last successful view; API is temporarily unavailable.")} · {error}</span></div>}
     {view === "overview" && <div className="olp-tab-body">
       <div className="metric-grid olp-metric-grid">
