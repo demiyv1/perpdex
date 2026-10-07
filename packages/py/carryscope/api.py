@@ -973,7 +973,8 @@ def swap_costs() -> JSONResponse:
             "Variational 全部 Swap 的 100K 多空方向预计执行成本：Long 使用 100K ASK、"
             "Short 使用 100K BID，并相对同一 quotes 快照中的 1K 双边报价中点计算；"
             "完整 100K BID/ASK 价差仅标记为往返成本；"
-            "页面每 30 秒读取统一市场快照，不按资产请求上游"
+            "页面每 30 秒读取统一市场快照，不按资产请求上游；"
+            "严格名称分类识别出的新 Swap 自动进入结果，未完成时段或报价核验时保留为 N/A"
         )
     return api_response({"items": records}, sample_size=len(records), cache_seconds=30, meta=source_meta)
 

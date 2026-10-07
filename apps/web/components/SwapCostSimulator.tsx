@@ -202,6 +202,10 @@ export function SwapCostSimulator({
         "100K 即时往返价差与单边开仓成本属于不同指标，不混合计算。报价缺失、陈旧、闭市或同快照报价结构异常时显示 N/A，不使用旧值或归零。",
         "The $100K immediate round-trip spread and one-way entry cost are separate metrics and are not mixed. Missing, stale, closed-market or invalid same-snapshot quotes display N/A without stale-value substitution or zero flooring.",
       )}</p>
+      <p>{pick(
+        "名称严格以 “Swap on ” 开头的新资产会随统一市场快照自动加入。交易时段或报价证据尚未完成核验时，资产仍保留在列表中，预计执行成本显示 N/A。",
+        "New assets whose names strictly begin with “Swap on ” are added automatically from the shared market snapshot. While trading-hours or quote evidence remains unverified, the asset stays visible and Estimated Execution Cost is shown as N/A.",
+      )}</p>
     </div>
 
     {error && <div className="market-alert"><strong>{error}</strong><span>{rows.length

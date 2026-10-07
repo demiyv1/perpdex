@@ -407,3 +407,60 @@ def test_live_market_routes_support_aggregate_and_strict_swap_views(
         client.get("/api/v1/markets", params={"trading_status": "NOT_APPLICABLE"}).status_code
         == 422
     )
+
+
+def test_swap_costs_auto_includes_future_swap_without_ticker_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A newly classified Swap must appear without a code or deploy-time change."""
+
+    records = [
+        {
+            "id": "market-xaus",
+            "platform": "Variational",
+            "symbol": "XAUS",
+            "name": "Swap on Gold Spot",
+            "instrument_type": "SWAP",
+            "trading_status": "OPEN",
+        },
+        {
+            "id": "market-future",
+            "platform": "Variational",
+            "symbol": "FUTURES",
+            "name": "Swap on Future Verified Asset",
+            "instrument_type": "SWAP",
+            "trading_status": "UNKNOWN",
+            "trading_status_reason": "UNMAPPED_SWAP_SCHEDULE",
+            "indicative_execution_100k": None,
+        },
+        {
+            "id": "market-uniswap",
+            "platform": "Variational",
+            "symbol": "UNI",
+            "name": "Uniswap",
+            "instrument_type": "UNKNOWN",
+        },
+    ]
+    monkeypatch.setattr(
+        api_module,
+        "_market_source",
+        lambda kind: (
+            records,
+            {
+                "data_mode": "live",
+                "retrieved_at": "2026-10-07T00:00:00+00:00",
+                "validation_status": "PARTIAL",
+            },
+        ),
+    )
+
+    response = client.get("/api/v1/swap-costs")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["meta"]["sample_size"] == 2
+    assert [item["symbol"] for item in payload["data"]["items"]] == ["FUTURES", "XAUS"]
+    future = payload["data"]["items"][0]
+    assert future["trading_status"] == "UNKNOWN"
+    assert future["trading_status_reason"] == "UNMAPPED_SWAP_SCHEDULE"
+    assert future["indicative_execution_100k"] is None
