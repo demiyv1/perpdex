@@ -24,6 +24,7 @@
 .annualizedMetrics dt { color:#8f9bad; font-size:8px; line-height:1.35; }
 .annualizedMetrics dd { margin:6px 0 0; color:#dce4ee; font-size:13px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .annualizedMetrics dd small { color:#8f9bad; font-size:8px; }
+.lighterWindows { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .platforms article > div { display:flex; justify-content:space-between; gap:10px; border-top:1px solid #313744; padding-top:12px; color:#98a5b8; font-size:9px; }
 .chartGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
 .singleChart { grid-template-columns:minmax(0,1fr); }
@@ -61,4 +62,4 @@
 .root :global(.value-chart-coverage b) { color:#d7deea; font-family:var(--font-mono); font-weight:600; }
 .root button:focus-visible,.root a:focus-visible { outline:2px solid #a8b7cd; outline-offset:3px; }
 @media (max-width:900px) { .platforms { grid-template-columns:repeat(2,minmax(0,1fr)); }.platforms article:nth-child(2) { border-right:0; }.platforms article:nth-child(-n+2) { border-bottom-color:#343b49; }.chartGrid { grid-template-columns:1fr; } }
-@media (max-width:600px) { .heading { align-items:flex-start; }.daily { display:none; }.statusRow { gap:8px 14px; }.autoState { margin-left:0; }.platforms { grid-template-columns:1fr; }.platforms article { border-right:0; border-bottom-color:#343b49; }.platforms article:last-child { border-bottom-color:var(--capture-accent); }.chartCard { padding:18px 13px 14px; }.chartMetrics { grid-template-columns:1fr; }.root :global(.capture-volume-legend),.root :global(.value-comparison-legend) { justify-content:flex-start; flex-wrap:wrap; } }
+@media (max-width:600px) { .heading { align-items:flex-start; }.daily { display:none; }.statusRow { gap:8px 14px; }.autoState { margin-left:0; }.platforms { grid-template-columns:1fr; }.platforms article { border-right:0; border-bottom-color:#343b49; }.platforms article:last-child { border-bottom-color:var(--capture-accent); }.lighterWindows { grid-template-columns:1fr; }.chartCard { padding:18px 13px 14px; }.chartMetrics { grid-template-columns:1fr; }.root :global(.capture-volume-legend),.root :global(.value-comparison-legend) { justify-content:flex-start; flex-wrap:wrap; } }

@@ -137,6 +137,9 @@ install -o root -g root -m 0644 \
   infra/systemd/carryscope-lighter-buyback-watch.service \
   /etc/systemd/system/carryscope-lighter-buyback-watch.service
 install -o root -g root -m 0644 \
+  infra/systemd/carryscope-buybacks.timer \
+  /etc/systemd/system/carryscope-buybacks.timer
+install -o root -g root -m 0644 \
   infra/systemd/carryscope-olp-core-flows.timer \
   /etc/systemd/system/carryscope-olp-core-flows.timer
 install -o root -g root -m 0644 \
@@ -155,7 +158,13 @@ systemctl daemon-reload
 # The production origin proxy is managed on the host and already owns 80/443.
 # Starting the optional Compose Caddy service here would conflict with it.
 "${compose[@]}" up -d api web
-systemctl enable --now carryscope-lighter-buyback-watch.service carryscope-olp-core-flows.timer carryscope-olp-retention.timer
+systemctl disable --now carryscope-lighter-buyback-watch.service 2>/dev/null || true
+systemctl enable --now carryscope-buybacks.timer carryscope-olp-core-flows.timer carryscope-olp-retention.timer
+
+# Seed the new daily aggregate immediately so production never waits for the
+# next 00:10 UTC run or falls back to the retired high-frequency sampler.
+"${compose[@]}" --profile jobs run --rm collector \
+  carryscope buybacks --platform lighter
 
 for attempt in {1..45}; do
   if curl -ksSf --resolve "$health_host:443:127.0.0.1" \
@@ -185,4 +194,5 @@ printf '%s\n' "$expected_checksum" > "$state_dir/deployed-archive-sha256"
 printf '%s\n' LOCAL_CHECKSUMMED_PACKAGE > "$state_dir/deployed-source"
 printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$state_dir/deployed-at-utc"
 chmod 0640 "$state_dir"/*
+lighter_watch_was_active=false
 echo "DEPLOY_PASS sha=$target_sha previous=$previous_sha source=LOCAL_CHECKSUMMED_PACKAGE"

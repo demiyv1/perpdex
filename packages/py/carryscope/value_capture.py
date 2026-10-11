@@ -36,9 +36,9 @@ PLATFORMS = [
     (
         "lighter",
         "LIT",
-        "USDC",
-        "OFFICIAL_BUYBACK_L2_LEDGER",
-        "https://docs.lighter.xyz/about-lighter/lit-utility",
+        "USD",
+        "PUBLIC_AGGREGATOR_BUYBACK",
+        "https://defillama.com/protocol/lighter-perps",
     ),
     (
         "variational",
@@ -236,6 +236,19 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 ProtocolVolumeDailySnapshot.id.desc(),
             )
         ).all()
+        lighter_snapshot_rows = session.execute(
+            select(
+                BuybackCaptureRun.id,
+                BuybackCaptureRun.summary,
+                BuybackCaptureRun.created_at,
+            )
+            .where(
+                BuybackCaptureRun.platform == "lighter",
+                BuybackCaptureRun.status == "COMPLETE",
+            )
+            .order_by(BuybackCaptureRun.created_at.desc(), BuybackCaptureRun.id.desc())
+            .limit(32)
+        ).all()
         volume_attempts = _best_attempts(volume_rows)
         missing_variational_days = []
         for day in dates:
@@ -252,6 +265,31 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
         )
     buybacks = _best_attempts(buyback_rows)
     volumes = volume_attempts
+    lighter_snapshot = next(
+        (
+            row
+            for row in lighter_snapshot_rows
+            if (row.summary or {}).get("source")
+            == "DEFILLAMA_DAILY_HOLDERS_REVENUE"
+        ),
+        None,
+    )
+    lighter_summary = lighter_snapshot.summary if lighter_snapshot else {}
+    lighter_by_day = {
+        str(point["day"]): str(point["amount_usd"])
+        for point in lighter_summary.get("daily_chart", [])
+        if isinstance(point, dict)
+        and point.get("day") is not None
+        and point.get("amount_usd") is not None
+    }
+    lighter_source_day = (
+        date.fromisoformat(lighter_summary["source_latest_day"])
+        if lighter_summary.get("source_latest_day")
+        else None
+    )
+    lighter_delayed = bool(
+        lighter_source_day is not None and (today - lighter_source_day).days > 2
+    )
     vault_history = repository.protocol_vault_history(365)
     vault_by_date = {row["snapshot_date_utc"][:10]: row for row in vault_history}
     legacy_variational_volume = {
@@ -277,6 +315,8 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             run = buybacks.get((platform, day))
             volume_row = volumes.get((platform, day))
             amount = _capture(platform, run.summary or {}) if run else None
+            if platform == "lighter" and lighter_snapshot is not None:
+                amount = lighter_by_day.get(day)
             volume = str(volume_row.volume_24h_usd) if volume_row else None
             volume_at = _stamp(volume_row.captured_at) if volume_row else None
             if platform == "variational" and volume is None:
@@ -296,6 +336,7 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             balance = None
             treasury_change = None
             treasury_increase = None
+            reason: str | None
             if platform == "variational":
                 end_day = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
                 start_vault = vault_by_date.get(day)
@@ -311,6 +352,14 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     amount = str(treasury_increase_decimal * VARIATIONAL_REFERENCE_RATE)
             if platform == "variational":
                 reason = "VARIATIONAL_TREASURY_INCREASE_100_PERCENT_MODEL"
+            elif platform == "lighter" and lighter_snapshot is not None:
+                reason = (
+                    "DEFILLAMA_DATA_UPDATE_DELAY"
+                    if lighter_delayed and amount is not None
+                    else "DEFILLAMA_DAY_NOT_AVAILABLE"
+                    if amount is None
+                    else None
+                )
             elif run is None:
                 reason = "BUYBACK_NOT_CAPTURED"
             elif platform == "lighter" and run.status != "COMPLETE":
@@ -329,13 +378,23 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     "coverage": (
                         "PARTIAL"
                         if platform == "variational" and amount is not None
+                        else "COMPLETE"
+                        if platform == "lighter"
+                        and lighter_snapshot is not None
+                        and amount is not None
                         else run.status if run else "UNKNOWN"
                     ),
                     "volume_coverage": volume_row.status if volume_row else "UNKNOWN",
-                    "run_id": run.id if run else None,
+                    "run_id": (
+                        lighter_snapshot.id
+                        if platform == "lighter" and lighter_snapshot is not None
+                        else run.id if run else None
+                    ),
                     "captured_at": (
                         end_vault["retrieved_at"]
                         if platform == "variational" and end_vault
+                        else _stamp(lighter_snapshot.created_at)
+                        if platform == "lighter" and lighter_snapshot is not None
                         else _stamp(run.created_at) if run else volume_at
                     ),
                     "volume_captured_at": volume_at,
@@ -422,6 +481,25 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
         cumulative_days = verified_days
         cumulative_since = first_capture_day
         cumulative_basis = "ROLLING_90D_COMPLETE_CAPTURED_UTC_DAYS_ONLY"
+        buyback_24h = None
+        buyback_7d = None
+        buyback_30d = None
+        source_updated_at = None
+        source_latest_day = None
+        source_name = None
+        burn_status = None
+        if platform == "lighter" and lighter_snapshot is not None:
+            cumulative_buyback = lighter_summary.get("total_all_time_usd")
+            cumulative_days = int(lighter_summary.get("history_points_source") or 0)
+            cumulative_since = lighter_summary.get("history_first_day")
+            cumulative_basis = "DEFILLAMA_HOLDERS_REVENUE_TOTAL_ALL_TIME"
+            buyback_24h = lighter_summary.get("total_24h_usd")
+            buyback_7d = lighter_summary.get("total_7d_usd")
+            buyback_30d = lighter_summary.get("total_30d_usd")
+            source_updated_at = _stamp(lighter_snapshot.created_at)
+            source_latest_day = lighter_summary.get("source_latest_day")
+            source_name = "DefiLlama · Holders Revenue"
+            burn_status = "NOT_MEASURED"
         if platform == "variational":
             observed: list[tuple[str, str]] = []
             for row in series:
@@ -450,6 +528,13 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                 "cumulative_verified_days": cumulative_days,
                 "cumulative_since": cumulative_since,
                 "cumulative_basis": cumulative_basis,
+                "buyback_24h": buyback_24h,
+                "buyback_7d": buyback_7d,
+                "buyback_30d": buyback_30d,
+                "source_updated_at": source_updated_at,
+                "source_latest_day": source_latest_day,
+                "source_name": source_name,
+                "burn_status": burn_status,
                 "annualized_reference_7d": (
                     annualized_reference_amount(series, 7)
                     if platform == "variational"
@@ -464,6 +549,13 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
                     "USDC_PER_YEAR" if platform == "variational" else None
                 ),
                 "data_status": (
+                    "STALE"
+                    if platform == "lighter"
+                    and lighter_snapshot is not None
+                    and lighter_delayed
+                    else "OBSERVED"
+                    if platform == "lighter" and lighter_snapshot is not None
+                    else
                     "OBSERVED"
                     if (
                         platform != "lighter"
@@ -497,5 +589,5 @@ def overview(repository: DatabaseRepository, *, today: date | None = None) -> di
             "business_value_basis": "VOLUME_ONLY_NO_BUYBACK_ALLOCATION",
             "series": variational_business_series,
         },
-        "methodology_version": "value-capture-daily-v11",
+        "methodology_version": "value-capture-daily-v12",
     }

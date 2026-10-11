@@ -10,7 +10,8 @@ from sqlalchemy import create_engine
 
 from .buyback_archive import export_archive, verify_archive
 from .buyback_aster import collect_aster
-from .buyback_lighter import finalize_lighter_day, watch_lighter
+from .buyback_lighter import watch_lighter
+from .buyback_lighter_defillama import collect_lighter_defillama
 from .buyback_store import collect_buybacks, prune_buyback_raw_evidence
 from .collector import ALLOWED_JOBS, backfill_listing_events, run_job
 from .config import Settings
@@ -95,7 +96,7 @@ def main() -> None:
             collectors: list[tuple[str, Callable[[Settings, date], dict[str, Any]]]] = [
                 ("hyperliquid", collect_buybacks),
                 ("aster", collect_aster),
-                ("lighter", finalize_lighter_day),
+                ("lighter", collect_lighter_defillama),
             ]
             for platform, collect in collectors:
                 try:
@@ -127,7 +128,7 @@ def main() -> None:
             if args.platform == "aster":
                 result = collect_aster(settings, day)
             elif args.platform == "lighter":
-                result = finalize_lighter_day(settings, day)
+                result = collect_lighter_defillama(settings, day)
             else:
                 result = collect_buybacks(settings, day)
         elif args.command == "collect":

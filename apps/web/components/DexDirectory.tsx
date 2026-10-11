@@ -42,7 +42,7 @@ export function DexDirectory() {
     <section className="protocol-summary-grid" aria-label={pick("四个平台的最新已采集数据", "Latest captured data across four protocols")}>
       {records.map(({ dex,data }) => <Link className={`protocol-summary summary-${dex.id}`} key={dex.id} href={`/dex/${dex.id}`}>
         <header><span className={`protocol-glyph glyph-${dex.id}`} aria-hidden="true">{dex.mark}</span><strong>{dex.name}</strong><span className="summary-open">↗</span></header>
-        <span className="summary-label">{dex.id === "variational" ? pick("金库正向余额增量（实验）", "Positive treasury balance change (experimental)") : pick("已核验累计回购", "Verified cumulative buyback")}</span>
+        <span className="summary-label">{dex.id === "variational" ? pick("金库正向余额增量（实验）", "Positive treasury balance change (experimental)") : dex.id === "lighter" ? pick("累计回购金额（DefiLlama）", "Cumulative buyback value (DefiLlama)") : pick("已核验累计回购", "Verified cumulative buyback")}</span>
         <div className="summary-number"><strong>{loading && !data ? "…" : formatDecimal(data?.cumulative_buyback)}</strong><small>{data?.unit ?? (dex.id === "aster" ? "USDT" : "USDC")}</small></div>
         <div className="summary-bottom"><div><span>{data?.cumulative_since ?? pick("暂无完整记录", "No complete records")}</span><small className={!data?.cumulative_buyback ? "data-lag" : ""}>{data?.cumulative_buyback ? `${data.cumulative_verified_days} ${pick("个完整日", "complete days")}` : pick("等待可核验数据", "Awaiting verified data")}</small></div><Spark points={data?.series ?? []} /></div>
       </Link>)}

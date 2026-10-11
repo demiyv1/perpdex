@@ -22,14 +22,14 @@ export function ProtocolOverviewCards({ initialData = null }: { initialData?: Ca
         const platform = platforms.find(item => item.id === dex.id);
         const latestVolume = platform?.series.findLast(point => point.volume != null);
         const latestCapture = platform?.series.findLast(point => point.capture != null);
-        const volumeOnly = dex.id === "lighter";
+        const lighterBuybackAvailable = dex.id === "lighter" && platform?.cumulative_buyback != null;
         return <Link key={dex.id} href={`/dex/${dex.id}`} className={styles.card} style={{ "--protocol-accent": dex.color } as CSSProperties}>
           <header><span className={styles.glyph}>{dex.mark}</span><div><strong>{dex.name}</strong><small>{dex.symbol}</small></div><b>{pick("查看", "Open")} ↗</b></header>
           <dl>
             <div><dt>{pick("最新 24H 成交额", "Latest 24H volume")}</dt><dd>{loading && !platform ? "…" : formatDecimal(latestVolume?.volume)} <small>USD</small></dd></div>
-            <div><dt>{dex.id === "variational" ? pick("90D 金库收入参考", "90D treasury-income reference") : pick("90D 已核验回购", "90D verified buyback")}</dt><dd>{formatDecimal(platform?.cumulative_buyback)} <small>{platform?.unit ?? (dex.id === "aster" ? "USDT" : "USDC")}</small></dd></div>
+            <div><dt>{dex.id === "variational" ? pick("90D 金库收入参考", "90D treasury-income reference") : dex.id === "lighter" ? pick("累计实际回购金额", "Cumulative actual buyback value") : pick("90D 已核验回购", "90D verified buyback")}</dt><dd>{formatDecimal(platform?.cumulative_buyback)} <small>{platform?.unit ?? (dex.id === "aster" ? "USDT" : "USDC")}</small></dd></div>
           </dl>
-          <footer><span className={volumeOnly ? styles.partial : styles.live}>{volumeOnly ? pick("成交额可用", "Volume live") : pick("已上线", "Live")}</span><small>{volumeOnly ? pick("公开回购成交 N/A", "Public buyback executions N/A") : latestCapture?.day ?? latestVolume?.day ?? pick("等待首个日快照", "Awaiting daily snapshot")}</small></footer>
+          <footer><span className={dex.id === "lighter" && !lighterBuybackAvailable ? styles.partial : styles.live}>{dex.id === "lighter" && !lighterBuybackAvailable ? pick("等待回购快照", "Awaiting buyback snapshot") : pick("已上线", "Live")}</span><small>{dex.id === "lighter" ? platform?.source_latest_day ?? pick("等待首个日快照", "Awaiting daily snapshot") : latestCapture?.day ?? latestVolume?.day ?? pick("等待首个日快照", "Awaiting daily snapshot")}</small></footer>
         </Link>;
       })}
     </div>

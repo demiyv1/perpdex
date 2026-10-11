@@ -16,7 +16,7 @@ const names: Record<string, string> = {
 const sources: Record<DexId, string> = {
   hyperliquid: "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees",
   aster: "https://docs.asterdex.com/usdaster-token/tokenomics",
-  lighter: "https://docs.lighter.xyz/about-lighter/lit-utility",
+  lighter: "https://defillama.com/protocol/lighter-perps",
   variational: "https://x.com/i/article/2102929439063765192",
 };
 
@@ -25,8 +25,8 @@ function emptyPlatform(id: DexId): CapturePlatform {
   return {
     id,
     token: dex.symbol,
-    unit: id === "aster" ? "USDT" : "USDC",
-    kind: id === "variational" ? "EXPERIMENTAL_TREASURY_INCREASE_100_PERCENT" : id === "lighter" ? "OFFICIAL_BUYBACK_L2_LEDGER" : "OFFICIAL_BUYBACK",
+    unit: id === "aster" ? "USDT" : id === "lighter" ? "USD" : "USDC",
+    kind: id === "variational" ? "EXPERIMENTAL_TREASURY_INCREASE_100_PERCENT" : id === "lighter" ? "PUBLIC_AGGREGATOR_BUYBACK" : "OFFICIAL_BUYBACK",
     source: sources[id],
     series: [],
     available_days: 0,
@@ -47,9 +47,13 @@ function reasonText(platform: CapturePlatform, pick: (zh: string, en: string) =>
     "“金库正向余额增量”是每日 USDC 余额变化的实验参考。Variational 已宣布 TGE 后拟将进入协议金库的收入 100% 用于回购并销毁 VAR，但充值、调拨和其他资金流也会改变余额，因此该指标不是经审计收入或已执行回购。",
     "“Positive treasury balance change” is an experimental reference based on daily USDC balance movements. Variational intends to use 100% of treasury-directed revenue for VAR buy-and-burn after TGE, but deposits, transfers and other flows also change balances, so this is not audited revenue or an executed buyback.",
   );
-  if (platform.kind === "OFFICIAL_BUYBACK_L2_LEDGER" && platform.data_status === "PARTIAL_OBSERVED") return pick(
-    "已接入 Lighter L2 公开成交账本；当前只有部分覆盖日，因此金额仅代表已观测小计，不能当作完整日回购。",
-    "The Lighter public L2 trade ledger is connected, but only partially covered days exist; amounts are observed subtotals, not complete-day buybacks.",
+  if (platform.kind === "PUBLIC_AGGREGATOR_BUYBACK" && platform.data_status === "STALE") return pick(
+    "DefiLlama 最近一次成功汇总已超过 48 小时，页面继续保留上次有效回购数据并标记更新延迟；缺失不会按 0 处理。",
+    "The latest successful DefiLlama aggregate is over 48 hours old. The last valid buyback data is retained and marked delayed; missing data is not treated as zero.",
+  );
+  if (platform.kind === "PUBLIC_AGGREGATOR_BUYBACK" && platform.cumulative_buyback) return pick(
+    "Lighter 回购金额来自 DefiLlama Holders Revenue，表示 Treasury 在市场买回 LIT 的美元金额；它不代表 LIT 已销毁数量。",
+    "Lighter buyback value comes from DefiLlama Holders Revenue and represents USD spent by the treasury buying LIT in the market; it does not measure LIT burned.",
   );
   if (!platform.cumulative_buyback) return pick(
     "等待首个完整 UTC 日的官方回购成交记录。",
@@ -82,11 +86,12 @@ export function ValueCaptureOverview({ platformId, initialData = null }: { platf
         const accent = dex?.color ?? "#9da9bd";
         return <article key={platform.id} style={{ "--capture-accent": accent } as CSSProperties}>
           <span className={styles.platformName}><i>{dex?.mark ?? platform.token.slice(0, 1)}</i>{names[platform.id]} <small>{platform.token}</small></span>
-          <span className={styles.cardLabel}>{platform.id === "variational" ? pick("近 90 日金库正向余额增量（实验）", "Positive treasury balance change in latest 90D (experimental)") : pick("近 90 日本站完整采集的回购买入", "Buyback purchases completely captured in latest 90D")}</span>
+          <span className={styles.cardLabel}>{platform.id === "variational" ? pick("近 90 日金库正向余额增量（实验）", "Positive treasury balance change in latest 90D (experimental)") : platform.id === "lighter" ? pick("累计实际回购金额", "Cumulative actual buyback value") : pick("近 90 日本站完整采集的回购买入", "Buyback purchases completely captured in latest 90D")}</span>
           <strong>{formatDecimal(platform.cumulative_buyback)} <small>{platform.unit}</small></strong>
-          <p>{platform.cumulative_since ? platform.id === "variational" ? `${platform.cumulative_since} → UTC · ${pick("90D 实验口径：每日正向余额增量之和", "90D experimental basis: sum of positive daily balance changes")}` : `${platform.cumulative_since} → UTC · 90D ${pick("窗口", "window")}` : pick("暂无可核验累计值", "No verified cumulative value")}</p>
+          <p>{platform.cumulative_since ? platform.id === "variational" ? `${platform.cumulative_since} → UTC · ${pick("90D 实验口径：每日正向余额增量之和", "90D experimental basis: sum of positive daily balance changes")}` : platform.id === "lighter" ? `${platform.cumulative_since} → ${platform.source_latest_day ?? "—"} UTC · DefiLlama Holders Revenue` : `${platform.cumulative_since} → UTC · 90D ${pick("窗口", "window")}` : pick("暂无可核验累计值", "No verified cumulative value")}</p>
+          {platform.id === "lighter" && <dl className={`${styles.annualizedMetrics} ${styles.lighterWindows}`}><div><dt>{pick("近 24H 回购", "Buybacks 24h")}</dt><dd>{formatDecimal(platform.buyback_24h)} <small>USD</small></dd></div><div><dt>{pick("近 7D 回购", "Buybacks 7d")}</dt><dd>{formatDecimal(platform.buyback_7d)} <small>USD</small></dd></div><div><dt>{pick("近 30D 回购", "Buybacks 30d")}</dt><dd>{formatDecimal(platform.buyback_30d)} <small>USD</small></dd></div></dl>}
           {platform.id === "variational" && <dl className={styles.annualizedMetrics}><div><dt title={pick("最近 7 个完整日的平均正向余额增量 × 365；不是收益率预测。", "Average positive treasury balance change over the latest 7 complete days × 365; not a return forecast.")}>{pick("7D 日均推算年化额", "7D daily-average annualized amount")}</dt><dd>{formatDecimal(platform.annualized_reference_7d)} <small>USDC/{pick("年", "yr")}</small></dd></div><div><dt title={pick("最近 30 个完整日的平均正向余额增量 × 365；不是收益率预测。", "Average positive treasury balance change over the latest 30 complete days × 365; not a return forecast.")}>{pick("30D 日均推算年化额", "30D daily-average annualized amount")}</dt><dd>{formatDecimal(platform.annualized_reference_30d)} <small>USDC/{pick("年", "yr")}</small></dd></div></dl>}
-          <div><span>{platform.cumulative_verified_days} {platform.id === "variational" ? pick("个参考日", "reference days") : pick("个完整回购日", "complete buyback days")}</span><span>{platform.volume_available_days}/90 {pick("个成交额日", "volume days")}</span></div>
+          <div><span>{platform.cumulative_verified_days} {platform.id === "variational" ? pick("个参考日", "reference days") : pick("个已汇总回购日", "aggregated buyback days")}</span><span>{platform.id === "lighter" ? `${pick("更新", "Updated")} ${utcTimestamp(platform.source_updated_at ?? null)}` : `${platform.volume_available_days}/90 ${pick("个成交额日", "volume days")}`}</span></div>
         </article>;
       })}
     </div>
@@ -98,10 +103,10 @@ export function ValueCaptureOverview({ platformId, initialData = null }: { platf
         const latestBuyback = [...platform.series].reverse().find(point => point.capture != null);
         const latestCapturePartial = platform.id === "lighter" && latestBuyback?.coverage !== "COMPLETE";
         return <article className={styles.chartCard} key={platform.id} style={{ "--capture-accent": dex?.color ?? accent } as CSSProperties}>
-          <header><div><span className={styles.eyebrow}>{platform.id === "variational" ? pick("金库正向余额增量 · 实验参考", "Positive treasury balance change · experimental") : platform.id === "lighter" ? pick("官方机制 · L2 成交账本", "Official mechanism · L2 execution ledger") : pick("官方机制 · 成交核验", "Official mechanism · execution verified")}</span><h2>{names[platform.id]}</h2></div><a href={platform.source} target="_blank" rel="noreferrer">{platform.id === "variational" ? pick("官方最新说明", "Latest official statement") : pick("官方口径", "Official method")} ↗</a></header>
+          <header><div><span className={styles.eyebrow}>{platform.id === "variational" ? pick("金库正向余额增量 · 实验参考", "Positive treasury balance change · experimental") : platform.id === "lighter" ? "DEFILLAMA · HOLDERS REVENUE" : pick("官方机制 · 成交核验", "Official mechanism · execution verified")}</span><h2>{names[platform.id]}</h2></div><a href={platform.source} target="_blank" rel="noreferrer">{platform.id === "variational" ? pick("官方最新说明", "Latest official statement") : platform.id === "lighter" ? pick("数据源", "Data source") : pick("官方口径", "Official method")} ↗</a></header>
           <div className={styles.chartMetrics}><div><label>{pick("最新 24H 成交额", "Latest 24H volume")}</label><strong>{formatDecimal(latestVolume?.volume)} <small>USD</small></strong><span>{latestVolume?.day ?? "—"} UTC</span></div><div><label>{platform.id === "variational" ? pick("最新金库正向余额增量（实验）", "Latest positive treasury balance change (experimental)") : pick("最新日回购买入", "Latest daily buyback purchases")}</label><strong>{latestCapturePartial ? `${pick("部分覆盖", "Partial coverage")} · ` : latestBuyback?.estimated ? "≈ " : ""}{formatDecimal(latestBuyback?.capture)} <small>{platform.unit}</small></strong><span>{latestBuyback?.day ?? "—"} UTC{latestCapturePartial ? ` · ${latestBuyback?.coverage}` : ""}</span></div></div>
           <CaptureVolumeTrend points={platform.series} unit={platform.unit} label={names[platform.id]} accent={accent} captureLabel={platform.id === "variational" ? pick("金库正向余额增量（实验参考）", "Positive treasury balance change (experimental reference)") : undefined} />
-          <p className={styles.note}>{reasonText(platform, pick)}</p>
+          <p className={styles.note}>{reasonText(platform, pick)}{platform.id === "lighter" && platform.source_latest_day ? ` ${pick("数据统计截至", "Data through")} ${platform.source_latest_day} UTC。` : ""}</p>
         </article>;
       })}
     </div>

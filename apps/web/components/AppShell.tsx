@@ -56,7 +56,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const bannerText = dexPage ? dex?.id === "variational"
     ? pick("快照按 UTC 日记录，市场数据按页面时间更新。VAR 金库余额不计作实际回购；缺失数据保持空值。", "Snapshots use UTC dates; market timestamps are shown per view. VAR treasury balances are not executed buybacks; missing data stays empty.")
     : dex?.id === "lighter"
-      ? pick("官方成交额按 UTC 日界记录；回购仅统计 L2 公开账本中协议系统账户的 LIT/USDC 已执行买入，覆盖中断时保留部分状态。", "Official volume is recorded at the UTC boundary. Buybacks include only executed LIT/USDC buys by the protocol system account in the public L2 ledger; interrupted coverage remains partial.")
+      ? pick("成交额按 UTC 日界记录；LIT 回购金额来自 DefiLlama Holders Revenue，表示 Treasury 在市场买回 LIT 的美元金额，不代表 LIT 已销毁。采集失败时保留上次有效值。", "Volume is recorded at the UTC boundary. LIT buyback value comes from DefiLlama Holders Revenue and represents USD spent by the treasury buying LIT in the market; it does not measure LIT burned. The last valid value is retained after collection failures.")
       : pick("官方成交额与可核验回购按 UTC 日界记录；页面展示 90 日，数据库采用 92 日循环留存。", "Official volume and verifiable buybacks are recorded at the UTC boundary; the UI shows 90 days and PostgreSQL retains a rolling 92-day window.")
     : buybacksIsCurrent ? pick("逐日保存成交与原始证据 · 覆盖状态以各日期为准 · 不将余额或公告计入回购", "Daily executions and source evidence · check coverage for each date · balances and announcements are not purchases") : overviewIsLive
     ? pick("正在汇总 Swap 市场、长期对照实验与上市事件的生产只读数据 · 样本门槛未满足前不生成平台排名", "Aggregating production read-only Swap market, long-hold study and listing-event data · no venue ranking is produced before sample gates pass")
