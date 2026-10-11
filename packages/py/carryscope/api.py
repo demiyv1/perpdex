@@ -1081,6 +1081,13 @@ def _venue_cost_totals(legs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if "LEGACY_METHODOLOGY" in methodology_statuses
             else "PARTIAL"
         )
+        na_reason = (
+            None
+            if complete
+            else "LEGACY_ENTRY_COST_NOT_COMPARABLE"
+            if methodology_status == "LEGACY_METHODOLOGY"
+            else "LONG_SHORT_PAIR_OR_COST_FIELD_INCOMPLETE"
+        )
         result.append(
             {
                 "venue": venue,
@@ -1088,7 +1095,7 @@ def _venue_cost_totals(legs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "sides": sides,
                 **totals,
                 "completeness": "PASS" if complete else "PARTIAL",
-                "na_reason": None if complete else "LONG_SHORT_PAIR_OR_COST_FIELD_INCOMPLETE",
+                "na_reason": na_reason,
                 "calculation_version": "long-hold-venue-cost-total-v1",
                 "entry_methodology_status": methodology_status,
             }

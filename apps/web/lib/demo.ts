@@ -97,7 +97,7 @@ export const methodology = [
   },
   {
     title: "现金流与成本符号",
-    body: "signed_cashflow_usd > 0 表示模拟账户收取，< 0 表示支付。为方便跨平台比较，cost_usd 使用相反符号：正值是成本，负值是收入或成本抵减。页面卡片、累计曲线、API 和 CSV 均遵循同一规则。",
+    body: "signed_cashflow_usd > 0 表示模拟账户收取，< 0 表示支付；有效融资事件的 cost_usd 使用相反符号。历史旧口径开仓事件中的负 cost_usd 只作为“历史有符号价格偏离”保留在审计明细和 CSV，不解释为开仓返佣或用户实际收益，也不进入当前可比较执行成本与总成本汇总。",
     formula: "cost_usd = −signed_cashflow_usd",
     tags: ["＋ COST = PAY", "− COST = RECEIVE"],
   },
@@ -137,7 +137,7 @@ export const methodology = [
   },
   {
     title: "不可变账本与修正",
-    body: "融资、滑点和手续费保存在 append-only 事件账本中。发现公式或语义错误时不修改旧行，而是创建新版本事件并指向被替代事件。公开汇总、曲线和权益只使用 is_effective=true 的当前事件，CSV 保留全部历史用于复核。",
+    body: "融资、滑点和手续费保存在 append-only 事件账本中。发现公式或语义错误时不修改旧行，而是创建新版本事件并指向被替代事件。公开账本投影只读取 is_effective=true 的当前事件；可比较成本汇总还要求方法状态有效。旧口径事件仍可用于不可变审计与原有模拟账本复核，但不会被缺失值补零后混入当前执行成本比较。CSV 保留全部历史。",
     formula: "replacement.supersedes_event_id → original.event_id",
     tags: ["APPEND ONLY", "SUPERSESSION AWARE", "AUDITABLE"],
   },
@@ -148,7 +148,7 @@ export const methodology = [
   },
   {
     title: "方向执行成本（100K 与长期实验 1M）",
-    body: "Variational 的 100K 模拟页与长期实验共用方向执行成本方法：同一 quotes.updated_at 下以（1K BID + 1K ASK）/ 2 为参考价，Long 使用目标规模 ASK，Short 使用目标规模 BID；单边执行成本 = 固定数量 × 方向价格偏离，BP = 单边执行成本 ÷（固定数量 × 参考价）× 10,000。100K 页面使用 100K RFQ；长期实验使用 1M RFQ 和该实验已确定的固定数量，禁止把 100K 成本乘十。TradeXYZ 使用同一 L2 订单簿的最优 BID/ASK 中点和覆盖固定数量的方向 VWAP，手续费另行计算。缺失、陈旧、交叉报价、目标报价未包围参考中点或深度不足均显示 N/A。旧 Variational 开仓因未保存同快照 1K 报价而保留原记录并标记 LEGACY_METHODOLOGY；证据完整的旧 TradeXYZ 记录通过 append-only supersession 修订。",
+    body: "Variational 的 100K 模拟页与长期实验共用方向执行成本方法：同一 quotes.updated_at 下以（1K BID + 1K ASK）/ 2 为参考价，Long 使用目标规模 ASK，Short 使用目标规模 BID；单边执行成本 = 固定数量 × 方向价格偏离，BP = 单边执行成本 ÷（固定数量 × 参考价）× 10,000。100K 页面使用 100K RFQ；长期实验使用 1M RFQ 和该实验已确定的固定数量，禁止把 100K 成本乘十。TradeXYZ 使用同一 L2 订单簿的最优 BID/ASK 中点和覆盖固定数量的方向 VWAP，手续费另行计算。缺失、陈旧、交叉报价、目标报价未包围参考中点或深度不足均显示 N/A。旧 Variational 开仓因未保存同快照 1K 报价而保留原记录并标记 LEGACY_METHODOLOGY；其主卡片执行成本、BP、开仓总成本及跨平台汇总显示 N/A，原始有符号价格偏离仅在历史审计明细与 CSV 中保留。证据完整的旧 TradeXYZ 记录通过 append-only supersession 修订。",
     tags: ["100K RFQ", "1M RFQ", "DIRECTIONAL COST", "FEE SEPARATE", "LEGACY DISCLOSED"],
   },
   {
@@ -158,7 +158,7 @@ export const methodology = [
   },
   {
     title: "CSV 审计字段",
-    body: "CSV 从 PostgreSQL 权威事件账本确定性生成。supersedes_event_id 指向被替代事件，superseded_by_event_id 标识替代者，is_effective 决定该行是否进入当前汇总；旧行不会从下载记录中删除。",
+    body: "CSV 从 PostgreSQL 权威事件账本确定性生成。supersedes_event_id 指向被替代事件，superseded_by_event_id 标识替代者，is_effective 决定该行是否仍是当前有效账本事件；methodology_status 与 metric_semantics 进一步区分当前可比较执行成本和历史有符号价格偏离。旧行及其原始成本、BP、参考价、开仓价、时间戳和计算版本不会从下载记录中删除。",
     tags: ["UTC", "DECIMAL", "is_effective"],
   },
   {

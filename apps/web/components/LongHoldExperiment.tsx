@@ -17,12 +17,22 @@ type Leg = {
   entry_trading_fee_usd?: string | null; entry_total_cost_usd?: string | null;
   entry_quote_time?: string | null; entry_data_status?: "VALID" | "LEGACY_METHODOLOGY" | "NOT_TESTED";
   entry_calculation_version?: string | null; entry_reference_price_source?: string | null;
+  entry_cost_na_reason?: string | null;
+  legacy_entry_audit?: {
+    event_id: string; event_timestamp_utc: string | null; position_quantity: string | null;
+    reference_price: string | null; execution_price: string | null;
+    signed_price_deviation_usd: string | null; signed_price_deviation_bp: string | null;
+    signed_cashflow_usd: string | null; calculation_version: string;
+    methodology_status: "LEGACY_METHODOLOGY"; metric_semantics: "HISTORICAL_SIGNED_PRICE_DEVIATION";
+    na_reason: "SAME_SNAPSHOT_REFERENCE_QUOTE_UNAVAILABLE";
+  } | null;
   current_funding_rate?: string | null; funding_period?: number | null;
   current_funding_cashflow_direction?: "PAY" | "RECEIVE" | "BALANCED" | "UNKNOWN";
   current_funding_cashflow_usd?: string | null; current_funding_cost_usd?: string | null;
   cumulative_funding_cost_usd: string | null; cumulative_entry_slippage_usd?: string | null;
   cumulative_trading_fee_usd?: string | null; cumulative_execution_cost_usd: string | null;
   total_cost_usd: string | null; simulated_equity_usd?: string | null;
+  total_cost_status?: "VALID" | "PARTIAL"; total_cost_na_reason?: string | null;
   hypothetical_negative_equity?: boolean; evidence_status: string;
 };
 
@@ -57,6 +67,9 @@ type VenueCostTotal = {
   calculation_version: string;
   entry_methodology_status?: "VALID" | "LEGACY_METHODOLOGY" | "PARTIAL";
 };
+
+const LEGACY_ENTRY_TOOLTIP_ZH = "历史旧口径，缺少同快照基准报价，无法按现行方法可靠重算。";
+const LEGACY_ENTRY_TOOLTIP_EN = "Legacy methodology: the same-snapshot reference quote is unavailable, so this entry cannot be reliably restated under the current method.";
 
 export type LongHoldExperimentRecord = {
   id: string; asset: string; variational_market?: string | null; tradexyz_market?: string | null; status: string;
@@ -139,6 +152,11 @@ function CostValue({ value, kind }: { value: string | null | undefined; kind: "e
 
 function EntryCostValue({ leg, field }: { leg: Leg; field: "cost" | "bp" | "fee" | "total" }) {
   const { pick } = useLanguage();
+  const legacyUnavailable = leg.entry_data_status === "LEGACY_METHODOLOGY" && field !== "fee";
+  if (legacyUnavailable) {
+    const tooltip = pick(LEGACY_ENTRY_TOOLTIP_ZH, LEGACY_ENTRY_TOOLTIP_EN);
+    return <span className="cost-value is-na" title={tooltip} aria-label={`N/A · ${tooltip}`}><strong>N/A</strong><small>LEGACY_METHODOLOGY</small></span>;
+  }
   const value = field === "cost"
     ? leg.entry_execution_cost_usd
     : field === "bp"
@@ -147,18 +165,27 @@ function EntryCostValue({ leg, field }: { leg: Leg; field: "cost" | "bp" | "fee"
         ? leg.entry_trading_fee_usd
         : leg.entry_total_cost_usd;
   if (value == null || !Number.isFinite(Number(value))) return <span className="cost-value is-na">N/A</span>;
-  const legacy = leg.entry_data_status === "LEGACY_METHODOLOGY";
   const display = field === "bp" ? `${Number(value).toFixed(2)} BP` : money(value);
-  const label = legacy
-    ? pick("旧口径记录 · 未按新方法重算", "Legacy record · not restated under the new method")
-    : field === "cost"
+  const label = field === "cost"
       ? pick("单边执行成本", "One-way execution cost")
       : field === "bp"
         ? pick("相对参考名义价值", "Versus reference notional")
         : field === "fee"
           ? pick("独立手续费", "Separate trading fee")
           : pick("执行成本 + 手续费", "Execution cost + fee");
-  return <span className={`cost-value ${legacy ? "is-neutral" : Number(value) > 0 ? "is-cost" : "is-neutral"}`}><strong>{display}</strong><small>{label}</small></span>;
+  return <span className={`cost-value ${Number(value) > 0 ? "is-cost" : "is-neutral"}`}><strong>{display}</strong><small>{label}</small></span>;
+}
+
+function LegacyEntryAudit({ leg }: { leg: Leg }) {
+  const { pick } = useLanguage();
+  const audit = leg.legacy_entry_audit;
+  if (!audit) return null;
+  return <details className="legacy-entry-audit"><summary>{pick("历史开仓审计记录", "Historical entry audit record")}</summary><dl>
+    <div><dt>{pick("原始有符号价格偏离", "Original signed price deviation")}</dt><dd>{money(audit.signed_price_deviation_usd)}<small>{audit.signed_price_deviation_bp == null ? "N/A" : `${Number(audit.signed_price_deviation_bp).toFixed(5)} BP`}</small></dd></div>
+    <div><dt>{pick("历史参考价 / 开仓价", "Historical reference / entry price")}</dt><dd>{audit.reference_price ?? "N/A"} / {audit.execution_price ?? "N/A"}</dd></div>
+    <div><dt>{pick("事件时间", "Event time")}</dt><dd>{stamp(audit.event_timestamp_utc)}</dd></div>
+    <div><dt>{pick("计算版本", "Calculation version")}</dt><dd>{audit.calculation_version}<small>{audit.metric_semantics}</small></dd></div>
+  </dl><p>{pick("该数值仅为不可变历史账本中的有符号价格偏离，不代表开仓返佣、用户实际收益或零执行成本。", "This value is only a signed price deviation in the immutable historical ledger. It is not an entry rebate, realized user income, or zero execution cost.")}</p></details>;
 }
 
 
@@ -202,7 +229,8 @@ function PairCostSummary({ totals }: { totals: VenueCostTotal[] }) {
   const { pick } = useLanguage();
   if (totals.length === 0) return null;
   return <section className="pair-cost-summary"><header><div><small>LONG + SHORT · VENUE NET</small><strong>{pick("平台多空合计", "Venue long + short total")}</strong></div><span>{pick("由后端按 Decimal 汇总同平台 Long + Short；任一腿或成本字段缺失时不以零补齐。", "Server-side Decimal aggregation of venue Long + Short; missing legs or cost fields are never replaced with zero.")}</span></header><div>{totals.map((total) => {
-    return <article key={total.venue}><h3>{total.venue}</h3><dl><div><dt>{pick("多空单边执行成本合计", "Long + short one-way execution cost")}</dt><dd><CostValue value={total.cumulative_entry_slippage_usd} kind="execution" /></dd></div><div><dt>{pick("手续费合计", "Total trading fees")}</dt><dd><CostValue value={total.cumulative_trading_fee_usd} kind="fee" /></dd></div><div><dt>{pick("融资净成本", "Net financing cost")}</dt><dd><CostValue value={total.cumulative_funding_cost_usd} kind="funding" /></dd></div><div><dt>{pick("累计净成本", "Cumulative net cost")}</dt><dd><CostValue value={total.total_cost_usd} kind="total" /></dd></div></dl><small>{total.completeness} · {total.entry_methodology_status ?? "PARTIAL"} · {total.calculation_version}</small></article>;
+    const legacy = total.na_reason === "LEGACY_ENTRY_COST_NOT_COMPARABLE";
+    return <article key={total.venue}><h3>{total.venue}</h3><dl><div><dt>{pick("多空单边执行成本合计", "Long + short one-way execution cost")}</dt><dd><CostValue value={total.cumulative_entry_slippage_usd} kind="execution" /></dd></div><div><dt>{pick("手续费合计", "Total trading fees")}</dt><dd><CostValue value={total.cumulative_trading_fee_usd} kind="fee" /></dd></div><div><dt>{pick("融资净成本", "Net financing cost")}</dt><dd><CostValue value={total.cumulative_funding_cost_usd} kind="funding" /></dd></div><div><dt>{pick("累计净成本", "Cumulative net cost")}</dt><dd><CostValue value={total.total_cost_usd} kind="total" /></dd></div></dl><small title={legacy ? pick(LEGACY_ENTRY_TOOLTIP_ZH, LEGACY_ENTRY_TOOLTIP_EN) : undefined}>{total.completeness} · {total.entry_methodology_status ?? "PARTIAL"} · {total.na_reason ?? total.calculation_version}</small></article>;
   })}</div></section>;
 }
 
@@ -429,9 +457,9 @@ export function LongHoldExperiment({
         <div><dt>{pick("数据状态 / 计算版本", "Data status / calculation version")}</dt><dd><StatusBadge tone={leg.entry_data_status === "VALID" ? "good" : "warning"}>{leg.entry_data_status ?? "NOT_TESTED"}</StatusBadge><small className="funding-last-event">{leg.entry_calculation_version ?? "N/A"}</small></dd></div>
         <div><dt>{pick("最近融资事件 / 周期", "Latest financing event / interval")}</dt><dd>{leg.current_funding_cashflow_direction ?? "UNKNOWN"} · {leg.current_funding_rate ?? "N/A"} / {leg.funding_period ? `${leg.funding_period}s` : "N/A"}<small className="funding-last-event">{pick("本期净现金流", "Event net cashflow")} {money(leg.current_funding_cashflow_usd)} · {pick("成本口径", "cost basis")} {money(leg.current_funding_cost_usd)}</small></dd></div>
         <div><dt title={pick("正数表示累计支付，负数表示累计收取。", "Positive means cumulative payments; negative means cumulative receipts.")}>{pick("累计融资净成本", "Cumulative net financing cost")}</dt><dd><CostValue value={leg.cumulative_funding_cost_usd} kind="funding" /></dd></div>
-        <div><dt title={pick("开仓总成本加融资净成本；正数为净支付，负数为净收入。", "Total entry cost plus net financing cost; positive is net paid and negative is net received.")}>{pick("累计总净成本", "Cumulative total net cost")}</dt><dd><CostValue value={leg.total_cost_usd} kind="total" /></dd></div>
+        <div><dt title={leg.total_cost_status === "PARTIAL" ? pick(LEGACY_ENTRY_TOOLTIP_ZH, LEGACY_ENTRY_TOOLTIP_EN) : pick("开仓总成本加融资净成本；正数为净支付，负数为净收入。", "Total entry cost plus net financing cost; positive is net paid and negative is net received.")}>{pick("累计总净成本", "Cumulative total net cost")}</dt><dd><CostValue value={leg.total_cost_usd} kind="total" /></dd></div>
         <div><dt>{pick("模拟权益", "Simulated equity")}</dt><dd>{money(leg.simulated_equity_usd)}</dd></div>
-      </dl>{leg.hypothetical_negative_equity && <p className="negative-equity">COUNTERFACTUAL_NEGATIVE_EQUITY</p>}<footer>{leg.venue === "Variational" ? "OBSERVED_INDICATIVE" : "L2 SIMULATED FILL"} · {leg.evidence_status} · {leg.entry_data_status ?? "NOT_TESTED"}</footer></article>)}</div>
+      </dl><LegacyEntryAudit leg={leg} />{leg.hypothetical_negative_equity && <p className="negative-equity">COUNTERFACTUAL_NEGATIVE_EQUITY</p>}<footer>{leg.venue === "Variational" ? "OBSERVED_INDICATIVE" : "L2 SIMULATED FILL"} · {leg.evidence_status} · {leg.entry_data_status ?? "NOT_TESTED"}</footer></article>)}</div>
       <p>{pick("历史曲线按当前有效账本重算；后补或修订事件会更新历史成本，原始估值快照保留供审计。", "History is restated from the current effective ledger. Backfills and corrections update historical costs; recorded valuations remain available for audit.")}</p>
       {(experiment.series?.length ?? 0) > 0 ? <CostSeries points={experiment.series ?? []} /> : <div className="experiment-chart-placeholder"><strong>{pick("融资 / 资金费率长期对比曲线", "Long-run financing / funding cost chart")}</strong><span>{isPrestart ? pick("当前只保存启动条件和源数据证据，不创建虚构历史。", "Only entry conditions and source evidence are stored at this stage; no fabricated history is created.") : pick("等待小时估值和重叠完整日样本形成曲线。", "Waiting for hourly valuations and overlapping complete-day samples.")}</span></div>}
     </>}

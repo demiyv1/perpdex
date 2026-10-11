@@ -634,6 +634,10 @@ CSV_FIELDS = [
     "superseded_by_event_id",
     "is_effective",
     "evidence_status",
+    "execution_price",
+    "cost_bp",
+    "methodology_status",
+    "metric_semantics",
 ]
 
 CSV_TEXT_FIELDS = {
@@ -650,6 +654,8 @@ CSV_TEXT_FIELDS = {
     "superseded_by_event_id",
     "is_effective",
     "evidence_status",
+    "methodology_status",
+    "metric_semantics",
 }
 
 

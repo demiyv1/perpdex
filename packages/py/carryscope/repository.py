@@ -84,6 +84,61 @@ def _effective_cost_events(
     return [event for event in events if event.id not in superseded_ids]
 
 
+def _entry_methodology_status(event: SimulationCostEvent | None) -> str:
+    if event is None:
+        return "NOT_TESTED"
+    if event.calculation_version == LONG_HOLD_ENTRY_COST_CALCULATION_VERSION:
+        return "VALID"
+    return "LEGACY_METHODOLOGY"
+
+
+def _entry_cost_bp(
+    event: SimulationCostEvent | None,
+    position_quantity: Decimal | None,
+    reference_price: Decimal | None,
+) -> Decimal | None:
+    if event is None:
+        return None
+    raw_bp = (event.evidence or {}).get("execution_cost_bp")
+    try:
+        parsed = Decimal(str(raw_bp)) if raw_bp is not None else None
+    except (ArithmeticError, ValueError):
+        parsed = None
+    if parsed is not None:
+        return parsed
+    reference_notional = (
+        position_quantity * reference_price
+        if position_quantity is not None and reference_price is not None
+        else None
+    )
+    if reference_notional is None or reference_notional <= 0 or event.cost_usd is None:
+        return None
+    return event.cost_usd / reference_notional * Decimal("10000")
+
+
+def _legacy_entry_audit(
+    event: SimulationCostEvent | None,
+    leg: CohortLeg,
+    cost_bp: Decimal | None,
+) -> dict[str, Any] | None:
+    if _entry_methodology_status(event) != "LEGACY_METHODOLOGY" or event is None:
+        return None
+    return {
+        "event_id": event.id,
+        "event_timestamp_utc": _scalar(event.event_timestamp),
+        "position_quantity": _scalar(event.position_quantity or leg.position_quantity),
+        "reference_price": _scalar(event.reference_price or leg.entry_reference_price),
+        "execution_price": _scalar(leg.entry_vwap),
+        "signed_price_deviation_usd": _scalar(event.cost_usd),
+        "signed_price_deviation_bp": _scalar(cost_bp),
+        "signed_cashflow_usd": _scalar(event.signed_cashflow_usd),
+        "calculation_version": event.calculation_version,
+        "methodology_status": "LEGACY_METHODOLOGY",
+        "metric_semantics": "HISTORICAL_SIGNED_PRICE_DEVIATION",
+        "na_reason": "SAME_SNAPSHOT_REFERENCE_QUOTE_UNAVAILABLE",
+    }
+
+
 def _latest_readiness_snapshots(session: Session) -> list[ExperimentReadinessSnapshot]:
     """Read one latest readiness row per asset without loading the append-only history."""
     latest_times = (
@@ -1215,25 +1270,50 @@ class DatabaseRepository:
                     )
                 )
                 effective_events = _effective_cost_events(events)
-                funding = sum(
-                    (event.cost_usd or Decimal("0"))
-                    for event in effective_events
-                    if event.event_type == "FUNDING_PAYMENT"
+                effective_entry = next(
+                    (
+                        event
+                        for event in sorted(
+                            effective_events,
+                            key=lambda item: item.created_at,
+                            reverse=True,
+                        )
+                        if event.event_type == "ENTRY_SLIPPAGE"
+                    ),
+                    None,
                 )
-                entry_slippage = sum(
-                    (event.cost_usd or Decimal("0"))
-                    for event in effective_events
-                    if event.event_type == "ENTRY_SLIPPAGE"
+                entry_methodology_status = _entry_methodology_status(effective_entry)
+                funding = sum(
+                    (
+                        event.cost_usd or Decimal("0")
+                        for event in effective_events
+                        if event.event_type == "FUNDING_PAYMENT"
+                    ),
+                    Decimal("0"),
+                )
+                recorded_entry_slippage = sum(
+                    (
+                        event.cost_usd or Decimal("0")
+                        for event in effective_events
+                        if event.event_type == "ENTRY_SLIPPAGE"
+                    ),
+                    Decimal("0"),
                 )
                 trading_fees = sum(
-                    (event.cost_usd or Decimal("0"))
-                    for event in effective_events
-                    if event.event_type == "TRADING_FEE"
+                    (
+                        event.cost_usd or Decimal("0")
+                        for event in effective_events
+                        if event.event_type == "TRADING_FEE"
+                    ),
+                    Decimal("0"),
                 )
-                execution = sum(
-                    (event.cost_usd or Decimal("0"))
-                    for event in effective_events
-                    if event.event_type in {"ENTRY_SLIPPAGE", "TRADING_FEE"}
+                comparable_entry_slippage: Decimal | None = (
+                    recorded_entry_slippage if entry_methodology_status == "VALID" else None
+                )
+                comparable_execution: Decimal | None = (
+                    comparable_entry_slippage + trading_fees
+                    if comparable_entry_slippage is not None
+                    else None
                 )
                 latest_state = session.scalar(
                     select(CohortDailyState)
@@ -1252,31 +1332,10 @@ class DatabaseRepository:
                     ),
                     None,
                 )
-                effective_entry = next(
-                    (
-                        event
-                        for event in sorted(
-                            effective_events,
-                            key=lambda item: item.created_at,
-                            reverse=True,
-                        )
-                        if event.event_type == "ENTRY_SLIPPAGE"
-                    ),
-                    None,
-                )
                 entry_evidence = session.scalar(
                     select(ExecutionEvidence)
                     .where(ExecutionEvidence.leg_id == leg.id)
                     .order_by(ExecutionEvidence.source_timestamp.desc())
-                )
-                entry_methodology_status = (
-                    "VALID"
-                    if effective_entry
-                    and effective_entry.calculation_version
-                    == LONG_HOLD_ENTRY_COST_CALCULATION_VERSION
-                    else "LEGACY_METHODOLOGY"
-                    if effective_entry
-                    else "NOT_TESTED"
                 )
                 entry_reference = (
                     effective_entry.reference_price
@@ -1298,24 +1357,16 @@ class DatabaseRepository:
                         else None
                     )
                 )
-                entry_cost_bp = None
-                if effective_entry is not None:
-                    raw_bp = effective_entry.evidence.get("execution_cost_bp")
-                    try:
-                        entry_cost_bp = Decimal(str(raw_bp)) if raw_bp is not None else None
-                    except (ArithmeticError, ValueError):
-                        entry_cost_bp = None
-                    if (
-                        entry_cost_bp is None
-                        and entry_reference_notional is not None
-                        and entry_reference_notional > 0
-                        and effective_entry.cost_usd is not None
-                    ):
-                        entry_cost_bp = (
-                            effective_entry.cost_usd
-                            / entry_reference_notional
-                            * Decimal("10000")
-                        )
+                recorded_entry_cost_bp = _entry_cost_bp(
+                    effective_entry,
+                    leg.position_quantity,
+                    entry_reference,
+                )
+                legacy_entry_audit = _legacy_entry_audit(
+                    effective_entry,
+                    leg,
+                    recorded_entry_cost_bp,
+                )
                 latest_cashflow = latest_funding.signed_cashflow_usd if latest_funding else None
                 latest_direction = (
                     "RECEIVE"
@@ -1348,13 +1399,17 @@ class DatabaseRepository:
                         "entry_cost_reference_price": _scalar(entry_reference),
                         "entry_reference_notional_usd": _scalar(entry_reference_notional),
                         "entry_execution_cost_usd": _scalar(
-                            effective_entry.cost_usd if effective_entry else None
+                            effective_entry.cost_usd
+                            if effective_entry and entry_methodology_status == "VALID"
+                            else None
                         ),
-                        "entry_execution_cost_bp": _scalar(entry_cost_bp),
+                        "entry_execution_cost_bp": _scalar(
+                            recorded_entry_cost_bp if entry_methodology_status == "VALID" else None
+                        ),
                         "entry_trading_fee_usd": _scalar(trading_fees),
                         "entry_total_cost_usd": _scalar(
                             (effective_entry.cost_usd or Decimal("0")) + trading_fees
-                            if effective_entry
+                            if effective_entry and entry_methodology_status == "VALID"
                             else None
                         ),
                         "entry_quote_time": _scalar(
@@ -1369,11 +1424,29 @@ class DatabaseRepository:
                             if effective_entry
                             else None
                         ),
+                        "entry_cost_na_reason": (
+                            "SAME_SNAPSHOT_REFERENCE_QUOTE_UNAVAILABLE"
+                            if entry_methodology_status == "LEGACY_METHODOLOGY"
+                            else None
+                        ),
+                        "legacy_entry_audit": legacy_entry_audit,
                         "cumulative_funding_cost_usd": _scalar(funding),
-                        "cumulative_entry_slippage_usd": _scalar(entry_slippage),
+                        "cumulative_entry_slippage_usd": _scalar(comparable_entry_slippage),
                         "cumulative_trading_fee_usd": _scalar(trading_fees),
-                        "cumulative_execution_cost_usd": _scalar(execution),
-                        "total_cost_usd": _scalar(funding + execution),
+                        "cumulative_execution_cost_usd": _scalar(comparable_execution),
+                        "total_cost_usd": _scalar(
+                            funding + comparable_execution
+                            if comparable_execution is not None
+                            else None
+                        ),
+                        "total_cost_status": (
+                            "VALID" if comparable_execution is not None else "PARTIAL"
+                        ),
+                        "total_cost_na_reason": (
+                            None
+                            if comparable_execution is not None
+                            else "LEGACY_ENTRY_COST_NOT_COMPARABLE"
+                        ),
                         "current_funding_rate": _scalar(latest_funding.raw_rate)
                         if latest_funding
                         else None,
@@ -1426,7 +1499,19 @@ class DatabaseRepository:
                 event for event in events_by_leg.get(row.leg_id, [])
                 if event.event_timestamp <= row.state_date
             ]
-            cost = sum((event.cost_usd or Decimal("0") for event in effective), Decimal("0"))
+            has_legacy_entry = any(
+                event.event_type == "ENTRY_SLIPPAGE"
+                and _entry_methodology_status(event) == "LEGACY_METHODOLOGY"
+                for event in effective
+            )
+            comparable_cost: Decimal | None = (
+                None
+                if has_legacy_entry
+                else sum(
+                    (event.cost_usd or Decimal("0") for event in effective),
+                    Decimal("0"),
+                )
+            )
             cashflow = sum(
                 (event.signed_cashflow_usd or Decimal("0") for event in effective), Decimal("0")
             )
@@ -1447,7 +1532,11 @@ class DatabaseRepository:
                     "leg_id": row.leg_id,
                     "timestamp": _scalar(row.state_date),
                     **row.values,
-                    "cumulative_cost_usd": _scalar(cost),
+                    "cumulative_cost_usd": _scalar(comparable_cost),
+                    "cumulative_cost_status": "PARTIAL" if has_legacy_entry else "VALID",
+                    "cumulative_cost_na_reason": (
+                        "LEGACY_ENTRY_COST_NOT_COMPARABLE" if has_legacy_entry else None
+                    ),
                     "cumulative_cashflow_usd": _scalar(cashflow),
                     "cumulative_funding_cost_usd": _scalar(funding_cost),
                     "simulated_equity_usd": _scalar(equity),
@@ -1462,9 +1551,10 @@ class DatabaseRepository:
 
     def long_hold_cost_events(self, experiment_id: str) -> list[dict[str, Any]]:
         with Session(self.engine) as session:
-            leg_ids = list(
-                session.scalars(select(CohortLeg.id).where(CohortLeg.cohort_id == experiment_id))
+            legs = list(
+                session.scalars(select(CohortLeg).where(CohortLeg.cohort_id == experiment_id))
             )
+            leg_ids = [leg.id for leg in legs]
             if not leg_ids:
                 return []
             rows = list(
@@ -1474,37 +1564,65 @@ class DatabaseRepository:
                     .order_by(SimulationCostEvent.event_timestamp, SimulationCostEvent.id)
                 )
             )
+        legs_by_id = {leg.id: leg for leg in legs}
         superseded_by = {
             row.supersedes_event_id: row.id for row in rows if row.supersedes_event_id is not None
         }
-        return [
-            {
-                "event_id": row.id,
-                "experiment_id": experiment_id,
-                "leg_id": row.leg_id,
-                "venue": row.venue,
-                "side": row.side,
-                "event_type": row.event_type,
-                "source_event_identity": row.source_event_identity,
-                "event_timestamp_utc": _scalar(row.event_timestamp),
-                "period_start_utc": _scalar(row.period_start),
-                "period_end_utc": _scalar(row.period_end),
-                "raw_rate": _scalar(row.raw_rate),
-                "period_seconds": row.period_seconds,
-                "position_quantity": _scalar(row.position_quantity),
-                "reference_price": _scalar(row.reference_price),
-                "notional_usd": _scalar(row.notional_usd),
-                "signed_cashflow_usd": _scalar(row.signed_cashflow_usd),
-                "cost_usd": _scalar(row.cost_usd),
-                "calculation_version": row.calculation_version,
-                "raw_response_id": row.raw_response_id,
-                "supersedes_event_id": row.supersedes_event_id,
-                "superseded_by_event_id": superseded_by.get(row.id),
-                "is_effective": row.id not in superseded_by,
-                "evidence_status": row.evidence.get("status", "NOT_TESTED"),
-            }
-            for row in rows
-        ]
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            leg = legs_by_id[row.leg_id]
+            methodology_status = (
+                _entry_methodology_status(row)
+                if row.event_type == "ENTRY_SLIPPAGE"
+                else "NOT_APPLICABLE"
+            )
+            cost_bp = (
+                _entry_cost_bp(
+                    row, row.position_quantity or leg.position_quantity, row.reference_price
+                )
+                if row.event_type == "ENTRY_SLIPPAGE"
+                else None
+            )
+            result.append(
+                {
+                    "event_id": row.id,
+                    "experiment_id": experiment_id,
+                    "leg_id": row.leg_id,
+                    "venue": row.venue,
+                    "side": row.side,
+                    "event_type": row.event_type,
+                    "source_event_identity": row.source_event_identity,
+                    "event_timestamp_utc": _scalar(row.event_timestamp),
+                    "period_start_utc": _scalar(row.period_start),
+                    "period_end_utc": _scalar(row.period_end),
+                    "raw_rate": _scalar(row.raw_rate),
+                    "period_seconds": row.period_seconds,
+                    "position_quantity": _scalar(row.position_quantity),
+                    "reference_price": _scalar(row.reference_price),
+                    "notional_usd": _scalar(row.notional_usd),
+                    "signed_cashflow_usd": _scalar(row.signed_cashflow_usd),
+                    "cost_usd": _scalar(row.cost_usd),
+                    "calculation_version": row.calculation_version,
+                    "raw_response_id": row.raw_response_id,
+                    "supersedes_event_id": row.supersedes_event_id,
+                    "superseded_by_event_id": superseded_by.get(row.id),
+                    "is_effective": row.id not in superseded_by,
+                    "evidence_status": row.evidence.get("status", "NOT_TESTED"),
+                    "execution_price": _scalar(leg.entry_vwap)
+                    if row.event_type == "ENTRY_SLIPPAGE"
+                    else None,
+                    "cost_bp": _scalar(cost_bp),
+                    "methodology_status": methodology_status,
+                    "metric_semantics": (
+                        "HISTORICAL_SIGNED_PRICE_DEVIATION"
+                        if methodology_status == "LEGACY_METHODOLOGY"
+                        else "DIRECTIONAL_ENTRY_EXECUTION_COST"
+                        if methodology_status == "VALID"
+                        else None
+                    ),
+                }
+            )
+        return result
 
     def long_hold_health(self) -> dict[str, Any]:
         with Session(self.engine) as session:
