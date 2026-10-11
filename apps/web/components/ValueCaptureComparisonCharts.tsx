@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { matchBuybackChartEvents } from "@/lib/buyback-chart-events";
 import type { CapturePlatform, VariationalBusinessData } from "@/lib/dex";
 import { chartPointerIndex, DailyChartTooltip } from "./DailyChartTooltip";
 import { useLanguage } from "./Language";
@@ -57,6 +58,8 @@ export function PerBillionComparisonTrend({ platforms }: { platforms: CapturePla
   const { locale, pick } = useLanguage();
   const { ref, width } = useChartWidth();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const selectedIndex = useRef<number | null>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const days = Array.from(new Set(platforms.flatMap(platform => platform.series.map(point => point.day)))).sort();
   const rows = platforms.map(platform => ({
     id: platform.id,
@@ -79,6 +82,31 @@ export function PerBillionComparisonTrend({ platforms }: { platforms: CapturePla
   const height = 300, left = 58, right = width - 20, top = 22, bottom = height - 38;
   const x = (index: number) => left + index * ((right - left) / Math.max(1, days.length - 1));
   const y = (value: number) => bottom - (value - minValue) / span * (bottom - top);
+  const eventsByIndex = days.map((day) => {
+    const eventIds = new Set<string>();
+    return rows.flatMap((row) => matchBuybackChartEvents(row.id, day)).filter((event) => {
+      if (eventIds.has(event.id)) return false;
+      eventIds.add(event.id);
+      return true;
+    });
+  });
+  const eventMarkers = chartRows.flatMap((row) => row.values.flatMap((value, index) => {
+    if (value == null) return [];
+    const events = matchBuybackChartEvents(row.id, days[index]);
+    if (!events.length) return [];
+    return [{ protocol: row.id, index, value, events }];
+  }));
+  const cancelHide = () => {
+    if (hideTimer.current != null) clearTimeout(hideTimer.current);
+    hideTimer.current = null;
+  };
+  const deferHide = () => {
+    cancelHide();
+    hideTimer.current = setTimeout(() => setActiveIndex(selectedIndex.current), 500);
+  };
+  useEffect(() => () => {
+    if (hideTimer.current != null) clearTimeout(hideTimer.current);
+  }, []);
   return <div ref={ref} className="value-comparison-chart">
     <div className="value-comparison-legend">{chartRows.map(row => <span key={row.id}><i style={{ background: colors[row.id] }} />{row.name} · {row.unit}</span>)}</div>
     <div className="daily-chart-stage">
@@ -88,11 +116,19 @@ export function PerBillionComparisonTrend({ platforms }: { platforms: CapturePla
       role="img"
       tabIndex={days.length ? 0 : -1}
       aria-label={pick("各平台每 10 亿美元成交额产生的回购或参考价值；悬停或使用左右方向键查看当日数据", "Buyback or reference value per USD 1B traded across protocols; hover or use the arrow keys to inspect daily data")}
-      onPointerMove={(event) => setActiveIndex(chartPointerIndex(event, width, left, right, days.length))}
-      onPointerLeave={() => setActiveIndex(null)}
-      onPointerDown={(event) => setActiveIndex(chartPointerIndex(event, width, left, right, days.length))}
+      onPointerMove={(event) => { cancelHide(); setActiveIndex(chartPointerIndex(event, width, left, right, days.length)); }}
+      onPointerLeave={deferHide}
+      onPointerDown={(event) => {
+        const index = chartPointerIndex(event, width, left, right, days.length);
+        setActiveIndex(index);
+        if (event.pointerType !== "mouse") selectedIndex.current = index;
+      }}
       onFocus={() => setActiveIndex((current) => current ?? Math.max(0, days.length - 1))}
-      onBlur={() => setActiveIndex(null)}
+      onBlur={(event) => {
+        const nextTarget = event.relatedTarget;
+        if (nextTarget instanceof Node && event.currentTarget.parentElement?.contains(nextTarget)) return;
+        setActiveIndex(selectedIndex.current);
+      }}
       onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
@@ -107,6 +143,32 @@ export function PerBillionComparisonTrend({ platforms }: { platforms: CapturePla
       {chartRows.map(row => <path key={row.id} d={path(row.values, x, y)} fill="none" stroke={colors[row.id]} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />)}
       {activeIndex != null && <line className="chart-active-guide" x1={x(activeIndex)} x2={x(activeIndex)} y1={top} y2={bottom} stroke="#aeb9ca" strokeDasharray="3 4" />}
       {chartRows.flatMap(row => row.values.map((value, index) => value == null ? null : <circle key={`${row.id}-${days[index]}`} cx={x(index)} cy={y(value)} r={activeIndex === index ? "4" : "2.2"} fill={colors[row.id]} stroke={activeIndex === index ? "#eef3ff" : "none"} strokeWidth="1.5" />))}
+      {eventMarkers.map((marker) => {
+        const markerY = Math.max(top + 9, y(marker.value) - 13);
+        const label = marker.events.map((event) => locale === "zh" ? event.titleZh : event.titleEn).join("；");
+        return <g
+          key={`${marker.protocol}-${days[marker.index]}`}
+          className="buyback-event-marker"
+          role="button"
+          tabIndex={0}
+          aria-label={pick(`${marker.protocol} ${days[marker.index]}：${label}`, `${marker.protocol} ${days[marker.index]}: ${label}`)}
+          aria-haspopup="dialog"
+          onPointerEnter={() => { cancelHide(); setActiveIndex(marker.index); }}
+          onPointerLeave={deferHide}
+          onFocus={() => { cancelHide(); setActiveIndex(marker.index); selectedIndex.current = marker.index; }}
+          onBlur={deferHide}
+          onClick={(event) => { event.stopPropagation(); setActiveIndex(marker.index); selectedIndex.current = marker.index; }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            setActiveIndex(marker.index);
+            selectedIndex.current = marker.index;
+          }}
+        >
+          <circle cx={x(marker.index)} cy={markerY} r="7" />
+          <text x={x(marker.index)} y={markerY + 3.2} textAnchor="middle">i</text>
+        </g>;
+      })}
       {indexes(days.length).map(index => <text key={index} x={x(index)} y={height - 9} textAnchor="middle" fill="#8f99aa" fontSize="10">{days[index]?.slice(5)}</text>)}
       {!values.length && <text x={width / 2} y={height / 2} textAnchor="middle" fill="#8f99aa" fontSize="13">{pick("等待同日成交额与价值捕获数据", "Awaiting aligned daily volume and value-capture data")}</text>}
     </svg>
@@ -115,6 +177,9 @@ export function PerBillionComparisonTrend({ platforms }: { platforms: CapturePla
       index={activeIndex}
       count={days.length}
       rows={rows.map(row => ({ label: row.name, value: row.rawValues[activeIndex], unit: `${row.unit} / 1B USD`, color: colors[row.id], estimated: row.estimated[activeIndex] }))}
+      events={eventsByIndex[activeIndex]}
+      onPointerEnter={cancelHide}
+      onPointerLeave={deferHide}
     />}
     </div>
   </div>;
