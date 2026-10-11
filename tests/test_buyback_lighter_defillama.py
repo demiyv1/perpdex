@@ -79,6 +79,13 @@ def test_normalization_rejects_unhealthy_or_invalid_payloads(change, match) -> N
         normalize_payload(document, now=NOW)
 
 
+def test_normalization_rejects_missing_chart_amount_instead_of_writing_zero() -> None:
+    document = payload()
+    document["totalDataChart"] = [[1_791_590_400, None]]
+    with pytest.raises(ValueError, match="missing totalDataChart amount"):
+        normalize_payload(document, now=NOW)
+
+
 def test_daily_collection_retries_once_and_persists_compact_snapshot(tmp_path) -> None:
     config = settings(tmp_path)
     calls = 0

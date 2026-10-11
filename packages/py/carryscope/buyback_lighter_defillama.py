@@ -90,10 +90,13 @@ def normalize_payload(payload: object, *, now: datetime | None = None) -> dict[s
         if previous_timestamp is not None and timestamp <= previous_timestamp:
             raise ValueError("totalDataChart dates are not strictly increasing")
         previous_timestamp = timestamp
+        amount = _amount(point[1], "totalDataChart amount")
+        if amount is None:
+            raise ValueError("missing totalDataChart amount")
         normalized_chart.append(
             {
                 "day": datetime.fromtimestamp(timestamp, UTC).date().isoformat(),
-                "amount_usd": _amount(point[1], "totalDataChart amount") or "0",
+                "amount_usd": amount,
             }
         )
 
