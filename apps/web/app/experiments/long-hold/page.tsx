@@ -2,6 +2,7 @@ import { LongHoldExperiment } from "@/components/LongHoldExperiment";
 import { PageHeading, Panel } from "@/components/UI";
 import { bi } from "@/lib/i18n";
 import { breadcrumbSchema, localizedMetadata, requestLocale } from "@/lib/seo";
+import { prefetchLongHold } from "@/lib/page-prefetch";
 
 export function generateMetadata() {
   return localizedMetadata({
@@ -13,11 +14,18 @@ export function generateMetadata() {
   });
 }
 
-export default async function LongHoldPage() {
+export default async function LongHoldPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ asset?: string | string[] }>;
+}) {
   const locale = await requestLocale();
+  const rawAsset = (await searchParams).asset;
+  const requestedAsset = typeof rawAsset === "string" ? rawAsset : null;
+  const initial = await prefetchLongHold(requestedAsset);
   const breadcrumbs = breadcrumbSchema([
     { name: locale === "zh" ? "协议总览" : "Overview", path: "/" },
     { name: locale === "zh" ? "长期持有成本实验" : "Long-Hold Cost Study", path: "/experiments/long-hold" },
   ], locale);
-  return <><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }} /><PageHeading kicker="SWAP–PERP LONG-HOLD COST STUDY" title={bi("Swap vs Perp 长期持有成本对照实验", "Swap vs Perp Long-Hold Cost Study")} description={bi("对比 Variational Swap 与 TradeXYZ 永续合约在 Long / Short 双向长期持有下的融资成本、执行成本与稳定性；所有结果均为模拟研究。", "Compare financing costs, execution costs and stability for long-running Long / Short positions in Variational Swaps and TradeXYZ perpetuals. All results are simulated research.")} /><Panel title={bi("1M 双平台长期对照持仓", "$1M Cross-Venue Long-Hold Positions")} sub={bi("四腿原子开仓 · 固定数量 · 反事实续记（不执行真实清算） · 事件账本可下载", "Atomic four-leg entry · fixed quantity · counterfactual accounting with no simulated liquidation · downloadable event ledger")}><LongHoldExperiment /></Panel></>;
+  return <><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbs) }} /><PageHeading kicker="SWAP–PERP LONG-HOLD COST STUDY" title={bi("Swap vs Perp 长期持有成本对照实验", "Swap vs Perp Long-Hold Cost Study")} description={bi("对比 Variational Swap 与 TradeXYZ 永续合约在 Long / Short 双向长期持有下的融资成本、执行成本与稳定性；所有结果均为模拟研究。", "Compare financing costs, execution costs and stability for long-running Long / Short positions in Variational Swaps and TradeXYZ perpetuals. All results are simulated research.")} /><Panel title={bi("1M 双平台长期对照持仓", "$1M Cross-Venue Long-Hold Positions")} sub={bi("实验概览 → 实验目录 → 已选择实验详情 · 四腿固定数量 · 事件账本可下载", "Study overview → directory → selected study detail · fixed four-leg quantity · downloadable event ledger")}><LongHoldExperiment initialExperiments={initial.experiments} initialDetail={initial.detail} initialSelected={initial.selected} initialError={initial.error} /></Panel></>;
 }

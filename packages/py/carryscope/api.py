@@ -22,6 +22,7 @@ from .formulas import netting_metrics
 from .long_hold import EXPERIMENT_VERSION, TRADE_XYZ_MAPPINGS, cost_events_csv
 from .market_data import (
     INDICATIVE_EXECUTION_CALCULATION_VERSION,
+    LONG_HOLD_ENTRY_COST_CALCULATION_VERSION,
     assets_from_snapshot,
     indicative_execution_metrics_100k,
     indicative_execution_na_reason_100k,
@@ -992,6 +993,7 @@ def long_hold_experiments(
     meta.update(
         {
             "calculation_version": EXPERIMENT_VERSION,
+            "entry_cost_calculation_version": LONG_HOLD_ENTRY_COST_CALCULATION_VERSION,
             "validation": "PRESTART_CAPTURE_AND_VALIDATED_EXPERIMENT",
             "validation_status": (
                 "NOT_TESTED"
@@ -1069,6 +1071,16 @@ def _venue_cost_totals(legs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             totals[field] = str(sum(values, Decimal("0"))) if values and has_pair else None
 
         complete = has_pair and all(totals[field] is not None for field in _VENUE_COST_FIELDS)
+        methodology_statuses = {
+            str(leg.get("entry_data_status") or "NOT_TESTED") for leg in venue_legs
+        }
+        methodology_status = (
+            "VALID"
+            if methodology_statuses == {"VALID"}
+            else "LEGACY_METHODOLOGY"
+            if "LEGACY_METHODOLOGY" in methodology_statuses
+            else "PARTIAL"
+        )
         result.append(
             {
                 "venue": venue,
@@ -1078,14 +1090,17 @@ def _venue_cost_totals(legs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "completeness": "PASS" if complete else "PARTIAL",
                 "na_reason": None if complete else "LONG_SHORT_PAIR_OR_COST_FIELD_INCOMPLETE",
                 "calculation_version": "long-hold-venue-cost-total-v1",
+                "entry_methodology_status": methodology_status,
             }
         )
     return result
 
 
 @api_get("/api/v1/experiments/long-hold/{experiment_id}", tags=["experiments"])
-def long_hold_experiment(experiment_id: str) -> JSONResponse:
-    record = repository.long_hold_experiment(experiment_id)
+def long_hold_experiment(
+    experiment_id: str, include_series: bool = Query(True)
+) -> JSONResponse:
+    record = repository.long_hold_experiment(experiment_id, include_series=include_series)
     if record is None:
         raise HTTPException(404, "long-hold experiment not found")
     record["venue_cost_totals"] = _venue_cost_totals(record.get("legs") or [])

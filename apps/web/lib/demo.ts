@@ -147,9 +147,9 @@ export const methodology = [
     tags: ["EXPLICIT_BILATERAL", "VERIFIED_SYMMETRIC", "SINGLE_RATE_AMBIGUOUS", "MANUAL_VERIFIED"],
   },
   {
-    title: "执行成本",
-    body: "Variational 100K 模拟执行成本使用同一 quotes.updated_at 下的 1K 与 100K 双边指示性 RFQ：基准价 =（1K BID + 1K ASK）/ 2；模拟数量 = 100,000 / 基准价；Long 预计执行成本 = 数量 ×（100K ASK − 基准价）；Short 预计执行成本 = 数量 ×（基准价 − 100K BID）；BP = 预计执行成本 USD / 100,000 × 10,000。1K/100K 任一报价缺失、BID 高于 ASK、100K 报价未包围基准价、报价陈旧或市场非开市时停止计算并显示 N/A，不归零、不使用旧值。100K ASK 建仓后立即按 100K BID 反向成交的完整价差另列为 Round-trip cost，不冒充单边开仓成本。",
-    tags: ["DIRECTIONAL COST", "ROUND-TRIP SEPARATE", "OBSERVED_INDICATIVE"],
+    title: "方向执行成本（100K 与长期实验 1M）",
+    body: "Variational 的 100K 模拟页与长期实验共用方向执行成本方法：同一 quotes.updated_at 下以（1K BID + 1K ASK）/ 2 为参考价，Long 使用目标规模 ASK，Short 使用目标规模 BID；单边执行成本 = 固定数量 × 方向价格偏离，BP = 单边执行成本 ÷（固定数量 × 参考价）× 10,000。100K 页面使用 100K RFQ；长期实验使用 1M RFQ 和该实验已确定的固定数量，禁止把 100K 成本乘十。TradeXYZ 使用同一 L2 订单簿的最优 BID/ASK 中点和覆盖固定数量的方向 VWAP，手续费另行计算。缺失、陈旧、交叉报价、目标报价未包围参考中点或深度不足均显示 N/A。旧 Variational 开仓因未保存同快照 1K 报价而保留原记录并标记 LEGACY_METHODOLOGY；证据完整的旧 TradeXYZ 记录通过 append-only supersession 修订。",
+    tags: ["100K RFQ", "1M RFQ", "DIRECTIONAL COST", "FEE SEPARATE", "LEGACY DISCLOSED"],
   },
   {
     title: "累计融资曲线",

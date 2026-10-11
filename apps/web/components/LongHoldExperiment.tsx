@@ -1,7 +1,7 @@
 "use client";
 
 import { echarts } from "@/lib/echarts";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "./Language";
 import { StatusBadge } from "./UI";
 import { cachedApiFetch } from "@/lib/api-cache";
@@ -12,6 +12,11 @@ type Leg = {
   target_notional_usd: string | null; actual_leverage: string | null;
   configured_leverage_limit: string | null; position_quantity?: string | null;
   entry_reference_price?: string | null; entry_mark: string | null; entry_vwap: string | null;
+  entry_cost_reference_price?: string | null; entry_reference_notional_usd?: string | null;
+  entry_execution_cost_usd?: string | null; entry_execution_cost_bp?: string | null;
+  entry_trading_fee_usd?: string | null; entry_total_cost_usd?: string | null;
+  entry_quote_time?: string | null; entry_data_status?: "VALID" | "LEGACY_METHODOLOGY" | "NOT_TESTED";
+  entry_calculation_version?: string | null; entry_reference_price_source?: string | null;
   current_funding_rate?: string | null; funding_period?: number | null;
   current_funding_cashflow_direction?: "PAY" | "RECEIVE" | "BALANCED" | "UNKNOWN";
   current_funding_cashflow_usd?: string | null; current_funding_cost_usd?: string | null;
@@ -50,13 +55,15 @@ type VenueCostTotal = {
   completeness: "PASS" | "PARTIAL";
   na_reason: string | null;
   calculation_version: string;
+  entry_methodology_status?: "VALID" | "LEGACY_METHODOLOGY" | "PARTIAL";
 };
 
-type Experiment = {
-  id: string; asset: string; tradexyz_market?: string | null; status: string;
+export type LongHoldExperimentRecord = {
+  id: string; asset: string; variational_market?: string | null; tradexyz_market?: string | null; status: string;
   phase?: "PRESTART_CAPTURE" | "VALIDATED_EXPERIMENT"; opened_at: string | null;
   experiment_na_reason: string | null; notice: string; sample_size: number;
   conclusion_allowed: boolean; comparison_allowed?: boolean; readiness_observed_at?: string;
+  series_deferred?: boolean;
   gates?: Record<string, boolean>; legs?: Leg[]; series?: SeriesPoint[];
   venue_cost_totals?: VenueCostTotal[];
   variational_funding_quote_analysis?: FundingQuoteAnalysis | null;
@@ -86,8 +93,8 @@ type Experiment = {
   };
 };
 
-type Payload = { data: { items: Experiment[] } };
-type DetailPayload = { data: Experiment };
+export type LongHoldPayload = { data: { items: LongHoldExperimentRecord[] }; meta?: Record<string, unknown> };
+export type LongHoldDetailPayload = { data: LongHoldExperimentRecord };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").replace(/\/$/, "");
 const GATE_LABELS: Record<string, [string, string]> = {
@@ -100,7 +107,9 @@ const GATE_LABELS: Record<string, [string, string]> = {
   variational_market_open: ["Variational 标准时段", "Variational standard hours"],
   tradexyz_market_available: ["TradeXYZ 市场数据", "TradeXYZ market data"],
   entry_window_ready: ["当前入场窗口", "Current entry window"],
+  variational_1k_quote_available: ["Variational 1K 基准报价", "Variational $1K reference quote"],
   variational_1m_quote_available: ["Variational 1M 报价", "Variational 1M quote"],
+  variational_quote_geometry_valid: ["Variational 同快照报价结构", "Variational same-snapshot quote geometry"],
 };
 
 const money = (value: string | null | undefined) => value == null ? "N/A" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 }).format(Number(value));
@@ -119,13 +128,37 @@ function CostValue({ value, kind }: { value: string | null | undefined; kind: "e
   if (amount == null) return <span className="cost-value is-na">N/A</span>;
   const isNegative = amount < 0;
   const label = kind === "execution"
-    ? (isNegative ? pick("参考价改善", "Price improvement") : amount > 0 ? pick("执行成本", "Execution cost") : pick("无价差成本", "No spread cost"))
+    ? (isNegative ? pick("历史有符号记录", "Historical signed record") : amount > 0 ? pick("执行成本", "Execution cost") : pick("记录值为零", "Recorded value is zero"))
     : kind === "funding"
       ? (isNegative ? pick("实际收取", "Received") : amount > 0 ? pick("实际支付", "Paid") : pick("无融资现金流", "No financing cashflow"))
       : kind === "fee"
         ? (amount > 0 ? pick("手续费", "Trading fee") : pick("无手续费", "No trading fee"))
         : (isNegative ? pick("净成本抵减", "Net cost offset") : amount > 0 ? pick("净成本", "Net cost") : pick("净成本为零", "Zero net cost"));
   return <span className={`cost-value ${isNegative ? "is-benefit" : amount > 0 ? "is-cost" : "is-neutral"}`}><strong>{money(value)}</strong><small>{label}</small></span>;
+}
+
+function EntryCostValue({ leg, field }: { leg: Leg; field: "cost" | "bp" | "fee" | "total" }) {
+  const { pick } = useLanguage();
+  const value = field === "cost"
+    ? leg.entry_execution_cost_usd
+    : field === "bp"
+      ? leg.entry_execution_cost_bp
+      : field === "fee"
+        ? leg.entry_trading_fee_usd
+        : leg.entry_total_cost_usd;
+  if (value == null || !Number.isFinite(Number(value))) return <span className="cost-value is-na">N/A</span>;
+  const legacy = leg.entry_data_status === "LEGACY_METHODOLOGY";
+  const display = field === "bp" ? `${Number(value).toFixed(2)} BP` : money(value);
+  const label = legacy
+    ? pick("旧口径记录 · 未按新方法重算", "Legacy record · not restated under the new method")
+    : field === "cost"
+      ? pick("单边执行成本", "One-way execution cost")
+      : field === "bp"
+        ? pick("相对参考名义价值", "Versus reference notional")
+        : field === "fee"
+          ? pick("独立手续费", "Separate trading fee")
+          : pick("执行成本 + 手续费", "Execution cost + fee");
+  return <span className={`cost-value ${legacy ? "is-neutral" : Number(value) > 0 ? "is-cost" : "is-neutral"}`}><strong>{display}</strong><small>{label}</small></span>;
 }
 
 
@@ -169,7 +202,7 @@ function PairCostSummary({ totals }: { totals: VenueCostTotal[] }) {
   const { pick } = useLanguage();
   if (totals.length === 0) return null;
   return <section className="pair-cost-summary"><header><div><small>LONG + SHORT · VENUE NET</small><strong>{pick("平台多空合计", "Venue long + short total")}</strong></div><span>{pick("由后端按 Decimal 汇总同平台 Long + Short；任一腿或成本字段缺失时不以零补齐。", "Server-side Decimal aggregation of venue Long + Short; missing legs or cost fields are never replaced with zero.")}</span></header><div>{totals.map((total) => {
-    return <article key={total.venue}><h3>{total.venue}</h3><dl><div><dt>{pick("多空净滑点", "Net long/short slippage")}</dt><dd><CostValue value={total.cumulative_entry_slippage_usd} kind="execution" /></dd></div><div><dt>{pick("手续费合计", "Total trading fees")}</dt><dd><CostValue value={total.cumulative_trading_fee_usd} kind="fee" /></dd></div><div><dt>{pick("融资净现金流", "Net financing cashflow")}</dt><dd><CostValue value={total.cumulative_funding_cost_usd} kind="funding" /></dd></div><div><dt>{pick("累计净成本", "Cumulative net cost")}</dt><dd><CostValue value={total.total_cost_usd} kind="total" /></dd></div></dl><small>{total.completeness} · {total.calculation_version}</small></article>;
+    return <article key={total.venue}><h3>{total.venue}</h3><dl><div><dt>{pick("多空单边执行成本合计", "Long + short one-way execution cost")}</dt><dd><CostValue value={total.cumulative_entry_slippage_usd} kind="execution" /></dd></div><div><dt>{pick("手续费合计", "Total trading fees")}</dt><dd><CostValue value={total.cumulative_trading_fee_usd} kind="fee" /></dd></div><div><dt>{pick("融资净成本", "Net financing cost")}</dt><dd><CostValue value={total.cumulative_funding_cost_usd} kind="funding" /></dd></div><div><dt>{pick("累计净成本", "Cumulative net cost")}</dt><dd><CostValue value={total.total_cost_usd} kind="total" /></dd></div></dl><small>{total.completeness} · {total.entry_methodology_status ?? "PARTIAL"} · {total.calculation_version}</small></article>;
   })}</div></section>;
 }
 
@@ -244,41 +277,84 @@ function CostSeries({ points }: { points: SeriesPoint[] }) {
   </section>;
 }
 
-export function LongHoldExperiment() {
+export function LongHoldExperiment({
+  initialExperiments = [],
+  initialDetail = null,
+  initialSelected = "",
+  initialError = null,
+}: {
+  initialExperiments?: LongHoldExperimentRecord[];
+  initialDetail?: LongHoldExperimentRecord | null;
+  initialSelected?: string;
+  initialError?: string | null;
+}) {
   const { locale, pick } = useLanguage();
-  const [experiments, setExperiments] = useState<Experiment[]>([]);
-  const [selected, setSelected] = useState("");
-  const [detail, setDetail] = useState<Experiment | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [experiments, setExperiments] = useState<LongHoldExperimentRecord[]>(initialExperiments);
+  const [selected, setSelected] = useState(initialSelected);
+  const [detail, setDetail] = useState<LongHoldExperimentRecord | null>(initialDetail);
+  const [error, setError] = useState<string | null>(initialError);
+
+  const load = useCallback(async (requestedId: string, preferCache: boolean) => {
+    try {
+      const list = await cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold?limit=50`, {}, { preferCache });
+      if (!list.ok) throw new Error("list unavailable");
+      const payload = (await list.json()) as LongHoldPayload;
+      const items = payload.data.items;
+      setExperiments(items);
+      const available = items.some(item => item.id === requestedId);
+      const experimentId = available
+        ? requestedId
+        : items.find(item => item.status === "ACTIVE")?.id ?? items[0]?.id ?? "";
+      setSelected(experimentId);
+      if (!experimentId) {
+        setDetail(null);
+        setError(null);
+        return;
+      }
+      const response = await cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold/${encodeURIComponent(experimentId)}`, {}, { preferCache });
+      if (!response.ok) throw new Error("detail unavailable");
+      const body = (await response.json()) as LongHoldDetailPayload;
+      setDetail(body.data);
+      setError(null);
+    } catch {
+      setError("EXPERIMENT_API_UNAVAILABLE_OR_REFRESH_FAILED");
+    }
+  }, []);
+
+  const chooseExperiment = useCallback(async (id: string) => {
+    setSelected(id);
+    const url = new URL(window.location.href);
+    url.searchParams.set("asset", id);
+    window.history.replaceState({}, "", `${url.pathname}?${url.searchParams.toString()}`);
+    try {
+      const response = await cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold/${encodeURIComponent(id)}`, {}, { preferCache: true });
+      if (!response.ok) throw new Error("detail unavailable");
+      const body = (await response.json()) as LongHoldDetailPayload;
+      setDetail(body.data);
+      setError(null);
+    } catch {
+      setError("EXPERIMENT_API_UNAVAILABLE_OR_REFRESH_FAILED");
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    async function load(preferCache = true) {
-      try {
-        const list = await cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold?limit=50`, {}, { preferCache });
-        if (!list.ok) throw new Error("list unavailable");
-        const payload = (await list.json()) as Payload;
-        if (!active) return;
-        setExperiments(payload.data.items);
-        const experimentId = selected || payload.data.items[0]?.id || "";
-        setSelected(experimentId);
-        if (experimentId) {
-          const response = await cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold/${experimentId}`, {}, { preferCache });
-          if (!response.ok) throw new Error("detail unavailable");
-          const body = (await response.json()) as DetailPayload;
-          if (active) setDetail(body.data);
-        } else {
-          setDetail(null);
-        }
-        setError(null);
-      } catch {
-        if (active) setError("EXPERIMENT_API_UNAVAILABLE_OR_REFRESH_FAILED");
-      }
-    }
-    void load(true);
-    const timer = window.setInterval(() => void load(false), 60_000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [selected]);
+    const initial = initialExperiments.length === 0 || initialDetail?.series_deferred
+      ? window.setTimeout(() => void load(initialSelected, true), 0)
+      : null;
+    const timer = window.setInterval(() => void load(selected, false), 60_000);
+    return () => {
+      if (initial != null) window.clearTimeout(initial);
+      window.clearInterval(timer);
+    };
+  }, [initialDetail?.series_deferred, initialExperiments.length, initialSelected, load, selected]);
+
+  const directoryCounts = useMemo(() => {
+    const active = experiments.filter(item => item.status === "ACTIVE").length;
+    const mapping = experiments.filter(item => item.status !== "ACTIVE" && (
+      !item.tradexyz_market || item.experiment_na_reason?.includes("MAPPING")
+    )).length;
+    return { active, mapping, pending: Math.max(0, experiments.length - active - mapping) };
+  }, [experiments]);
 
   const experiment = detail?.id === selected ? detail : experiments.find((item) => item.id === selected);
   const displayStamp = (value: string | null | undefined, empty?: string) => stamp(value, empty ?? pick("尚未开仓", "Not opened"));
@@ -308,7 +384,27 @@ export function LongHoldExperiment() {
   return <div className="experiment-board">
     <div className="experiment-notice"><strong>SIMULATED EXPERIMENT · {pick("未发生真实交易", "NO REAL TRADES")}</strong><span>{pick("每腿 $1M 现金 / 目标 $1M 敞口 / 实际 1x；四腿使用相同底层数量。负权益后继续记账属于反事实研究规则，不代表真实可执行仓位；真实平台可能强平、追加保证金、限仓、停牌、拒单或改变规则，指示性报价也不等于可执行成交。", "$1M cash / $1M target exposure / actual 1x per leg; all four legs use the same underlying quantity. Accounting below zero equity is a counterfactual research convention, not a live executable position. Real venues may liquidate, demand margin, impose limits, halt markets, reject orders or change rules, and indicative quotes are not executable fills.")}</span></div>
     {error && <div className="market-alert"><strong>{error}</strong><span>{pick("保留最后成功结果，并在下一周期重试。", "The last successful result is retained and refresh will retry next cycle.")}</span></div>}
-    <div className="experiment-toolbar"><label>{pick("实验资产", "Study asset")}<select value={selected} onChange={(event) => setSelected(event.target.value)}>{experiments.map((item) => <option key={item.id} value={item.id}>{item.asset} · {item.status}</option>)}</select></label>{experiment && !isPrestart ? <a className="download-link" href={`${API_BASE}/api/v1/experiments/long-hold/${experiment.id}/cost-events.csv`}>{pick("下载成本事件 CSV", "Download cost-event CSV")}</a> : <span className="download-disabled">{pick("正式开仓后提供 CSV", "CSV available after validated entry")}</span>}</div>
+    <section className="experiment-directory-overview" aria-label={pick("实验概览", "Study overview")}>
+      <div><small>{pick("进行中实验", "ACTIVE STUDIES")}</small><strong>{directoryCounts.active}</strong><span>{pick("已完成四腿原子开仓", "Atomic four-leg entry completed")}</span></div>
+      <div><small>{pick("待启动实验", "PENDING STUDIES")}</small><strong>{directoryCounts.pending}</strong><span>{pick("等待一个或多个启动闸门", "Waiting for one or more entry gates")}</span></div>
+      <div><small>{pick("对照市场待核实", "MAPPING / COMPARISON GAP")}</small><strong>{directoryCounts.mapping}</strong><span>{pick("无有效 TradeXYZ 映射或仍待核实", "No valid TradeXYZ mapping or still unverified")}</span></div>
+    </section>
+    <section className="experiment-directory" aria-label={pick("实验目录", "Study directory")}>
+      <header><div><small>EXPERIMENT DIRECTORY</small><strong>{pick("选择一个长期对照实验", "Select a long-hold comparison study")}</strong></div><span>{pick("目录状态来自后端权威实验记录；报价出现不代表已经正式开仓。", "Directory status comes from authoritative backend study records; a visible quote does not mean a study has opened.")}</span></header>
+      <div>{experiments.map(item => <a
+        key={item.id}
+        className={item.id === selected ? "is-selected" : ""}
+        href={`?asset=${encodeURIComponent(item.id)}`}
+        aria-current={item.id === selected ? "true" : undefined}
+        onClick={(event) => { event.preventDefault(); void chooseExperiment(item.id); }}
+      >
+        <span><strong>{item.asset}</strong><small>{item.variational_market ?? item.asset} ↔ {item.tradexyz_market ?? pick("映射待核实", "mapping pending")}</small></span>
+        <StatusBadge tone={item.status === "ACTIVE" ? "good" : "warning"}>{item.status}</StatusBadge>
+        <span><small>{pick("正式开仓", "Opened")}</small><b>{displayStamp(item.opened_at)}</b></span>
+        <span><small>{pick("有效观察天数", "Complete observation days")}</small><b>{item.sample_size ?? 0}</b></span>
+      </a>)}</div>
+    </section>
+    <div className="experiment-toolbar"><span>{pick("已选择实验", "Selected study")} · {experiment?.asset ?? "N/A"}</span>{experiment && !isPrestart ? <a className="download-link" href={`${API_BASE}/api/v1/experiments/long-hold/${experiment.id}/cost-events.csv`}>{pick("下载成本事件 CSV", "Download cost-event CSV")}</a> : <span className="download-disabled">{pick("正式开仓后提供 CSV", "CSV available after validated entry")}</span>}</div>
     {!experiment ? <div className="empty-state"><strong>{pick("尚未发现可展示的 Swap 对照实验", "No displayable Swap comparison study found")}</strong></div> : <>
       {experiment.evidence?.variational_funding_source_error && <div className="market-alert"><strong>{pick("融资源暂不可用", "Financing source unavailable")} · {experiment.evidence.variational_funding_source ?? "http"}</strong><span>{experiment.evidence.variational_funding_source_error} · {pick("不使用零值替代。", "Zero is never used as a substitute.")}</span></div>}
       {displayedFunding && <section className="experiment-notice"><strong>BROWSER DISPLAY · {pick("官方页面观察值", "OFFICIAL PAGE OBSERVATION")}</strong><span>Long {displayedFunding.long_rate_percent}% · {displayedFunding.long_direction === "PAY" ? pick("支付", "Pay") : pick("收取", "Receive")} / Short {displayedFunding.short_rate_percent}% · {displayedFunding.short_direction === "PAY" ? pick("支付", "Pay") : pick("收取", "Receive")}</span><span>Daily · {pick("采集", "Observed")} {displayStamp(displayedFunding.observed_at, "N/A")} · {pick("待结算显示值，尚未记入成本账本；周末和节假日调整待核实。", "Preview value pending settlement and not yet recorded in the cost ledger; weekend and holiday adjustments remain subject to verification.")}</span></section>}
@@ -318,7 +414,24 @@ export function LongHoldExperiment() {
       {isPrestart && experiment.evidence && <section className="experiment-market-state"><div><small>VARIATIONAL</small><StatusBadge tone={experiment.evidence.variational_market_status === "OPEN" ? "good" : "warning"}>{experiment.evidence.variational_market_status ?? "UNKNOWN"}</StatusBadge><span>{experiment.evidence.variational_status_reason ?? "NO_STATUS_EVIDENCE"}</span></div><div><small>TRADEXYZ</small><StatusBadge tone={experiment.evidence.tradexyz_market_status === "AVAILABLE" ? "good" : "warning"}>{experiment.evidence.tradexyz_market_status ?? "UNKNOWN"}</StatusBadge><span>Context {displayStamp(experiment.evidence.tradexyz_context_retrieved_at, "N/A")}</span></div><div><small>STATUS CLOCK</small><strong>{displayStamp(experiment.evidence.status_evaluated_at_utc, "N/A")}</strong><span>ET {experiment.evidence.status_evaluated_at_et?.replace("T", " ") ?? "N/A"}</span></div><div><small>VAR FINANCING SYNC</small><strong>17:05 ET · M–F</strong><span>Next {displayStamp(experiment.evidence.variational_funding_next_sync_at, "N/A")}</span></div><div><small>ENTRY EVIDENCE</small><StatusBadge tone={experiment.evidence.entry_execution_evidence === "PASS" ? "good" : "warning"}>{experiment.evidence.entry_execution_evidence ?? "NOT_TESTED"}</StatusBadge><span>{pick("报价年龄", "Quote age")} {experiment.evidence.variational_quote_age_seconds == null ? "N/A" : `${Math.round(experiment.evidence.variational_quote_age_seconds)}s`} · Δ {experiment.evidence.source_time_difference_seconds == null ? "N/A" : `${Math.round(experiment.evidence.source_time_difference_seconds)}s`}</span></div></section>}
       {isPrestart && experiment.gates && <section className="experiment-gates"><header><strong>{pick("启动闸门", "Entry gates")}</strong><span>{pick("所有项目通过后才会在同一事务创建四腿持仓", "All gates must pass before four positions are created in one transaction")}</span></header><div>{Object.entries(experiment.gates).map(([key, passed]) => <article key={key}><span>{GATE_LABELS[key] ? GATE_LABELS[key][locale === "zh" ? 0 : 1] : key}</span><StatusBadge tone={passed ? "good" : "warning"}>{passed ? "PASS" : "WAITING"}</StatusBadge></article>)}</div></section>}
       {!isPrestart && <PairCostSummary totals={experiment.venue_cost_totals ?? []} />}
-      <div className="position-grid">{(experiment.legs ?? []).map((leg) => <article key={leg.id}><header><div><small>{leg.venue}</small><h3>{leg.side}</h3><span>{leg.market ?? experiment.asset}</span></div><StatusBadge tone={leg.status === "ACTIVE" ? "good" : "warning"}>{leg.status}</StatusBadge></header><dl><div><dt>{pick("开仓时间", "Opened at")}</dt><dd>{displayStamp(leg.opened_at)}</dd></div><div><dt>{pick("初始资金 / 保证金", "Initial cash / margin")}</dt><dd>{money(leg.initial_cash_usd)} / {money(leg.initial_margin_usd)}</dd></div><div><dt>{pick("目标敞口 / 固定数量", "Target exposure / fixed quantity")}</dt><dd>{money(leg.target_notional_usd)} / {leg.position_quantity ?? "N/A"}</dd></div><div><dt>{pick("实际杠杆 / 配置上限", "Actual leverage / configured limit")}</dt><dd>{leg.actual_leverage ?? "1"}x / {leg.configured_leverage_limit ?? "2"}x</dd></div><div><dt title={pick("参考价用于计算滑点；VWAP 是按目标数量模拟成交后的成交量加权均价。", "Reference price is the slippage baseline; VWAP is the volume-weighted simulated fill price for the target quantity.")}>{pick("参考价 / 模拟成交均价（VWAP）", "Reference / simulated VWAP")}</dt><dd>{leg.entry_reference_price ?? "N/A"} / {leg.entry_vwap ?? "N/A"}</dd></div><div><dt>{pick("最近融资事件 / 周期", "Latest financing event / interval")}</dt><dd>{leg.current_funding_cashflow_direction ?? "UNKNOWN"} · {leg.current_funding_rate ?? "N/A"} / {leg.funding_period ? `${leg.funding_period}s` : "N/A"}<small className="funding-last-event">{pick("本期净现金流", "Event net cashflow")} {money(leg.current_funding_cashflow_usd)} · {pick("成本口径", "cost basis")} {money(leg.current_funding_cost_usd)}</small></dd></div><div><dt>{pick("开仓滑点", "Entry slippage")}</dt><dd><CostValue value={leg.cumulative_entry_slippage_usd} kind="execution" /></dd></div><div><dt>{pick("交易手续费", "Trading fees")}</dt><dd><CostValue value={leg.cumulative_trading_fee_usd} kind="fee" /></dd></div><div><dt title={pick("正数表示累计支付，负数表示累计收取。", "Positive means cumulative payments; negative means cumulative receipts.")}>{pick("累计融资净成本", "Cumulative net financing cost")}</dt><dd><CostValue value={leg.cumulative_funding_cost_usd} kind="funding" /></dd></div><div><dt>{pick("执行成本合计（滑点 + 手续费）", "Execution cost total (slippage + fees)")}</dt><dd><CostValue value={leg.cumulative_execution_cost_usd} kind="execution" /></dd></div><div><dt title={pick("执行成本加融资净成本；正数为净支付，负数为净收入。", "Execution cost plus net financing cost; positive is net paid and negative is net received.")}>{pick("累计总净成本", "Cumulative total net cost")}</dt><dd><CostValue value={leg.total_cost_usd} kind="total" /></dd></div><div><dt>{pick("模拟权益", "Simulated equity")}</dt><dd>{money(leg.simulated_equity_usd)}</dd></div></dl>{leg.hypothetical_negative_equity && <p className="negative-equity">COUNTERFACTUAL_NEGATIVE_EQUITY</p>}<footer>{leg.venue === "Variational" ? "OBSERVED_INDICATIVE" : "L2 SIMULATED FILL"} · {leg.evidence_status}</footer></article>)}</div>
+      <div className="position-grid">{(experiment.legs ?? []).map((leg) => <article key={leg.id}><header><div><small>{leg.venue}</small><h3>{leg.side}</h3><span>{leg.market ?? experiment.asset}</span></div><StatusBadge tone={leg.status === "ACTIVE" ? "good" : "warning"}>{leg.status}</StatusBadge></header><dl>
+        <div><dt>{pick("开仓时间", "Opened at")}</dt><dd>{displayStamp(leg.opened_at)}</dd></div>
+        <div><dt>{pick("初始资金 / 保证金", "Initial cash / margin")}</dt><dd>{money(leg.initial_cash_usd)} / {money(leg.initial_margin_usd)}</dd></div>
+        <div><dt>{pick("目标敞口 / 固定数量", "Target exposure / fixed quantity")}</dt><dd>{money(leg.target_notional_usd)} / {leg.position_quantity ?? "N/A"}</dd></div>
+        <div><dt>{pick("实际杠杆 / 配置上限", "Actual leverage / configured limit")}</dt><dd>{leg.actual_leverage ?? "1"}x / {leg.configured_leverage_limit ?? "2"}x</dd></div>
+        <div><dt title={pick("Variational 新方法使用同快照 1K 双边报价中点；TradeXYZ 使用同一 L2 订单簿最优 BID/ASK 中点。旧 Variational 记录仍保留原始参考价并标记旧口径。", "The new Variational method uses the same-snapshot $1K quote midpoint; TradeXYZ uses the same L2 book best BID/ASK midpoint. Legacy Variational records keep their original reference and are labelled accordingly.")}>{pick("参考价格", "Reference price")}</dt><dd>{leg.entry_cost_reference_price ?? leg.entry_reference_price ?? "N/A"}<small className="funding-last-event">{leg.entry_reference_price_source ?? (leg.entry_data_status === "LEGACY_METHODOLOGY" ? "LEGACY_REFERENCE" : "N/A")}</small></dd></div>
+        <div><dt>{pick("模拟开仓价格", "Simulated entry price")}</dt><dd>{leg.entry_vwap ?? "N/A"}<small className="funding-last-event">{leg.side === "LONG" ? "ASK / L2 BUY VWAP" : "BID / L2 SELL VWAP"}</small></dd></div>
+        <div><dt>{pick("单边执行成本", "One-way execution cost")}</dt><dd><EntryCostValue leg={leg} field="cost" /></dd></div>
+        <div><dt>{pick("单边执行成本 BP", "One-way execution cost BP")}</dt><dd><EntryCostValue leg={leg} field="bp" /></dd></div>
+        <div><dt>{pick("开仓手续费", "Entry trading fee")}</dt><dd><EntryCostValue leg={leg} field="fee" /></dd></div>
+        <div><dt>{pick("开仓总成本", "Total entry cost")}</dt><dd><EntryCostValue leg={leg} field="total" /></dd></div>
+        <div><dt>{pick("报价时间", "Quote time")}</dt><dd>{displayStamp(leg.entry_quote_time, "N/A")}</dd></div>
+        <div><dt>{pick("数据状态 / 计算版本", "Data status / calculation version")}</dt><dd><StatusBadge tone={leg.entry_data_status === "VALID" ? "good" : "warning"}>{leg.entry_data_status ?? "NOT_TESTED"}</StatusBadge><small className="funding-last-event">{leg.entry_calculation_version ?? "N/A"}</small></dd></div>
+        <div><dt>{pick("最近融资事件 / 周期", "Latest financing event / interval")}</dt><dd>{leg.current_funding_cashflow_direction ?? "UNKNOWN"} · {leg.current_funding_rate ?? "N/A"} / {leg.funding_period ? `${leg.funding_period}s` : "N/A"}<small className="funding-last-event">{pick("本期净现金流", "Event net cashflow")} {money(leg.current_funding_cashflow_usd)} · {pick("成本口径", "cost basis")} {money(leg.current_funding_cost_usd)}</small></dd></div>
+        <div><dt title={pick("正数表示累计支付，负数表示累计收取。", "Positive means cumulative payments; negative means cumulative receipts.")}>{pick("累计融资净成本", "Cumulative net financing cost")}</dt><dd><CostValue value={leg.cumulative_funding_cost_usd} kind="funding" /></dd></div>
+        <div><dt title={pick("开仓总成本加融资净成本；正数为净支付，负数为净收入。", "Total entry cost plus net financing cost; positive is net paid and negative is net received.")}>{pick("累计总净成本", "Cumulative total net cost")}</dt><dd><CostValue value={leg.total_cost_usd} kind="total" /></dd></div>
+        <div><dt>{pick("模拟权益", "Simulated equity")}</dt><dd>{money(leg.simulated_equity_usd)}</dd></div>
+      </dl>{leg.hypothetical_negative_equity && <p className="negative-equity">COUNTERFACTUAL_NEGATIVE_EQUITY</p>}<footer>{leg.venue === "Variational" ? "OBSERVED_INDICATIVE" : "L2 SIMULATED FILL"} · {leg.evidence_status} · {leg.entry_data_status ?? "NOT_TESTED"}</footer></article>)}</div>
       <p>{pick("历史曲线按当前有效账本重算；后补或修订事件会更新历史成本，原始估值快照保留供审计。", "History is restated from the current effective ledger. Backfills and corrections update historical costs; recorded valuations remain available for audit.")}</p>
       {(experiment.series?.length ?? 0) > 0 ? <CostSeries points={experiment.series ?? []} /> : <div className="experiment-chart-placeholder"><strong>{pick("融资 / 资金费率长期对比曲线", "Long-run financing / funding cost chart")}</strong><span>{isPrestart ? pick("当前只保存启动条件和源数据证据，不创建虚构历史。", "Only entry conditions and source evidence are stored at this stage; no fabricated history is created.") : pick("等待小时估值和重叠完整日样本形成曲线。", "Waiting for hourly valuations and overlapping complete-day samples.")}</span></div>}
     </>}

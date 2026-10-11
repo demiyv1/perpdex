@@ -13,6 +13,7 @@ from carryscope.long_hold_engine import (
     _variational_funding_capture_is_current,
     run_experiment_job,
 )
+from carryscope.market_data import LONG_HOLD_ENTRY_COST_CALCULATION_VERSION
 from carryscope.models import (
     Base,
     CanonicalAsset,
@@ -209,7 +210,8 @@ class FakeMarket:
                     "base_spread_bps": "1",
                     "quotes": {
                         "updated_at": self.observed_at.isoformat(),
-                        "size_1m": {"bid": "99.8", "ask": "100.2"},
+                        "size_1k": {"bid": "99.99", "ask": "100.01"},
+                        "size_1m": {"bid": "99.90", "ask": "100.12"},
                     },
                 }
             ],
@@ -274,7 +276,8 @@ def _database(tmp_path: object) -> tuple[str, object]:
                     "trading_schedule": "verified",
                     "quotes": {
                         "updated_at": NOW.isoformat(),
-                        "size_1m": {"bid": "99.8", "ask": "100.2"},
+                        "size_1k": {"bid": "99.99", "ask": "100.01"},
+                        "size_1m": {"bid": "99.90", "ask": "100.12"},
                     },
                 },
                 data_quality="PARTIAL",
@@ -583,10 +586,40 @@ def test_four_leg_open_is_atomic_and_uses_equal_quantity(tmp_path: object) -> No
         legs = list(session.scalars(select(CohortLeg)))
         assert len(legs) == 4
         assert len({leg.position_quantity for leg in legs}) == 1
+        assert {leg.position_quantity for leg in legs} == {Decimal("10000")}
         assert session.scalar(select(func.count()).select_from(SimulationCostEvent)) == 8
+        entry_events = list(
+            session.scalars(
+                select(SimulationCostEvent).where(
+                    SimulationCostEvent.event_type == "ENTRY_SLIPPAGE"
+                )
+            )
+        )
+        assert {event.calculation_version for event in entry_events} == {
+            LONG_HOLD_ENTRY_COST_CALCULATION_VERSION
+        }
+        costs = {
+            (event.venue, event.side): event.cost_usd for event in entry_events
+        }
+        assert costs == {
+            ("Variational", "LONG"): Decimal("1200"),
+            ("Variational", "SHORT"): Decimal("1000"),
+            ("TradeXYZ", "LONG"): Decimal("1000"),
+            ("TradeXYZ", "SHORT"): Decimal("1000"),
+        }
+        assert {
+            (event.venue, event.side): Decimal(str(event.evidence["execution_cost_bp"]))
+            for event in entry_events
+        } == {
+            ("Variational", "LONG"): Decimal("12"),
+            ("Variational", "SHORT"): Decimal("10"),
+            ("TradeXYZ", "LONG"): Decimal("10"),
+            ("TradeXYZ", "SHORT"): Decimal("10"),
+        }
+        assert {event.reference_price for event in entry_events} == {Decimal("100")}
         assert xyz.context_requests == 1
         assert xyz.l2_requests == 1
-    detail = DatabaseRepository(
+    repository = DatabaseRepository(
         Settings(
             data_mode="live",
             database_url=url,
@@ -594,8 +627,26 @@ def test_four_leg_open_is_atomic_and_uses_equal_quantity(tmp_path: object) -> No
             variational_funding_direction_verified=True,
             variational_funding_sign_convention="positive_is_cashflow",
         )
-    ).long_hold_experiment("long-hold-v4-xaus")
+    )
+    compact_detail = repository.long_hold_experiment(
+        "long-hold-v4-xaus", include_series=False
+    )
+    assert compact_detail is not None
+    assert compact_detail["series"] == []
+    assert compact_detail["series_deferred"] is True
+    assert len(compact_detail["legs"]) == 4
+    detail = repository.long_hold_experiment("long-hold-v4-xaus")
     assert detail is not None
+    assert {
+        (leg["venue"], leg["side"]): leg["entry_execution_cost_usd"]
+        for leg in detail["legs"]
+    } == {
+        ("Variational", "LONG"): "1200.00000000",
+        ("Variational", "SHORT"): "1000.00000000",
+        ("TradeXYZ", "LONG"): "1000.00000000",
+        ("TradeXYZ", "SHORT"): "1000.00000000",
+    }
+    assert {leg["entry_data_status"] for leg in detail["legs"]} == {"VALID"}
     assert detail["evidence"]["variational_funding_event"]["basis"] == "rates"
     assert detail["evidence"]["variational_funding_event_stage"] == "UPCOMING"
     funding_result = run_experiment_job(

@@ -25,12 +25,18 @@ from .long_hold import (
     VariationalSwapFundingProvider,
     funding_cost,
     l2_execution,
+    l2_reference_midpoint,
     normalized_position_quantity,
     tradexyz_fee_config,
     tradexyz_market_contexts,
     unrealized_pnl_from_reference,
     variational_swap_funding_cashflow,
     variational_swap_points_cashflow,
+)
+from .market_data import (
+    LONG_HOLD_ENTRY_COST_CALCULATION_VERSION,
+    directional_quote_cost_metrics,
+    directional_quote_cost_na_reason,
 )
 from .models import (
     CohortDailyState,
@@ -391,6 +397,7 @@ def _readiness(
         else None
     )
     quotes = variational_listing.quotes if variational_listing else None
+    size_1k = quotes.size_1k if quotes else None
     size_1m = quotes.size_1m if quotes else None
     metadata_coins = (
         metadata.payload.get("coins", []) if metadata and metadata.status == "PASS" else []
@@ -433,7 +440,20 @@ def _readiness(
         "variational_market_open": variational_open,
         "tradexyz_market_available": xyz_available,
         "entry_window_ready": entry_window_ready,
+        "variational_1k_quote_available": bool(size_1k and size_1k.bid and size_1k.ask),
         "variational_1m_quote_available": bool(size_1m and size_1m.bid and size_1m.ask),
+        "variational_quote_geometry_valid": bool(
+            size_1k
+            and size_1m
+            and directional_quote_cost_na_reason(
+                size_1k.bid,
+                size_1k.ask,
+                size_1m.bid,
+                size_1m.ask,
+                quote_updated_at=quote_time,
+            )
+            is None
+        ),
     }
     ordered_reasons = (
         ("schedule_verified", "WAITING_SCHEDULE"),
@@ -444,7 +464,9 @@ def _readiness(
         ("tradexyz_fee_verified", "WAITING_FEE_CONFIG"),
         ("variational_market_open", "WAITING_VARIATIONAL_MARKET_OPEN"),
         ("tradexyz_market_available", "WAITING_TRADEXYZ_MARKET_DATA"),
+        ("variational_1k_quote_available", "WAITING_EXECUTION_REFERENCE"),
         ("variational_1m_quote_available", "WAITING_EXECUTION_EVIDENCE"),
+        ("variational_quote_geometry_valid", "INVALID_QUOTE_GEOMETRY"),
     )
     reason = next((failure for gate, failure in ordered_reasons if not gates[gate]), None)
     status = "READY" if reason is None else "PRESTART_CAPTURE"
@@ -534,7 +556,7 @@ def _readiness(
             if funding
             else None
         ),
-        "methodology": "COMMON_UNDERLYING_QUANTITY_V2",
+        "methodology": "COMMON_UNDERLYING_QUANTITY_DIRECTIONAL_ENTRY_COST_V2",
         "tradexyz_mapping_basis": mapping_basis,
     }
     return status, reason, gates, evidence
@@ -703,8 +725,9 @@ def _open_one(
     if _already_active(session, market.canonical_asset_id or market.id):
         return 0, None
     quotes = listing.quotes
-    if quotes is None or quotes.size_1m is None:
-        raise ProviderUnavailable("VARIATIONAL_1M_QUOTE_INVALID")
+    if quotes is None or quotes.size_1k is None or quotes.size_1m is None:
+        raise ProviderUnavailable("VARIATIONAL_DIRECTIONAL_QUOTES_INVALID")
+    size_1k = quotes.size_1k
     size_1m = quotes.size_1m
     quote_time = quotes.updated_at
     entry_age_limit = timedelta(seconds=settings.long_hold_source_time_tolerance_seconds)
@@ -712,7 +735,16 @@ def _open_one(
         raise ProviderUnavailable("STALE_VARIATIONAL_QUOTE")
     if _utc(quote_time) - now > entry_age_limit:
         raise ProviderUnavailable("VARIATIONAL_QUOTE_TIMESTAMP_IN_FUTURE")
-    reference_price = listing.mark_price
+    quote_reason = directional_quote_cost_na_reason(
+        size_1k.bid,
+        size_1k.ask,
+        size_1m.bid,
+        size_1m.ask,
+        quote_updated_at=quote_time,
+    )
+    if quote_reason is not None:
+        raise ProviderUnavailable(quote_reason)
+    reference_price = (size_1k.bid + size_1k.ask) / Decimal("2")
     raw_quantity = normalized_position_quantity(
         reference_price,
         settings.long_hold_reference_notional_usd,
@@ -740,41 +772,65 @@ def _open_one(
         settings.long_hold_source_time_tolerance_seconds
     ):
         raise ProviderUnavailable("ENTRY_SOURCE_TIME_MISMATCH")
+    xyz_reference = l2_reference_midpoint(book)
     fee_capture = _latest_capture(session, "TradeXYZ", "FEE_CONFIG", mapped_coin)
     if fee_capture is None or fee_capture.status != "PASS":
         raise ProviderUnavailable("WAITING_FEE_CONFIG")
     effective_fee = Decimal(str(fee_capture.payload["effective_taker_rate"]))
     executions: dict[tuple[str, str], dict[str, Any]] = {}
-    variational_mark = reference_price
+    variational_metrics = directional_quote_cost_metrics(
+        size_1k.bid,
+        size_1k.ask,
+        size_1m.bid,
+        size_1m.ask,
+        position_quantity=quantity,
+        quote_updated_at=quote_time,
+        calculation_version=LONG_HOLD_ENTRY_COST_CALCULATION_VERSION,
+        reference_price_source="VARIATIONAL_SIZE_1K_QUOTE_MIDPOINT",
+        target_quote_label="SIZE_1M",
+    )
+    if variational_metrics is None:
+        raise ProviderUnavailable("INVALID_QUOTE_GEOMETRY")
     for side in ("LONG", "SHORT"):
-        price = size_1m.ask if side == "LONG" else size_1m.bid
-        if price <= 0:
-            raise ProviderUnavailable("VARIATIONAL_1M_QUOTE_INVALID")
-        cost = (
-            (price - variational_mark) * quantity
-            if side == "LONG"
-            else (variational_mark - price) * quantity
-        )
+        directional = variational_metrics["long_entry" if side == "LONG" else "short_entry"]
+        price = Decimal(str(directional["execution_price"]))
+        cost = Decimal(str(directional["execution_cost_usd"]))
         executions[("Variational", side)] = {
-            "reference": variational_mark,
+            "reference": reference_price,
             "vwap": price,
             "filled_notional": price * quantity,
             "execution_cost_usd": cost,
+            "execution_cost_bp": Decimal(str(directional["execution_cost_bp"])),
+            "reference_notional_usd": Decimal(
+                str(variational_metrics["reference_notional_usd"])
+            ),
             "fee_usd": Decimal("0"),
             "source_timestamp": quote_time,
             "consumed_levels": [{"price": str(price), "quantity": str(quantity)}],
             "evidence_kind": "OBSERVED_INDICATIVE",
+            "reference_price_source": "VARIATIONAL_SIZE_1K_QUOTE_MIDPOINT",
+            "reference_bid": size_1k.bid,
+            "reference_ask": size_1k.ask,
+            "calculation_version": LONG_HOLD_ENTRY_COST_CALCULATION_VERSION,
         }
-    xyz_reference = Decimal(str(xyz_context["oracle_price"]))
     for side in ("LONG", "SHORT"):
         typed_side = cast(Literal["LONG", "SHORT"], side)
-        execution = l2_execution(book, typed_side, quantity, xyz_reference)
+        execution = l2_execution(book, typed_side, quantity, xyz_reference["reference_price"])
+        reference_notional = quantity * xyz_reference["reference_price"]
         execution.update(
             {
-                "reference": xyz_reference,
+                "reference": xyz_reference["reference_price"],
+                "reference_notional_usd": reference_notional,
+                "execution_cost_bp": (
+                    execution["execution_cost_usd"] / reference_notional * Decimal("10000")
+                ),
                 "fee_usd": execution["filled_notional"] * effective_fee,
                 "source_timestamp": book_time,
                 "evidence_kind": "L2_SIMULATED_FILL",
+                "reference_price_source": "TRADE_XYZ_SAME_BOOK_BEST_BID_ASK_MIDPOINT",
+                "reference_bid": xyz_reference["best_bid"],
+                "reference_ask": xyz_reference["best_ask"],
+                "calculation_version": LONG_HOLD_ENTRY_COST_CALCULATION_VERSION,
             }
         )
         executions[("TradeXYZ", side)] = execution
@@ -868,16 +924,28 @@ def _open_one(
                         period_seconds=None,
                         position_quantity=quantity,
                         reference_price=execution["reference"],
-                        notional_usd=execution["filled_notional"],
+                        notional_usd=(
+                            execution["reference_notional_usd"]
+                            if event_type == "ENTRY_SLIPPAGE"
+                            else execution["filled_notional"]
+                        ),
                         signed_cashflow_usd=-amount,
                         cost_usd=amount,
-                        calculation_version=EXPERIMENT_VERSION,
+                        calculation_version=execution["calculation_version"],
                         raw_response_id=None,
                         supersedes_event_id=None,
                         evidence={
                             "status": "PASS",
                             "entry_evidence_kind": execution["evidence_kind"],
-                            "accounting_basis": "ENTRY_REFERENCE_MARK_PLUS_SEPARATE_COST",
+                            "accounting_basis": "DIRECTIONAL_ENTRY_COST_PLUS_SEPARATE_FEE",
+                            "reference_price_source": execution["reference_price_source"],
+                            "reference_bid": str(execution["reference_bid"]),
+                            "reference_ask": str(execution["reference_ask"]),
+                            "reference_notional_usd": str(
+                                execution["reference_notional_usd"]
+                            ),
+                            "execution_cost_bp": str(execution["execution_cost_bp"]),
+                            "quote_timestamp": _json_datetime(execution["source_timestamp"]),
                         },
                     )
                 )

@@ -380,6 +380,30 @@ def normalized_position_quantity(
     return notional / (reference_price * contract_multiplier)
 
 
+def l2_reference_midpoint(book: dict[str, Any]) -> dict[str, Decimal]:
+    """Return the same-book best bid/ask midpoint used as the L2 cost reference."""
+    levels = book.get("levels")
+    if not isinstance(levels, list) or len(levels) != 2:
+        raise ProviderUnavailable("TRADE_XYZ_L2_SCHEMA_INVALID")
+    bids, asks = levels
+    if not isinstance(bids, list) or not bids or not isinstance(asks, list) or not asks:
+        raise ProviderUnavailable("ENTRY_LIQUIDITY_INSUFFICIENT")
+    if not isinstance(bids[0], dict) or not isinstance(asks[0], dict):
+        raise ProviderUnavailable("TRADE_XYZ_L2_LEVEL_INVALID")
+    try:
+        best_bid = Decimal(str(bids[0]["px"]))
+        best_ask = Decimal(str(asks[0]["px"]))
+    except (KeyError, ValueError) as error:
+        raise ProviderUnavailable("TRADE_XYZ_L2_LEVEL_INVALID") from error
+    if best_bid <= 0 or best_ask <= 0 or best_bid > best_ask:
+        raise ProviderUnavailable("INVALID_QUOTE_GEOMETRY")
+    return {
+        "best_bid": best_bid,
+        "best_ask": best_ask,
+        "reference_price": (best_bid + best_ask) / Decimal("2"),
+    }
+
+
 def l2_execution(
     book: dict[str, Any],
     side: Literal["LONG", "SHORT"],
@@ -424,6 +448,8 @@ def l2_execution(
         if side == "LONG"
         else (reference_price - vwap) * quantity
     )
+    if execution_cost < 0:
+        raise ProviderUnavailable("INVALID_QUOTE_GEOMETRY")
     return {
         "quantity": quantity,
         "filled_notional": total,

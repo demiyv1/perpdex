@@ -17,6 +17,7 @@ from .long_hold import (
     variational_bilateral_quote_analysis,
     waiting_experiments,
 )
+from .market_data import LONG_HOLD_ENTRY_COST_CALCULATION_VERSION
 from .models import (
     Alert,
     AssetMapping,
@@ -322,10 +323,16 @@ class FixtureRepository:
     def long_hold_experiments(self) -> list[dict[str, Any]]:
         return clone(waiting_experiments())
 
-    def long_hold_experiment(self, experiment_id: str) -> dict[str, Any] | None:
-        return clone(
+    def long_hold_experiment(
+        self, experiment_id: str, *, include_series: bool = True
+    ) -> dict[str, Any] | None:
+        record = clone(
             next((item for item in waiting_experiments() if item["id"] == experiment_id), None)
         )
+        if record is not None and not include_series:
+            record["series"] = []
+            record["series_deferred"] = True
+        return record
 
     def long_hold_positions(self, experiment_id: str) -> list[dict[str, Any]]:
         experiment = self.long_hold_experiment(experiment_id)
@@ -1068,6 +1075,7 @@ class DatabaseRepository:
                 item: dict[str, Any] = {
                     "id": cohort.id,
                     "asset": asset.symbol if asset else cohort.canonical_asset_id,
+                    "variational_market": asset.symbol if asset else cohort.canonical_asset_id,
                     "type": cohort.cohort_type,
                     "status": cohort.status,
                     "opened_at": _scalar(cohort.actual_entry_at),
@@ -1105,6 +1113,7 @@ class DatabaseRepository:
                     {
                         "id": f"prestart-{row.variational_ticker.lower()}",
                         "asset": asset.symbol if asset else row.variational_ticker,
+                        "variational_market": row.variational_ticker,
                         "tradexyz_market": row.tradexyz_market,
                         "type": "LONG_HOLD_SWAP_EXPERIMENT",
                         "status": row.status,
@@ -1122,10 +1131,17 @@ class DatabaseRepository:
                         "readiness_observed_at": _scalar(row.observed_at),
                     }
                 )
-            result.sort(key=lambda item: str(item["asset"]))
+            result.sort(
+                key=lambda item: (
+                    0 if item.get("status") == "ACTIVE" else 1,
+                    str(item["asset"]),
+                )
+            )
             return result
 
-    def long_hold_experiment(self, experiment_id: str) -> dict[str, Any] | None:
+    def long_hold_experiment(
+        self, experiment_id: str, *, include_series: bool = True
+    ) -> dict[str, Any] | None:
         summary = next(
             (item for item in self.long_hold_experiments() if item["id"] == experiment_id), None
         )
@@ -1140,8 +1156,13 @@ class DatabaseRepository:
             summary["cost_event_count"] = 0
         else:
             summary["legs"] = self.long_hold_positions(experiment_id)
-            summary["series"] = self.long_hold_series(experiment_id)
-            summary["cost_event_count"] = len(self.long_hold_cost_events(experiment_id))
+            summary["series"] = self.long_hold_series(experiment_id) if include_series else []
+            summary["series_deferred"] = not include_series
+            summary["cost_event_count"] = (
+                len(self.long_hold_cost_events(experiment_id)) if include_series else None
+            )
+            if not include_series:
+                return summary
             daily_by_leg: dict[str, dict[str, Decimal]] = {}
             for point in summary["series"]:
                 value = point.get("cumulative_funding_cost_usd")
@@ -1231,6 +1252,70 @@ class DatabaseRepository:
                     ),
                     None,
                 )
+                effective_entry = next(
+                    (
+                        event
+                        for event in sorted(
+                            effective_events,
+                            key=lambda item: item.created_at,
+                            reverse=True,
+                        )
+                        if event.event_type == "ENTRY_SLIPPAGE"
+                    ),
+                    None,
+                )
+                entry_evidence = session.scalar(
+                    select(ExecutionEvidence)
+                    .where(ExecutionEvidence.leg_id == leg.id)
+                    .order_by(ExecutionEvidence.source_timestamp.desc())
+                )
+                entry_methodology_status = (
+                    "VALID"
+                    if effective_entry
+                    and effective_entry.calculation_version
+                    == LONG_HOLD_ENTRY_COST_CALCULATION_VERSION
+                    else "LEGACY_METHODOLOGY"
+                    if effective_entry
+                    else "NOT_TESTED"
+                )
+                entry_reference = (
+                    effective_entry.reference_price
+                    if effective_entry and effective_entry.reference_price is not None
+                    else leg.entry_reference_price
+                )
+                # V2 stores the reference notional explicitly. Legacy events stored
+                # filled notional, so derive their comparison denominator from the
+                # immutable fixed quantity and recorded reference instead.
+                entry_reference_notional = (
+                    effective_entry.notional_usd
+                    if effective_entry
+                    and effective_entry.calculation_version
+                    == LONG_HOLD_ENTRY_COST_CALCULATION_VERSION
+                    and effective_entry.notional_usd is not None
+                    else (
+                        leg.position_quantity * entry_reference
+                        if leg.position_quantity is not None and entry_reference is not None
+                        else None
+                    )
+                )
+                entry_cost_bp = None
+                if effective_entry is not None:
+                    raw_bp = effective_entry.evidence.get("execution_cost_bp")
+                    try:
+                        entry_cost_bp = Decimal(str(raw_bp)) if raw_bp is not None else None
+                    except (ArithmeticError, ValueError):
+                        entry_cost_bp = None
+                    if (
+                        entry_cost_bp is None
+                        and entry_reference_notional is not None
+                        and entry_reference_notional > 0
+                        and effective_entry.cost_usd is not None
+                    ):
+                        entry_cost_bp = (
+                            effective_entry.cost_usd
+                            / entry_reference_notional
+                            * Decimal("10000")
+                        )
                 latest_cashflow = latest_funding.signed_cashflow_usd if latest_funding else None
                 latest_direction = (
                     "RECEIVE"
@@ -1260,6 +1345,30 @@ class DatabaseRepository:
                         "entry_reference_price": _scalar(leg.entry_reference_price),
                         "entry_mark": _scalar(leg.entry_mark),
                         "entry_vwap": _scalar(leg.entry_vwap),
+                        "entry_cost_reference_price": _scalar(entry_reference),
+                        "entry_reference_notional_usd": _scalar(entry_reference_notional),
+                        "entry_execution_cost_usd": _scalar(
+                            effective_entry.cost_usd if effective_entry else None
+                        ),
+                        "entry_execution_cost_bp": _scalar(entry_cost_bp),
+                        "entry_trading_fee_usd": _scalar(trading_fees),
+                        "entry_total_cost_usd": _scalar(
+                            (effective_entry.cost_usd or Decimal("0")) + trading_fees
+                            if effective_entry
+                            else None
+                        ),
+                        "entry_quote_time": _scalar(
+                            entry_evidence.source_timestamp if entry_evidence else None
+                        ),
+                        "entry_data_status": entry_methodology_status,
+                        "entry_calculation_version": (
+                            effective_entry.calculation_version if effective_entry else None
+                        ),
+                        "entry_reference_price_source": (
+                            effective_entry.evidence.get("reference_price_source")
+                            if effective_entry
+                            else None
+                        ),
                         "cumulative_funding_cost_usd": _scalar(funding),
                         "cumulative_entry_slippage_usd": _scalar(entry_slippage),
                         "cumulative_trading_fee_usd": _scalar(trading_fees),

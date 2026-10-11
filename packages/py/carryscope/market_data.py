@@ -14,6 +14,7 @@ from .trading_hours import SwapSchedule, evaluate_trading_status
 QUOTE_FRESHNESS_SECONDS = 600
 INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD = Decimal("100000")
 INDICATIVE_EXECUTION_CALCULATION_VERSION = "variational-100k-directional-quote-cost-v1"
+LONG_HOLD_ENTRY_COST_CALCULATION_VERSION = "variational-long-hold-directional-entry-cost-v2"
 
 
 def _decimal(value: Decimal | None) -> str | None:
@@ -54,6 +55,127 @@ def _parse_timestamp(value: datetime | str | None) -> datetime | None:
     return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
+def directional_quote_cost_na_reason(
+    reference_bid_value: Any,
+    reference_ask_value: Any,
+    target_bid_value: Any,
+    target_ask_value: Any,
+    *,
+    quote_updated_at: datetime | str | None,
+) -> str | None:
+    reference_bid = _positive_decimal(reference_bid_value)
+    reference_ask = _positive_decimal(reference_ask_value)
+    target_bid = _positive_decimal(target_bid_value)
+    target_ask = _positive_decimal(target_ask_value)
+    if None in (reference_bid, reference_ask, target_bid, target_ask):
+        return "QUOTE_UNAVAILABLE"
+    assert reference_bid is not None
+    assert reference_ask is not None
+    assert target_bid is not None
+    assert target_ask is not None
+    if reference_bid > reference_ask or target_bid > target_ask:
+        return "INVALID_QUOTE_GEOMETRY"
+    reference = (reference_bid + reference_ask) / Decimal("2")
+    if target_bid > reference or target_ask < reference:
+        return "INVALID_QUOTE_GEOMETRY"
+    if _parse_timestamp(quote_updated_at) is None:
+        return "QUOTE_TIMESTAMP_UNAVAILABLE"
+    return None
+
+
+def directional_quote_cost_metrics(
+    reference_bid_value: Any,
+    reference_ask_value: Any,
+    target_bid_value: Any,
+    target_ask_value: Any,
+    *,
+    position_quantity: Decimal,
+    quote_updated_at: datetime | str | None,
+    calculation_version: str,
+    reference_price_source: str,
+    target_quote_label: str,
+    reference_notional_usd: Decimal | None = None,
+) -> dict[str, Any] | None:
+    """Calculate two directional entry costs from one two-size quote snapshot."""
+    if not position_quantity.is_finite() or position_quantity <= 0:
+        return None
+    if (
+        directional_quote_cost_na_reason(
+            reference_bid_value,
+            reference_ask_value,
+            target_bid_value,
+            target_ask_value,
+            quote_updated_at=quote_updated_at,
+        )
+        is not None
+    ):
+        return None
+    reference_bid = _positive_decimal(reference_bid_value)
+    reference_ask = _positive_decimal(reference_ask_value)
+    target_bid = _positive_decimal(target_bid_value)
+    target_ask = _positive_decimal(target_ask_value)
+    assert reference_bid is not None
+    assert reference_ask is not None
+    assert target_bid is not None
+    assert target_ask is not None
+    reference = (reference_bid + reference_ask) / Decimal("2")
+    quote_time = _parse_timestamp(quote_updated_at)
+    assert quote_time is not None
+
+    notional = (
+        reference_notional_usd
+        if reference_notional_usd is not None
+        else position_quantity * reference
+    )
+    if not notional.is_finite() or notional <= 0:
+        return None
+    long_cost_usd = position_quantity * (target_ask - reference)
+    short_cost_usd = position_quantity * (reference - target_bid)
+    round_trip_cost_usd = position_quantity * (target_ask - target_bid)
+    long_cost_bp = (long_cost_usd / notional) * Decimal("10000")
+    short_cost_bp = (short_cost_usd / notional) * Decimal("10000")
+    round_trip_cost_bp = (round_trip_cost_usd / notional) * Decimal("10000")
+    return {
+        "reference_notional_usd": str(notional),
+        "reference_price": str(reference),
+        "quote_reference_mid": str(reference),
+        "reference_price_source": reference_price_source,
+        "reference_timestamp": _timestamp(quote_time),
+        "quote_timestamp": _timestamp(quote_time),
+        "reference_quote_time_skew_seconds": "0",
+        "reference_quote": {"bid": str(reference_bid), "ask": str(reference_ask)},
+        "target_quote": {"bid": str(target_bid), "ask": str(target_ask)},
+        "target_quote_label": target_quote_label,
+        "long_entry": {
+            "execution_price": str(target_ask),
+            "reference_price": str(reference),
+            "position_quantity": str(position_quantity),
+            "execution_cost_usd": str(long_cost_usd),
+            "execution_cost_bp": str(long_cost_bp),
+            "trading_fee_usd": "0",
+        },
+        "short_entry": {
+            "execution_price": str(target_bid),
+            "reference_price": str(reference),
+            "position_quantity": str(position_quantity),
+            "execution_cost_usd": str(short_cost_usd),
+            "execution_cost_bp": str(short_cost_bp),
+            "trading_fee_usd": "0",
+        },
+        "round_trip": {
+            "ask_entry_price": str(target_ask),
+            "bid_unwind_price": str(target_bid),
+            "position_quantity": str(position_quantity),
+            "spread_cost_usd": str(round_trip_cost_usd),
+            "spread_cost_bp": str(round_trip_cost_bp),
+        },
+        "price_basis": f"SAME_SNAPSHOT_REFERENCE_MID_WITH_{target_quote_label}_BID_ASK",
+        "quality_status": "PASS",
+        "validation_status": "PASS",
+        "calculation_version": calculation_version,
+    }
+
+
 def indicative_execution_na_reason_100k(
     quote_1k_bid_value: Any,
     quote_1k_ask_value: Any,
@@ -62,24 +184,13 @@ def indicative_execution_na_reason_100k(
     *,
     quote_updated_at: datetime | str | None,
 ) -> str | None:
-    quote_1k_bid = _positive_decimal(quote_1k_bid_value)
-    quote_1k_ask = _positive_decimal(quote_1k_ask_value)
-    quote_100k_bid = _positive_decimal(quote_100k_bid_value)
-    quote_100k_ask = _positive_decimal(quote_100k_ask_value)
-    if None in (quote_1k_bid, quote_1k_ask, quote_100k_bid, quote_100k_ask):
-        return "QUOTE_UNAVAILABLE"
-    assert quote_1k_bid is not None
-    assert quote_1k_ask is not None
-    assert quote_100k_bid is not None
-    assert quote_100k_ask is not None
-    if quote_1k_bid > quote_1k_ask or quote_100k_bid > quote_100k_ask:
-        return "INVALID_QUOTE_GEOMETRY"
-    reference = (quote_1k_bid + quote_1k_ask) / Decimal("2")
-    if quote_100k_bid > reference or quote_100k_ask < reference:
-        return "INVALID_QUOTE_GEOMETRY"
-    if _parse_timestamp(quote_updated_at) is None:
-        return "QUOTE_TIMESTAMP_UNAVAILABLE"
-    return None
+    return directional_quote_cost_na_reason(
+        quote_1k_bid_value,
+        quote_1k_ask_value,
+        quote_100k_bid_value,
+        quote_100k_ask_value,
+        quote_updated_at=quote_updated_at,
+    )
 
 
 def indicative_execution_metrics_100k(
@@ -90,81 +201,30 @@ def indicative_execution_metrics_100k(
     *,
     quote_updated_at: datetime | str | None = None,
 ) -> dict[str, Any] | None:
-    """Calculate directional USD 100K quote costs from one Variational quote snapshot.
-
-    The size_1k midpoint is the same-snapshot small-RFQ reference. Long consumes
-    the public size_100k ASK and Short consumes its BID. Invalid quote geometry
-    fails closed instead of being rendered as zero or a price improvement.
-    """
-    if (
-        indicative_execution_na_reason_100k(
-            quote_1k_bid_value,
-            quote_1k_ask_value,
-            quote_100k_bid_value,
-            quote_100k_ask_value,
-            quote_updated_at=quote_updated_at,
-        )
-        is not None
-    ):
+    """Calculate USD 100K directional costs from one Variational quote snapshot."""
+    reference_bid = _positive_decimal(quote_1k_bid_value)
+    reference_ask = _positive_decimal(quote_1k_ask_value)
+    if reference_bid is None or reference_ask is None:
         return None
-    quote_1k_bid = _positive_decimal(quote_1k_bid_value)
-    quote_1k_ask = _positive_decimal(quote_1k_ask_value)
-    quote_100k_bid = _positive_decimal(quote_100k_bid_value)
-    quote_100k_ask = _positive_decimal(quote_100k_ask_value)
-    assert quote_1k_bid is not None
-    assert quote_1k_ask is not None
-    assert quote_100k_bid is not None
-    assert quote_100k_ask is not None
-    reference = (quote_1k_bid + quote_1k_ask) / Decimal("2")
-    quote_time = _parse_timestamp(quote_updated_at)
-    assert quote_time is not None
-
-    notional = INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD
-    quantity = notional / reference
-    long_cost_usd = quantity * (quote_100k_ask - reference)
-    short_cost_usd = quantity * (reference - quote_100k_bid)
-    round_trip_cost_usd = quantity * (quote_100k_ask - quote_100k_bid)
-    long_cost_bp = (long_cost_usd / notional) * Decimal("10000")
-    short_cost_bp = (short_cost_usd / notional) * Decimal("10000")
-    round_trip_cost_bp = (round_trip_cost_usd / notional) * Decimal("10000")
-    return {
-        "reference_notional_usd": str(notional),
-        "reference_price": str(reference),
-        "quote_reference_mid": str(reference),
-        "reference_price_source": "VARIATIONAL_SIZE_1K_QUOTE_MIDPOINT",
-        "reference_timestamp": _timestamp(quote_time),
-        "quote_timestamp": _timestamp(quote_time),
-        "reference_quote_time_skew_seconds": "0",
-        "quote_1k": {"bid": str(quote_1k_bid), "ask": str(quote_1k_ask)},
-        "quote_100k": {"bid": str(quote_100k_bid), "ask": str(quote_100k_ask)},
-        "long_entry": {
-            "execution_price": str(quote_100k_ask),
-            "reference_price": str(reference),
-            "position_quantity": str(quantity),
-            "execution_cost_usd": str(long_cost_usd),
-            "execution_cost_bp": str(long_cost_bp),
-            "trading_fee_usd": "0",
-        },
-        "short_entry": {
-            "execution_price": str(quote_100k_bid),
-            "reference_price": str(reference),
-            "position_quantity": str(quantity),
-            "execution_cost_usd": str(short_cost_usd),
-            "execution_cost_bp": str(short_cost_bp),
-            "trading_fee_usd": "0",
-        },
-        "round_trip": {
-            "ask_entry_price": str(quote_100k_ask),
-            "bid_unwind_price": str(quote_100k_bid),
-            "position_quantity": str(quantity),
-            "spread_cost_usd": str(round_trip_cost_usd),
-            "spread_cost_bp": str(round_trip_cost_bp),
-        },
-        "price_basis": "SAME_SNAPSHOT_SIZE_1K_MID_WITH_SIZE_100K_BID_ASK",
-        "quality_status": "PASS",
-        "validation_status": "PASS",
-        "calculation_version": INDICATIVE_EXECUTION_CALCULATION_VERSION,
-    }
+    reference = (reference_bid + reference_ask) / Decimal("2")
+    quantity = INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD / reference
+    result = directional_quote_cost_metrics(
+        quote_1k_bid_value,
+        quote_1k_ask_value,
+        quote_100k_bid_value,
+        quote_100k_ask_value,
+        position_quantity=quantity,
+        quote_updated_at=quote_updated_at,
+        calculation_version=INDICATIVE_EXECUTION_CALCULATION_VERSION,
+        reference_price_source="VARIATIONAL_SIZE_1K_QUOTE_MIDPOINT",
+        target_quote_label="SIZE_100K",
+        reference_notional_usd=INDICATIVE_EXECUTION_REFERENCE_NOTIONAL_USD,
+    )
+    if result is not None:
+        result["quote_1k"] = result["reference_quote"]
+        result["quote_100k"] = result["target_quote"]
+        result["price_basis"] = "SAME_SNAPSHOT_SIZE_1K_MID_WITH_SIZE_100K_BID_ASK"
+    return result
 
 
 def quote_status(listing: VariationalListing, now: datetime) -> tuple[str, str | None]:

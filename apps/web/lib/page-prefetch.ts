@@ -11,6 +11,7 @@ import type {
 import type { ListingPage } from "@/components/ListingTracker";
 import type { MarketApiPage, MarketView } from "@/components/MarketExplorer";
 import type { SwapCostPayload } from "@/components/SwapCostSimulator";
+import type { LongHoldDetailPayload, LongHoldExperimentRecord, LongHoldPayload } from "@/components/LongHoldExperiment";
 import type { CursorPage, OlpMetricPoint, OlpOverview, OlpOverviewInitialData, OlpView, Pool, Risk, RiskMarket } from "@/components/OlpMonitor";
 import type { ProtocolOverviewInitialData } from "@/components/ProtocolOverviewContent";
 import type { CaptureData, CapturePayload } from "@/components/useCaptureData";
@@ -91,6 +92,33 @@ export async function prefetchMarketPage(view: MarketView) {
 
 export async function prefetchSwapCosts() {
   return serverApiGet<SwapCostPayload>("/api/v1/swap-costs");
+}
+
+export async function prefetchLongHold(requestedId?: string | null): Promise<{
+  experiments: LongHoldExperimentRecord[];
+  selected: string;
+  detail: LongHoldExperimentRecord | null;
+  error: string | null;
+}> {
+  const list = await serverApiGet<LongHoldPayload>("/api/v1/experiments/long-hold?limit=50");
+  const experiments = list.payload?.data.items ?? [];
+  const requested = requestedId && experiments.some(item => item.id === requestedId)
+    ? requestedId
+    : null;
+  const selected = requested
+    ?? experiments.find(item => item.status === "ACTIVE")?.id
+    ?? experiments[0]?.id
+    ?? "";
+  if (!selected) return { experiments, selected, detail: null, error: list.error };
+  const detail = await serverApiGet<LongHoldDetailPayload>(
+    `/api/v1/experiments/long-hold/${encodeURIComponent(selected)}?include_series=false`,
+  );
+  return {
+    experiments,
+    selected,
+    detail: detail.payload?.data ?? null,
+    error: list.error ?? detail.error,
+  };
 }
 
 export async function prefetchValueCapture(): Promise<ServerApiResult<CaptureData>> {

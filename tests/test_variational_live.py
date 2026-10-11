@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from carryscope.config import Settings
 from carryscope.market_data import (
     assets_from_snapshot,
+    directional_quote_cost_metrics,
     indicative_execution_metrics_100k,
     indicative_execution_na_reason_100k,
     markets_from_snapshot,
@@ -127,6 +128,29 @@ def test_backend_calculates_100k_indicative_execution_metrics_with_decimal() -> 
     assert short_entry["trading_fee_usd"] == "0"
     assert result["quality_status"] == "PASS"
     assert result["calculation_version"] == "variational-100k-directional-quote-cost-v1"
+
+
+def test_shared_directional_cost_matches_one_million_example() -> None:
+    result = directional_quote_cost_metrics(
+        "99.99",
+        "100.01",
+        "99.90",
+        "100.12",
+        position_quantity=Decimal("10000"),
+        quote_updated_at=datetime(2026, 9, 12, 0, 0, tzinfo=UTC),
+        calculation_version="variational-long-hold-directional-entry-cost-v2",
+        reference_price_source="VARIATIONAL_SIZE_1K_QUOTE_MIDPOINT",
+        target_quote_label="SIZE_1M",
+    )
+    assert result is not None
+    assert result["reference_price"] == "100.00"
+    assert result["reference_notional_usd"] == "1000000.00"
+    assert Decimal(result["long_entry"]["execution_cost_usd"]) == Decimal("1200")
+    assert Decimal(result["long_entry"]["execution_cost_bp"]) == Decimal("12")
+    assert Decimal(result["short_entry"]["execution_cost_usd"]) == Decimal("1000")
+    assert Decimal(result["short_entry"]["execution_cost_bp"]) == Decimal("10")
+    assert Decimal(result["round_trip"]["spread_cost_usd"]) == Decimal("2200")
+    assert Decimal(result["round_trip"]["spread_cost_bp"]) == Decimal("22")
 
 
 def test_backend_directional_cost_rejects_invalid_quote_geometry() -> None:

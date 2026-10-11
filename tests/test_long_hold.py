@@ -11,6 +11,7 @@ from carryscope.long_hold import (
     funding_cost,
     indicative_execution,
     l2_execution,
+    l2_reference_midpoint,
     normalized_position_quantity,
     simulated_equity,
     stability_metrics,
@@ -202,6 +203,40 @@ def test_common_quantity_and_l2_partial_last_level() -> None:
     assert long["consumed_levels"][-1]["quantity"] == "4000"
     assert short["consumed_levels"][-1]["quantity"] == "4000"
     assert long["quantity"] == short["quantity"]
+
+
+def test_l2_directional_cost_uses_same_book_midpoint() -> None:
+    book = {
+        "levels": [
+            [{"px": "99.90", "sz": "20000"}],
+            [{"px": "100.10", "sz": "20000"}],
+        ]
+    }
+    reference = l2_reference_midpoint(book)
+    assert reference == {
+        "best_bid": Decimal("99.90"),
+        "best_ask": Decimal("100.10"),
+        "reference_price": Decimal("100.00"),
+    }
+    quantity = Decimal("10000")
+    assert l2_execution(book, "LONG", quantity, reference["reference_price"])[
+        "execution_cost_usd"
+    ] == Decimal("1000")
+    assert l2_execution(book, "SHORT", quantity, reference["reference_price"])[
+        "execution_cost_usd"
+    ] == Decimal("1000")
+
+
+def test_l2_directional_cost_rejects_invalid_geometry() -> None:
+    with pytest.raises(ProviderUnavailable, match="INVALID_QUOTE_GEOMETRY"):
+        l2_reference_midpoint(
+            {
+                "levels": [
+                    [{"px": "100.10", "sz": "20000"}],
+                    [{"px": "99.90", "sz": "20000"}],
+                ]
+            }
+        )
 
 
 def test_directional_rate_is_not_flipped_again_for_short() -> None:
