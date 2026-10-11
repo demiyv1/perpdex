@@ -140,6 +140,9 @@ install -o root -g root -m 0644 \
   infra/systemd/carryscope-buybacks.timer \
   /etc/systemd/system/carryscope-buybacks.timer
 install -o root -g root -m 0644 \
+  infra/systemd/carryscope-experiment-funding.timer \
+  /etc/systemd/system/carryscope-experiment-funding.timer
+install -o root -g root -m 0644 \
   infra/systemd/carryscope-olp-core-flows.timer \
   /etc/systemd/system/carryscope-olp-core-flows.timer
 install -o root -g root -m 0644 \
