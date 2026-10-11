@@ -60,6 +60,7 @@ const streamLabel = (stream: string, language: "zh" | "en") => {
     protocol_events: { zh: "协议事件", en: "Protocol events" },
     pool_returns: { zh: "Pool 回流", en: "Pool returns" },
     receipt_flows: { zh: "交易回执", en: "Receipt flows" },
+    user_deposits: { zh: "已核验用户普通入金", en: "Verified ordinary user deposits" },
   };
   return labels[stream]?.[language] ?? stream;
 };

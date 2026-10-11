@@ -100,10 +100,14 @@ def _olp_meta(data: Any, *, sample_size: int = 0) -> dict[str, Any]:
         "data_confidence": "VERIFIED" if status == "READY_FOR_TEST_PUBLICATION" else "INCOMPLETE",
         "validation_status": "PASS" if status == "READY_FOR_TEST_PUBLICATION" else "NOT_TESTED",
         "sample_size": sample_size,
-        "na_reason": None if status == "READY_FOR_TEST_PUBLICATION" else "CHAIN_BACKFILL_OR_RECONCILIATION_INCOMPLETE",
+        "na_reason": None
+        if status == "READY_FOR_TEST_PUBLICATION"
+        else "CHAIN_BACKFILL_OR_RECONCILIATION_INCOMPLETE",
         "data_mode": settings.data_mode,
         "notice": "OLP Monitor is an independent verification layer, not an official Variational product.",
     }
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins,
@@ -195,7 +199,9 @@ def value_capture_overview() -> JSONResponse:
 
 @api_get("/api/v1/buybacks/runs/{run_id}", tags=["buybacks"])
 def buyback_events(
-    run_id: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+    run_id: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
 ) -> JSONResponse:
     data = _buyback_reader().events(run_id, offset, limit)
     if data is None:
@@ -417,8 +423,7 @@ def platform_stats() -> JSONResponse:
     snapshot = _live_snapshot()
     user_open_interest = sum(
         (
-            listing.open_interest.long_open_interest
-            + listing.open_interest.short_open_interest
+            listing.open_interest.long_open_interest + listing.open_interest.short_open_interest
             for listing in snapshot.stats.listings
         ),
         Decimal("0"),
@@ -507,10 +512,7 @@ def protocol_vault(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
         }
     )
     if settings.data_mode == "live":
-        meta["notice"] = (
-            "协议金库余额是指定地址的 Arbitrum "
-            "原生 USDC 日余额，不等同于会计净收入。"
-        )
+        meta["notice"] = "协议金库余额是指定地址的 Arbitrum 原生 USDC 日余额，不等同于会计净收入。"
     return api_response(
         {
             "label": "协议金库余额",
@@ -756,12 +758,12 @@ def _attach_indicative_execution_metrics(
                 quote_100k_bid,
                 quote_100k_ask,
                 quote_updated_at=quote_timestamp,
-            ) if reason is None else None
+            )
+            if reason is None
+            else None
         )
         item["reference_price"] = metrics.get("quote_reference_mid") if metrics else None
-        item["reference_price_source"] = (
-            metrics.get("reference_price_source") if metrics else None
-        )
+        item["reference_price_source"] = metrics.get("reference_price_source") if metrics else None
         item["reference_timestamp"] = quote_timestamp if metrics else None
         item["indicative_execution_100k"] = metrics
     return records
@@ -976,7 +978,9 @@ def swap_costs() -> JSONResponse:
             "页面每 30 秒读取统一市场快照，不按资产请求上游；"
             "严格名称分类识别出的新 Swap 自动进入结果，未完成时段或报价核验时保留为 N/A"
         )
-    return api_response({"items": records}, sample_size=len(records), cache_seconds=30, meta=source_meta)
+    return api_response(
+        {"items": records}, sample_size=len(records), cache_seconds=30, meta=source_meta
+    )
 
 
 @api_get("/api/v1/experiments/long-hold", tags=["experiments"])
@@ -1160,9 +1164,7 @@ def _listing_market_scope(
         market_id = item.get("market_id")
         if not market_id:
             continue
-        current_status_by_market[str(market_id)] = str(
-            item.get("market_status") or "UNKNOWN"
-        )
+        current_status_by_market[str(market_id)] = str(item.get("market_status") or "UNKNOWN")
 
     status_counts: dict[str, int] = {}
     for status in current_status_by_market.values():
@@ -1184,9 +1186,7 @@ def _listing_market_scope(
     return {
         "current_market_count": current_market_count,
         "historical_market_count": historical_market_count,
-        "current_not_observed_market_count": len(
-            historical_market_ids - current_market_ids
-        ),
+        "current_not_observed_market_count": len(historical_market_ids - current_market_ids),
         "market_status_counts": status_counts,
     }
 
@@ -1251,9 +1251,7 @@ def _listing_market_milestones(records: list[dict[str, Any]]) -> list[dict[str, 
                 "tradable_confirmed_at_semantics": "CARRYSCOPE_CAPTURE_CONFIRMED_AT",
                 "latest_event": latest.get("event", "UNKNOWN"),
                 "latest_event_at": latest.get("detected_at"),
-                "event_types": sorted(
-                    {str(item.get("event", "UNKNOWN")) for item in events}
-                ),
+                "event_types": sorted({str(item.get("event", "UNKNOWN")) for item in events}),
                 "event_count": len(events),
                 "raw_response_id": (
                     initial.get("raw_response_id")
@@ -1339,24 +1337,32 @@ def listings(
             str(item["detected_at"]) for item in all_records if item.get("detected_at") is not None
         ]
         last_seen_values = [
-            str(item["last_seen_at"]) for item in all_records if item.get("last_seen_at") is not None
+            str(item["last_seen_at"])
+            for item in all_records
+            if item.get("last_seen_at") is not None
         ]
         meta.update(
             {
                 "as_of": (
                     current_market_meta.get("as_of")
                     if current_market_meta
-                    else max(last_seen_values) if last_seen_values else meta["as_of"]
+                    else max(last_seen_values)
+                    if last_seen_values
+                    else meta["as_of"]
                 ),
                 "source_timestamp": (
                     current_market_meta.get("source_timestamp")
                     if current_market_meta
-                    else max(last_seen_values) if last_seen_values else None
+                    else max(last_seen_values)
+                    if last_seen_values
+                    else None
                 ),
                 "retrieved_at": (
                     current_market_meta.get("retrieved_at")
                     if current_market_meta
-                    else max(last_seen_values) if last_seen_values else meta["retrieved_at"]
+                    else max(last_seen_values)
+                    if last_seen_values
+                    else meta["retrieved_at"]
                 ),
                 "latest_event_at": max(detected_values) if detected_values else None,
                 "calculation_version": (
@@ -1387,9 +1393,7 @@ def listings(
             "response_view": view,
             "time_semantics": {
                 "detected_at": (
-                    "SYSTEM_FIRST_OBSERVED_AT"
-                    if view == "markets"
-                    else "EVENT_RECORDED_AT"
+                    "SYSTEM_FIRST_OBSERVED_AT" if view == "markets" else "EVENT_RECORDED_AT"
                 ),
                 "tradable_at": "PROVIDER_QUOTE_SOURCE_AT",
                 "tradable_confirmed_at": (
@@ -1512,7 +1516,11 @@ def rolling_reliability() -> JSONResponse:
 
 
 def _olp_backfilling() -> dict[str, Any]:
-    return {"timestamp": None, "publication_status": "BACKFILLING", "na_reason": "CHAIN_BACKFILL_OR_RECONCILIATION_INCOMPLETE"}
+    return {
+        "timestamp": None,
+        "publication_status": "BACKFILLING",
+        "na_reason": "CHAIN_BACKFILL_OR_RECONCILIATION_INCOMPLETE",
+    }
 
 
 def _olp_cursor_offset(cursor: str | None) -> int:
@@ -1535,13 +1543,19 @@ def olp_overview() -> JSONResponse:
     data = reader.overview() if reader else _olp_backfilling()
     data["expected_pool_creator_address"] = settings.olp_vault_address.lower()
     sample_size = int(data.get("total_pools", 0))
-    return api_response(data, sample_size=sample_size, meta=_olp_meta(data, sample_size=sample_size))
+    return api_response(
+        data, sample_size=sample_size, meta=_olp_meta(data, sample_size=sample_size)
+    )
 
 
 @api_get("/api/v1/olp/tvl/history", tags=["olp"])
 def olp_tvl_history(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
     reader = _olp_reader()
-    data = reader.metric_history(["onchain_verified_tvl", "official_tvl", "core_olp_vault"], days) if reader else []
+    data = (
+        reader.metric_history(["onchain_verified_tvl", "official_tvl", "core_olp_vault"], days)
+        if reader
+        else []
+    )
     return api_response(data, sample_size=len(data), cache_seconds=300)
 
 
@@ -1555,19 +1569,23 @@ def olp_vault_history(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
 @api_get("/api/v1/olp/flows", tags=["olp"])
 def olp_flows(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
     reader = _olp_reader()
-    data = reader.metric_history(
-        [
-            "core_olp_injection_24h",
-            "unverified_source_injection_24h",
-            "pool_to_core_olp_24h",
-            "net_pool_deployment_24h",
-            "external_capital_inflow_24h",
-            "external_capital_outflow_24h",
-            "external_net_contribution_24h",
-            "core_olp_vault_change_24h",
-        ],
-        days,
-    ) if reader else []
+    data = (
+        reader.metric_history(
+            [
+                "core_olp_injection_24h",
+                "unverified_source_injection_24h",
+                "pool_to_core_olp_24h",
+                "net_pool_deployment_24h",
+                "external_capital_inflow_24h",
+                "external_capital_outflow_24h",
+                "external_net_contribution_24h",
+                "core_olp_vault_change_24h",
+            ],
+            days,
+        )
+        if reader
+        else []
+    )
     return api_response(data, sample_size=len(data), cache_seconds=300)
 
 
@@ -1581,12 +1599,16 @@ def olp_pools(
     reader = _olp_reader()
     page_limit = min(limit, settings.max_page_size)
     offset = _olp_cursor_offset(cursor)
-    rows, total = reader.pool_page(
-        search=search,
-        sort=sort,
-        offset=offset,
-        limit=page_limit,
-    ) if reader else ([], 0)
+    rows, total = (
+        reader.pool_page(
+            search=search,
+            sort=sort,
+            offset=offset,
+            limit=page_limit,
+        )
+        if reader
+        else ([], 0)
+    )
     next_offset = offset + len(rows)
     page = {
         "items": rows,
@@ -1650,6 +1672,38 @@ def olp_settlements(
     return api_response(page, sample_size=total, cache_seconds=60)
 
 
+@api_get("/api/v1/olp/user-deposits", tags=["olp"])
+def olp_user_deposits(
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    search: str | None = Query(None, max_length=128),
+) -> JSONResponse:
+    reader = _olp_reader()
+    page_limit = min(limit, settings.max_page_size)
+    offset = _olp_cursor_offset(cursor)
+    rows, total = (
+        reader.user_deposit_page(
+            search=search,
+            offset=offset,
+            limit=page_limit,
+        )
+        if reader
+        else ([], 0)
+    )
+    next_offset = offset + len(rows)
+    page = {
+        "items": rows,
+        "page": {
+            "limit": page_limit,
+            "total": total,
+            "retention_days": settings.olp_user_deposit_retention_days,
+            "next_cursor": _olp_cursor(next_offset) if next_offset < total else None,
+            "has_more": next_offset < total,
+        },
+    }
+    return api_response(page, sample_size=total, cache_seconds=300)
+
+
 @api_get("/api/v1/olp/risk", tags=["olp"])
 def olp_risk() -> JSONResponse:
     reader = _olp_reader()
@@ -1662,8 +1716,19 @@ def olp_risk() -> JSONResponse:
         key=lambda item: Decimal(str(item.get("imbalance_ratio") or "-1")),
         default=None,
     )
-    data = {"timestamp": overview.get("timestamp"), "publication_status": overview.get("publication_status", "BACKFILLING"), "total_oi": overview.get("total_oi"), "gross_implied_olp_exposure": overview.get("gross_implied_olp_exposure"), "core_olp_vault": overview.get("core_olp_vault"), "vault_to_gross_implied_exposure": str(core / gross) if gross else None, "vault_to_exposure_classification": "EXPERIMENTAL", "largest_market_imbalance": largest_imbalance}
-    return api_response(data, sample_size=len(markets), meta=_olp_meta(data, sample_size=len(markets)))
+    data = {
+        "timestamp": overview.get("timestamp"),
+        "publication_status": overview.get("publication_status", "BACKFILLING"),
+        "total_oi": overview.get("total_oi"),
+        "gross_implied_olp_exposure": overview.get("gross_implied_olp_exposure"),
+        "core_olp_vault": overview.get("core_olp_vault"),
+        "vault_to_gross_implied_exposure": str(core / gross) if gross else None,
+        "vault_to_exposure_classification": "EXPERIMENTAL",
+        "largest_market_imbalance": largest_imbalance,
+    }
+    return api_response(
+        data, sample_size=len(markets), meta=_olp_meta(data, sample_size=len(markets))
+    )
 
 
 @api_get("/api/v1/olp/risk/history", tags=["olp"])
@@ -1674,7 +1739,9 @@ def olp_risk_history(days: int = Query(30, ge=1, le=365)) -> JSONResponse:
 
 
 @api_get("/api/v1/olp/risk/markets", tags=["olp"])
-def olp_risk_markets(cursor: str | None = None, limit: int = Query(50, ge=1, le=100)) -> JSONResponse:
+def olp_risk_markets(
+    cursor: str | None = None, limit: int = Query(50, ge=1, le=100)
+) -> JSONResponse:
     reader = _olp_reader()
     rows = reader.risk_markets() if reader else []
     return api_response(paginate(rows, cursor, limit), sample_size=len(rows), cache_seconds=60)
@@ -1691,9 +1758,7 @@ def olp_anomalies(cursor: str | None = None, limit: int = Query(50, ge=1, le=100
 def olp_methodology() -> JSONResponse:
     data = {
         "version": OLP_CALCULATION_VERSION,
-        "data_scope": "OLP_CORE_LEDGER"
-        if settings.olp_data_scope == "core"
-        else "FULL_SETTLEMENT",
+        "data_scope": "OLP_CORE_LEDGER" if settings.olp_data_scope == "core" else "FULL_SETTLEMENT",
         "event_retention": {
             "database_rows": settings.olp_core_event_retention_rows,
             "public_search_rows": settings.olp_core_event_public_rows,
@@ -1705,11 +1770,20 @@ def olp_methodology() -> JSONResponse:
             "scope": "OFFICIAL_CORE_OLP_NATIVE_USDC_WITH_NON_POOL_COUNTERPARTIES",
             "evidence": "ADDRESS_AMOUNT_BLOCK_TX_HASH_WITHOUT_FULL_RECEIPT",
         },
+        "user_deposit_retention": {
+            "database_days": settings.olp_user_deposit_retention_days,
+            "backfill_blocks": settings.olp_user_deposit_backfill_blocks,
+            "scope": "ORDINARY_DEPOSIT_USDC_ONLY",
+            "evidence": (
+                "DEPOSIT_USDC_CALL_PLUS_POOL_PARTICIPANT_RELATION_PLUS_NATIVE_USDC_TRANSFER"
+            ),
+        },
         "retained_chain_data": [
             "PoolCreated registry",
             "latest bounded PoolCreated and OLPToPoolTransfer event ledger",
             "Pool to Core OLP USDC returns",
             "bounded compact non-Pool Core OLP USDC inflows and outflows",
+            "bounded ordinary depositUSDC user-side evidence",
             "retained-event reconciliation evidence",
             "current wallet and pool balances",
             "aggregate metric history",
@@ -1721,7 +1795,8 @@ def olp_methodology() -> JSONResponse:
             "core-ledger rows outside configured rolling windows",
             "DepositedAtomic",
             "BatchDepositedAtomic",
-            "ordinary Deposited and Withdrawn",
+            "ordinary Withdrawn event history",
+            "Deposited events not produced by the ordinary depositUSDC call path",
             "OtherPartyAdded event history",
             "counterparty receipt-flow history",
             "per-pool balance changes after aggregate-only retention activation",
@@ -1756,8 +1831,9 @@ def olp_methodology() -> JSONResponse:
                 "classification)"
             ),
             "user_deposits_yesterday": (
-                "sum(reconciled OLPToPoolTransfer.amount during the previous complete UTC day "
-                "from on-chain source addresses other than configured Core OLP and Loss Refund)"
+                "sum(native USDC transfers into registered Settlement Pools during the previous "
+                "complete UTC day where the successful Oracle depositUSDC call sender matches "
+                "the Pool's registered user-side participant); ordinary depositUSDC only"
             ),
             "net_pool_deployment": (
                 "core_olp_to_pools - pools_to_core_olp; N/A while any funding source is unverified"
@@ -1777,6 +1853,9 @@ def olp_methodology() -> JSONResponse:
             "External Core OLP inflow is not confirmed user funding or team funding.",
             "An OLPToPoolTransfer event name does not prove its olpWallet is the configured Core "
             "OLP vault.",
+            "A Deposited event is not treated as a user deposit unless the transaction is a "
+            "successful Oracle depositUSDC call, the call sender matches a registered Pool "
+            "participant, and one exact native-USDC transfer reaches that Pool.",
             "In Omni's User-to-OLP pool model, otherAddresses represent the user-side settlement party; the address may differ from the user's connected wallet EOA.",
             "Public chain events do not currently reveal a verifiable instrument, side, quantity "
             "or entry price for a user.",
@@ -1818,11 +1897,15 @@ def data_health() -> JSONResponse:
     health["swap_schedule"] = schedule
     try:
         reader = _olp_reader()
-        health["olp_monitor"] = reader.health() if reader else {
-            "overall": "NOT_TESTED",
-            "publication_gate": "BACKFILLING",
-            "checkpoints": [],
-        }
+        health["olp_monitor"] = (
+            reader.health()
+            if reader
+            else {
+                "overall": "NOT_TESTED",
+                "publication_gate": "BACKFILLING",
+                "checkpoints": [],
+            }
+        )
     except Exception:
         health["olp_monitor"] = {
             "overall": "UNAVAILABLE",

@@ -27,6 +27,7 @@ from .models import (
     OLPReconciliationResult,
     OLPSettlementDailySnapshot,
     OLPSnapshotRun,
+    OLPUserDepositEvent,
     PoolBalanceSnapshot,
     PoolCurrentBalance,
     SettlementPool,
@@ -46,8 +47,9 @@ USDC_DECIMALS = 6
 USDC_SCALE = Decimal(10) ** USDC_DECIMALS
 PARSER_VERSION = "olp-chain-v1"
 CORE_LEDGER_PARSER_VERSION = "olp-core-ledger-v1"
+USER_DEPOSIT_PARSER_VERSION = "variational-user-deposits-v1"
 CALCULATION_VERSION = "olp-monitor-p0-v6"
-SETTLEMENT_DAILY_CALCULATION_VERSION = "olp-settlement-daily-v2"
+SETTLEMENT_DAILY_CALCULATION_VERSION = "variational-user-deposits-v1"
 RECONCILIATION_VERSION = "olp-transfer-reconciliation-v2"
 MIN_VALID_BLOCK_TIME = datetime(2020, 1, 1, tzinfo=UTC)
 
@@ -62,6 +64,7 @@ TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523
 BALANCE_OF_SELECTOR = "70a08231"
 DECIMALS_SELECTOR = "313ce567"
 TRY_AGGREGATE_SELECTOR = "bce38bd7"
+DEPOSIT_USDC_SELECTOR = "0x9180f580"
 
 
 class OLPProviderError(RuntimeError):
@@ -110,6 +113,65 @@ def raw_usdc(value: int) -> Decimal:
     if value < 0:
         raise ValueError("USDC amount cannot be negative")
     return Decimal(value) / USDC_SCALE
+
+
+def decode_deposit_usdc_input(value: str) -> dict[str, int | str]:
+    """Decode depositUSDC(address,uint256,uint128,uint128) without trusting tx.from."""
+
+    normalized = value.lower()
+    expected_length = 2 + 8 + (64 * 4)
+    if not normalized.startswith(DEPOSIT_USDC_SELECTOR) or len(normalized) != expected_length:
+        raise ValueError("not a canonical depositUSDC call")
+    payload = bytes.fromhex(normalized[10:])
+    words = [int.from_bytes(payload[offset : offset + 32], "big") for offset in range(0, 128, 32)]
+    if words[0] >= 2**160 or words[2] >= 2**128 or words[3] >= 2**128:
+        raise ValueError("depositUSDC argument width changed")
+    return {
+        "sender": "0x" + words[0].to_bytes(20, "big").hex(),
+        "amount_raw": words[1],
+        "pool_uuid": words[2],
+        "transfer_uuid": words[3],
+    }
+
+
+def reconcile_user_deposit_transfer(
+    receipt: Mapping[str, Any],
+    *,
+    token_address: str,
+    depositor_address: str,
+    pool_address: str,
+    expected_amount_raw: int,
+) -> dict[str, int | str | None]:
+    """Find one exact native-USDC depositor-to-Pool transfer in a successful receipt."""
+
+    status = receipt.get("status")
+    status_value = int(status, 16) if isinstance(status, str) else int(status or 0)
+    if status_value != 1:
+        return {"status": "FAIL", "reason": "RECEIPT_FAILED", "transfer_log_index": None}
+    token = normalize_address(token_address)
+    depositor = normalize_address(depositor_address)
+    pool = normalize_address(pool_address)
+    matches: list[int] = []
+    for raw in cast(Sequence[dict[str, Any]], receipt.get("logs", [])):
+        if str(raw.get("address", "")).lower() != token:
+            continue
+        try:
+            transfer = decode_transfer(raw)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (
+            transfer["from_address"] == depositor
+            and transfer["to_address"] == pool
+            and int(transfer["amount_raw"]) == expected_amount_raw
+        ):
+            matches.append(int(str(raw["logIndex"]), 16))
+    if len(matches) != 1:
+        return {
+            "status": "FAIL",
+            "reason": "TRANSFER_NOT_UNIQUE" if matches else "TRANSFER_NOT_FOUND",
+            "transfer_log_index": None,
+        }
+    return {"status": "PASS", "reason": None, "transfer_log_index": matches[0]}
 
 
 def reconcile_olp_transfers(
@@ -541,6 +603,12 @@ class ArbitrumRPC:
             raise OLPProviderError("RPC batch returned a missing receipt")
         return [cast(dict[str, Any], item) for item in results]
 
+    def transactions(self, tx_hashes: Sequence[str]) -> list[dict[str, Any]]:
+        results = self.rpc_batch([("eth_getTransactionByHash", [tx_hash]) for tx_hash in tx_hashes])
+        if any(not item for item in results):
+            raise OLPProviderError("RPC batch returned a missing transaction")
+        return [cast(dict[str, Any], item) for item in results]
+
     def call(self, to: str, data: str, block: int) -> str:
         return cast(
             str, self.rpc("eth_call", [{"to": normalize_address(to), "data": data}, hex(block)])
@@ -740,50 +808,46 @@ def settlement_daily_user_deposits(
     session: Session,
     window_start: datetime,
     window_end: datetime,
-    *,
-    core_address: str,
-) -> tuple[Decimal, int]:
-    """Sum reconciled non-Core/non-refund funding sources for one UTC day.
+) -> dict[str, Any]:
+    """Summarize ordinary depositUSDC evidence for one complete UTC day."""
 
-    Product terminology treats each remaining on-chain source address as a
-    user source.  This classification is address-based and deliberately does
-    not attempt to establish the real-world identity behind the address.
-    """
+    usdc_quantum = Decimal("0.000001")
 
     events = list(
         session.scalars(
-            select(ClearingEvent).where(
-                ClearingEvent.event_type == "olp_to_pool_transfer",
-                ClearingEvent.block_timestamp >= window_start,
-                ClearingEvent.block_timestamp < window_end,
-                ClearingEvent.reconciled.is_(True),
+            select(OLPUserDepositEvent).where(
+                OLPUserDepositEvent.block_timestamp >= window_start,
+                OLPUserDepositEvent.block_timestamp < window_end,
             )
         )
     )
-    source_addresses = {
-        normalize_address(event.party_one)
+    verified = [
+        event
         for event in events
-        if event.party_one is not None
+        if event.quality_status == "PASS" and event.classification == "VERIFIED_USER_SIDE"
+    ]
+    unclassified = [
+        event
+        for event in events
+        if event.quality_status == "PASS" and event.classification == "UNCLASSIFIED"
+    ]
+    failed = [event for event in events if event.quality_status != "PASS"]
+    return {
+        "verified_usdc": sum(
+            (event.amount_usdc or Decimal(0) for event in verified),
+            start=Decimal(0),
+        ).quantize(usdc_quantum),
+        "verified_event_count": len(verified),
+        "verified_source_addresses": len({event.depositor_address for event in verified}),
+        "unclassified_usdc": sum(
+            (event.amount_usdc or Decimal(0) for event in unclassified),
+            start=Decimal(0),
+        ).quantize(usdc_quantum),
+        "unclassified_event_count": len(unclassified),
+        "unclassified_source_addresses": len({event.depositor_address for event in unclassified}),
+        "failed_event_count": len(failed),
+        "coverage": "ORDINARY_DEPOSIT_USDC_ONLY",
     }
-    registered_sources = (
-        list(
-            session.scalars(
-                select(WalletRegistry).where(
-                    WalletRegistry.chain == "arbitrum",
-                    WalletRegistry.address.in_(source_addresses),
-                )
-            )
-        )
-        if source_addresses
-        else []
-    )
-    summary = olp_injection_source_summary(
-        events,
-        core_address=core_address,
-        wallet_roles={normalize_address(row.address): row.role for row in registered_sources},
-    )
-    addresses = cast(list[str], summary["unverified_addresses"])
-    return cast(Decimal, summary["unverified"]), len(addresses)
 
 
 class OLPIndexer:
@@ -794,6 +858,7 @@ class OLPIndexer:
         "pool-returns",
         "core-flows",
         "receipt-flows",
+        "user-deposits",
         "wallet-balances",
         "balances",
         "stats",
@@ -826,6 +891,7 @@ class OLPIndexer:
             "protocol-events",
             "pool-returns",
             "core-flows",
+            "user-deposits",
             "wallet-balances",
             "balances",
             "reconcile",
@@ -847,6 +913,8 @@ class OLPIndexer:
             return self._index_core_external_flows()
         if job == "receipt-flows":
             return self._index_receipt_flows()
+        if job == "user-deposits":
+            return self._index_user_deposits()
         if job == "wallet-balances":
             return self._snapshot_monitored_wallets()
         if job == "balances":
@@ -1125,9 +1193,7 @@ class OLPIndexer:
         session.flush()
         return True
 
-    def _insert_core_external_flow(
-        self, session: Session, flow: CoreOLPExternalFlow
-    ) -> bool:
+    def _insert_core_external_flow(self, session: Session, flow: CoreOLPExternalFlow) -> bool:
         if self.engine.dialect.name == "postgresql":
             statement = (
                 pg_insert(CoreOLPExternalFlow)
@@ -1139,6 +1205,21 @@ class OLPIndexer:
         if session.get(CoreOLPExternalFlow, flow.id) is not None:
             return False
         session.add(flow)
+        session.flush()
+        return True
+
+    def _insert_user_deposit_event(self, session: Session, event: OLPUserDepositEvent) -> bool:
+        if self.engine.dialect.name == "postgresql":
+            statement = (
+                pg_insert(OLPUserDepositEvent)
+                .values(**self._insert_values(event))
+                .on_conflict_do_nothing(constraint="uq_olp_user_deposit_event")
+                .returning(OLPUserDepositEvent.id)
+            )
+            return session.scalar(statement) is not None
+        if session.get(OLPUserDepositEvent, event.id) is not None:
+            return False
+        session.add(event)
         session.flush()
         return True
 
@@ -1795,9 +1876,7 @@ class OLPIndexer:
             )
             if (
                 session.scalar(
-                    select(SettlementPool.id).where(
-                        SettlementPool.pool_address == counterparty
-                    )
+                    select(SettlementPool.id).where(SettlementPool.pool_address == counterparty)
                 )
                 is not None
             ):
@@ -1850,6 +1929,267 @@ class OLPIndexer:
             "inbound": inbound,
             "outbound": outbound,
         }
+
+    def _index_user_deposits(self) -> dict[str, Any]:
+        """Index only ordinary depositUSDC evidence, not every Pool settlement event."""
+
+        rows = candidate_transactions = deposited_logs = chunks = 0
+        oracle = normalize_address(self.settings.variational_oracle_address)
+        excluded_roles = {
+            "core_olp",
+            "loss_refund",
+            "treasury",
+            "hedging_wallet",
+            "oracle",
+            "factory",
+            "settlement_pool",
+        }
+
+        def paced_transactions(tx_hashes: Sequence[str]) -> list[dict[str, Any]]:
+            result: list[dict[str, Any]] = []
+            batch_size = self.settings.olp_user_deposit_rpc_batch_size
+            for offset in range(0, len(tx_hashes), batch_size):
+                result.extend(self.rpc.transactions(tx_hashes[offset : offset + batch_size]))
+                if offset + batch_size < len(tx_hashes):
+                    time.sleep(self.settings.olp_user_deposit_rpc_pause_seconds)
+            return result
+
+        def paced_receipts(tx_hashes: Sequence[str]) -> list[dict[str, Any]]:
+            result: list[dict[str, Any]] = []
+            batch_size = self.settings.olp_user_deposit_rpc_batch_size
+            for offset in range(0, len(tx_hashes), batch_size):
+                result.extend(self.rpc.receipts(tx_hashes[offset : offset + batch_size]))
+                if offset + batch_size < len(tx_hashes):
+                    time.sleep(self.settings.olp_user_deposit_rpc_pause_seconds)
+            return result
+
+        with self.engine.connect() as connection, Session(bind=connection) as session:
+            if not self._try_job_lock(session, "user_deposits"):
+                return {
+                    "job": "user-deposits",
+                    "status": "LOCKED",
+                    "rows_written": 0,
+                    "candidate_transactions": 0,
+                    "deposited_logs": 0,
+                    "chunks": 0,
+                }
+            safe_head = self.rpc.latest_block() - self.settings.arbitrum_safe_block_lag
+            initial_start = max(
+                self.settings.olp_backfill_start_block,
+                safe_head - self.settings.olp_user_deposit_backfill_blocks + 1,
+            )
+            checkpoint = self._checkpoint(
+                session,
+                "user_deposits",
+                start_block=initial_start,
+                coverage_start_at=_block_time(self._block(initial_start)),
+            )
+            checkpoint.parser_version = USER_DEPOSIT_PARSER_VERSION
+            checkpoint.chunk_size = min(
+                checkpoint.chunk_size,
+                self.settings.olp_user_deposit_log_chunk_max,
+            )
+            pool_rows = list(
+                session.execute(
+                    select(SettlementPool.pool_address, SettlementPool.pool_uuid_decimal)
+                )
+            )
+            pool_uuids = {
+                normalize_address(str(address)): int(uuid_decimal)
+                for address, uuid_decimal in pool_rows
+            }
+            parties: dict[str, set[str]] = {}
+            for pool, party in session.execute(
+                select(SettlementPoolParty.pool_address, SettlementPoolParty.party_address)
+            ):
+                parties.setdefault(normalize_address(str(pool)), set()).add(
+                    normalize_address(str(party))
+                )
+            wallet_roles = {
+                normalize_address(row.address): row.role
+                for row in session.scalars(
+                    select(WalletRegistry).where(WalletRegistry.chain == "arbitrum")
+                )
+            }
+
+            while (
+                checkpoint.next_block <= safe_head
+                and chunks < self.settings.olp_user_deposit_max_chunks_per_run
+            ):
+                start = checkpoint.next_block
+                end = min(safe_head, start + checkpoint.chunk_size - 1)
+                try:
+                    logs = self.rpc.logs(None, [DEPOSITED_TOPIC], start, end)
+                except OLPProviderError:
+                    if checkpoint.chunk_size > 100:
+                        checkpoint.chunk_size = max(100, checkpoint.chunk_size // 2)
+                        checkpoint.error = {"reason": "RPC_RANGE_REDUCED"}
+                        session.commit()
+                        continue
+                    checkpoint.status = "FAILED"
+                    checkpoint.error = {"reason": "RPC_DEPOSITED_LOG_SCAN_FAILED"}
+                    session.commit()
+                    raise
+                deposited_logs += len(logs)
+                grouped: dict[str, list[dict[str, Any]]] = {}
+                for log in logs:
+                    grouped.setdefault(str(log["transactionHash"]).lower(), []).append(log)
+                tx_hashes = sorted(grouped)
+                transactions = paced_transactions(tx_hashes)
+                by_hash = {
+                    str(transaction["hash"]).lower(): transaction for transaction in transactions
+                }
+                candidate_hashes = [
+                    tx_hash
+                    for tx_hash in tx_hashes
+                    if str(by_hash[tx_hash].get("to") or "").lower() == oracle
+                    and str(by_hash[tx_hash].get("input", ""))[:10].lower() == DEPOSIT_USDC_SELECTOR
+                ]
+                candidate_transactions += len(candidate_hashes)
+                receipts = paced_receipts(candidate_hashes)
+                receipts_by_hash = {
+                    str(receipt["transactionHash"]).lower(): receipt for receipt in receipts
+                }
+
+                for tx_hash in candidate_hashes:
+                    transaction = by_hash[tx_hash]
+                    call = decode_deposit_usdc_input(str(transaction["input"]))
+                    depositor = normalize_address(str(call["sender"]))
+                    matching: list[tuple[dict[str, Any], dict[str, Any]]] = []
+                    for log in grouped[tx_hash]:
+                        decoded = decode_settlement_event(log)
+                        pool = normalize_address(str(decoded["pool_address"]))
+                        if (
+                            pool_uuids.get(pool) == int(call["pool_uuid"])
+                            and normalize_address(str(decoded["party_one"])) == depositor
+                        ):
+                            matching.append((log, decoded))
+                    if len(matching) != 1:
+                        checkpoint.status = "FAILED"
+                        checkpoint.error = {
+                            "reason": "DEPOSIT_USDC_EVENT_MAPPING_NOT_UNIQUE",
+                            "tx_hash": tx_hash,
+                            "matching_events": len(matching),
+                        }
+                        checkpoint.updated_at = datetime.now(UTC)
+                        session.commit()
+                        raise OLPProviderError(
+                            f"depositUSDC event mapping is not unique for {tx_hash}"
+                        )
+                    log, decoded = matching[0]
+                    pool = normalize_address(str(decoded["pool_address"]))
+                    amount_raw = int(decoded["party_one_amount_raw"])
+                    reconciliation = reconcile_user_deposit_transfer(
+                        receipts_by_hash[tx_hash],
+                        token_address=self.settings.olp_usdc_contract,
+                        depositor_address=depositor,
+                        pool_address=pool,
+                        expected_amount_raw=amount_raw,
+                    )
+                    if reconciliation["status"] != "PASS":
+                        checkpoint.status = "FAILED"
+                        checkpoint.error = {
+                            "reason": "DEPOSIT_USDC_TRANSFER_RECONCILIATION_FAILED",
+                            "tx_hash": tx_hash,
+                            "detail": reconciliation["reason"],
+                        }
+                        checkpoint.updated_at = datetime.now(UTC)
+                        session.commit()
+                        raise OLPProviderError(
+                            f"depositUSDC transfer reconciliation failed for {tx_hash}: "
+                            f"{reconciliation['reason']}"
+                        )
+                    transfer_log_index = reconciliation["transfer_log_index"]
+                    if not isinstance(transfer_log_index, int):
+                        checkpoint.status = "FAILED"
+                        checkpoint.error = {
+                            "reason": "DEPOSIT_USDC_TRANSFER_LOG_INDEX_MISSING",
+                            "tx_hash": tx_hash,
+                        }
+                        checkpoint.updated_at = datetime.now(UTC)
+                        session.commit()
+                        raise OLPProviderError(
+                            f"depositUSDC transfer log index missing for {tx_hash}"
+                        )
+                    role = wallet_roles.get(depositor)
+                    verified_user = (
+                        depositor in parties.get(pool, set()) and role not in excluded_roles
+                    )
+                    classification = "VERIFIED_USER_SIDE" if verified_user else "UNCLASSIFIED"
+                    reason = None
+                    if not verified_user:
+                        reason = (
+                            f"REGISTERED_{role.upper()}"
+                            if role in excluded_roles
+                            else "PARTY_NOT_REGISTERED_FOR_POOL"
+                        )
+                    block_number = int(str(log["blockNumber"]), 16)
+                    self._prefetch_log_blocks([log])
+                    block = self._block(block_number)
+                    event_log_index = int(str(log["logIndex"]), 16)
+                    event = OLPUserDepositEvent(
+                        id=_id("user-deposit", tx_hash, event_log_index),
+                        chain_id=self.settings.arbitrum_chain_id,
+                        block_number=block_number,
+                        block_hash=str(log["blockHash"]).lower(),
+                        block_timestamp=_block_time(block),
+                        tx_hash=tx_hash,
+                        event_log_index=event_log_index,
+                        transfer_log_index=transfer_log_index,
+                        pool_address=pool,
+                        pool_uuid_decimal=Decimal(int(call["pool_uuid"])),
+                        depositor_address=depositor,
+                        transaction_sender=normalize_address(str(transaction["from"])),
+                        call_selector=DEPOSIT_USDC_SELECTOR,
+                        call_amount_raw=Decimal(int(call["amount_raw"])),
+                        transfer_amount_raw=Decimal(amount_raw),
+                        amount_usdc=raw_usdc(amount_raw),
+                        classification=classification,
+                        quality_status="PASS",
+                        na_reason=reason,
+                        parser_version=USER_DEPOSIT_PARSER_VERSION,
+                        evidence={
+                            "transaction_to": oracle,
+                            "input_sender_matches_event_party": True,
+                            "input_pool_uuid_matches_registry": True,
+                            "native_usdc_transfer_matches_event": True,
+                            "participant_relation_verified": verified_user,
+                            "coverage": "ORDINARY_DEPOSIT_USDC_ONLY",
+                        },
+                    )
+                    rows += int(self._insert_user_deposit_event(session, event))
+
+                confirmed = self._block(end)
+                checkpoint.last_confirmed_block = end
+                checkpoint.last_confirmed_block_hash = str(confirmed["hash"]).lower()
+                checkpoint.next_block = end + 1
+                checkpoint.chunk_size = min(
+                    self.settings.olp_user_deposit_log_chunk_max,
+                    max(100, int(checkpoint.chunk_size * 1.2)),
+                )
+                checkpoint.status = (
+                    "CAUGHT_UP" if checkpoint.next_block > safe_head else "BACKFILLING"
+                )
+                checkpoint.updated_at = datetime.now(UTC)
+                checkpoint.error = None
+                session.commit()
+                chunks += 1
+
+            return {
+                "job": "user-deposits",
+                "status": checkpoint.status,
+                "rows_written": rows,
+                "candidate_transactions": candidate_transactions,
+                "deposited_logs": deposited_logs,
+                "next_block": checkpoint.next_block,
+                "safe_head": safe_head,
+                "coverage_start_block": checkpoint.coverage_start_block,
+                "coverage_start_at": checkpoint.coverage_start_at.isoformat()
+                if checkpoint.coverage_start_at
+                else None,
+                "chunks": chunks,
+                "calculation_version": USER_DEPOSIT_PARSER_VERSION,
+            }
 
     def _receipt_checkpoint(self, session: Session) -> OLPIndexerCheckpoint:
         checkpoint = session.scalar(
@@ -2445,23 +2785,41 @@ class OLPIndexer:
             checkpoint_covers_block(checkpoints.get(stream), run.block_number)
             for stream in required_streams
         )
-        if not streams_ready:
+        deposit_checkpoint = checkpoints.get("user_deposits")
+        deposit_stream_ready = bool(
+            deposit_checkpoint is not None
+            and deposit_checkpoint.status == "CAUGHT_UP"
+            and deposit_checkpoint.coverage_start_at is not None
+            and deposit_checkpoint.coverage_start_at <= window_start
+            and deposit_checkpoint.updated_at >= window_end
+        )
+        if not streams_ready or not deposit_stream_ready:
             return {
                 "status": "BLOCKED",
                 "day_utc": day_utc,
-                "reason": "DAILY_SNAPSHOT_INCOMPLETE",
+                "reason": (
+                    "USER_DEPOSIT_BACKFILL_INCOMPLETE"
+                    if streams_ready
+                    else "DAILY_SNAPSHOT_INCOMPLETE"
+                ),
             }
+        assert deposit_checkpoint is not None
         new_pool_addresses, active_pool_addresses = settlement_daily_activity_counts(
             session,
             window_start,
             window_end,
         )
-        user_deposit_usdc, user_deposit_source_addresses = settlement_daily_user_deposits(
+        user_deposits = settlement_daily_user_deposits(
             session,
             window_start,
             window_end,
-            core_address=self.settings.olp_vault_address,
         )
+        if int(user_deposits["failed_event_count"]) > 0:
+            return {
+                "status": "BLOCKED",
+                "day_utc": day_utc,
+                "reason": "USER_DEPOSIT_RECONCILIATION_FAILED",
+            }
         calculated_at = datetime.now(UTC)
         session.add(
             OLPSettlementDailySnapshot(
@@ -2471,8 +2829,14 @@ class OLPIndexer:
                 window_end_utc=window_end,
                 new_pool_addresses=new_pool_addresses,
                 active_pool_addresses=active_pool_addresses,
-                user_deposit_usdc=user_deposit_usdc,
-                user_deposit_source_addresses=user_deposit_source_addresses,
+                user_deposit_usdc=cast(Decimal, user_deposits["verified_usdc"]),
+                user_deposit_source_addresses=int(user_deposits["verified_source_addresses"]),
+                user_deposit_event_count=int(user_deposits["verified_event_count"]),
+                user_deposit_unclassified_usdc=cast(Decimal, user_deposits["unclassified_usdc"]),
+                user_deposit_unclassified_source_addresses=int(
+                    user_deposits["unclassified_source_addresses"]
+                ),
+                user_deposit_coverage=str(user_deposits["coverage"]),
                 completeness="PASS",
                 calculation_version=SETTLEMENT_DAILY_CALCULATION_VERSION,
                 source_checkpoint_evidence={
@@ -2485,9 +2849,23 @@ class OLPIndexer:
                         }
                         for stream in required_streams
                     },
+                    "user_deposit_stream": {
+                        "status": deposit_checkpoint.status,
+                        "last_confirmed_block": deposit_checkpoint.last_confirmed_block,
+                        "coverage_start_block": deposit_checkpoint.coverage_start_block,
+                        "coverage_start_at": deposit_checkpoint.coverage_start_at.isoformat()
+                        if deposit_checkpoint.coverage_start_at
+                        else None,
+                        "parser_version": deposit_checkpoint.parser_version,
+                    },
                     "user_deposit_basis": (
-                        "RECONCILED_OLP_TO_POOL_TRANSFER_FROM_NON_CORE_NON_REFUND_ADDRESS"
+                        "RECONCILED_DEPOSIT_USDC_CALL_TO_REGISTERED_SETTLEMENT_POOL"
                     ),
+                    "user_deposit_identity": (
+                        "CALL_SENDER_MATCHES_POOL_CREATED_OR_OTHER_PARTY_PARTICIPANT"
+                    ),
+                    "user_deposit_coverage": user_deposits["coverage"],
+                    "unclassified_event_count": user_deposits["unclassified_event_count"],
                 },
                 calculated_at=calculated_at,
             )
@@ -2505,8 +2883,14 @@ class OLPIndexer:
             "day_utc": day_utc,
             "new_pool_addresses": new_pool_addresses,
             "active_pool_addresses": active_pool_addresses,
-            "user_deposit_usdc": str(user_deposit_usdc),
-            "user_deposit_source_addresses": user_deposit_source_addresses,
+            "user_deposit_usdc": str(user_deposits["verified_usdc"]),
+            "user_deposit_source_addresses": user_deposits["verified_source_addresses"],
+            "user_deposit_event_count": user_deposits["verified_event_count"],
+            "user_deposit_unclassified_usdc": str(user_deposits["unclassified_usdc"]),
+            "user_deposit_unclassified_source_addresses": user_deposits[
+                "unclassified_source_addresses"
+            ],
+            "user_deposit_coverage": user_deposits["coverage"],
             "retention_days": self.settings.olp_settlement_daily_retention_days,
         }
 
@@ -2700,26 +3084,16 @@ class OLPIndexer:
                 if source_addresses
                 else []
             )
-            wallet_roles = {
-                normalize_address(row.address): row.role for row in registered_sources
-            }
+            wallet_roles = {normalize_address(row.address): row.role for row in registered_sources}
             injection_summary = olp_injection_source_summary(
                 olp_events,
                 core_address=core_address,
                 wallet_roles=wallet_roles,
             )
-            unverified_addresses = cast(
-                list[str], injection_summary["unverified_addresses"]
-            )
-            injections = (
-                cast(Decimal, injection_summary["direct_core"])
-                if protocol_ready
-                else None
-            )
+            unverified_addresses = cast(list[str], injection_summary["unverified_addresses"])
+            injections = cast(Decimal, injection_summary["direct_core"]) if protocol_ready else None
             unverified_injections = (
-                cast(Decimal, injection_summary["unverified"])
-                if protocol_ready
-                else None
+                cast(Decimal, injection_summary["unverified"]) if protocol_ready else None
             )
             injection_sources_verified = protocol_ready and not unverified_addresses
             wallet_history = list(
@@ -2790,9 +3164,7 @@ class OLPIndexer:
                         else "FUNDING_SOURCE_UNVERIFIED"
                         if protocol_ready
                         else "HISTORICAL_BACKFILL_INCOMPLETE",
-                        "source_identity_status": "PARTIAL"
-                        if unverified_addresses
-                        else "PASS",
+                        "source_identity_status": "PARTIAL" if unverified_addresses else "PASS",
                         "unverified_source_count": len(unverified_addresses),
                         "unverified_sources": unverified_addresses[:20],
                         "required_stream": "protocol_events",
@@ -2890,9 +3262,7 @@ class OLPIndexer:
                 {"formula": "sum(abs(long_oi-short_oi))"},
             )
             metric_completeness = {
-                "unverified_source_injection_24h": "PARTIAL"
-                if unverified_addresses
-                else "PASS",
+                "unverified_source_injection_24h": "PARTIAL" if unverified_addresses else "PASS",
                 "net_pool_deployment_24h": "PASS"
                 if protocol_ready and returns_ready and injection_sources_verified
                 else "PARTIAL",
@@ -2972,7 +3342,12 @@ def decimal_string(value: Decimal | None) -> str | None:
 
 
 class OLPReader:
-    CORE_REQUIRED_STREAMS = {"pool_created", "protocol_events", "pool_returns"}
+    CORE_REQUIRED_STREAMS = {
+        "pool_created",
+        "protocol_events",
+        "pool_returns",
+        "user_deposits",
+    }
 
     def __init__(
         self,
@@ -3094,8 +3469,7 @@ class OLPReader:
             settlement_daily = session.scalar(
                 select(OLPSettlementDailySnapshot)
                 .where(
-                    OLPSettlementDailySnapshot.day_utc
-                    == yesterday_start.date().isoformat(),
+                    OLPSettlementDailySnapshot.day_utc == yesterday_start.date().isoformat(),
                     OLPSettlementDailySnapshot.calculation_version
                     == SETTLEMENT_DAILY_CALCULATION_VERSION,
                     OLPSettlementDailySnapshot.completeness == "PASS",
@@ -3103,6 +3477,22 @@ class OLPReader:
                 .limit(1)
             )
         latest = max((row.timestamp for row in metrics.values() if row), default=None)
+        user_deposit_checkpoint = next(
+            (row for row in checkpoints if row.stream == "user_deposits"),
+            None,
+        )
+        if settlement_daily is not None:
+            settlement_completeness = settlement_daily.completeness
+            settlement_na_reason = None
+        elif user_deposit_checkpoint is None:
+            settlement_completeness = "NOT_TESTED"
+            settlement_na_reason = "USER_DEPOSIT_NOT_COLLECTED"
+        elif user_deposit_checkpoint.status == "FAILED":
+            settlement_completeness = "FAILED"
+            settlement_na_reason = "USER_DEPOSIT_TASK_FAILED"
+        else:
+            settlement_completeness = "PARTIAL"
+            settlement_na_reason = "USER_DEPOSIT_BACKFILL_INCOMPLETE"
         data: dict[str, Any] = {
             key: decimal_string(row.value) if row else None for key, row in metrics.items()
         }
@@ -3144,35 +3534,61 @@ class OLPReader:
                 if settlement_daily
                 else yesterday_start.date().isoformat(),
                 "settlement_activity_basis": "PREVIOUS_COMPLETE_UTC_DAY",
-                "settlement_activity_completeness": settlement_daily.completeness
-                if settlement_daily
-                else "NOT_TESTED",
-                "settlement_activity_na_reason": None
-                if settlement_daily
-                else "DAILY_SNAPSHOT_INCOMPLETE",
+                "settlement_activity_completeness": settlement_completeness,
+                "settlement_activity_na_reason": settlement_na_reason,
                 "new_pool_addresses_yesterday": settlement_daily.new_pool_addresses
                 if settlement_daily
                 else None,
                 "active_pool_addresses_yesterday": settlement_daily.active_pool_addresses
                 if settlement_daily
                 else None,
-                "user_deposit_usdc_yesterday": decimal_string(
-                    settlement_daily.user_deposit_usdc
-                )
+                "user_deposit_usdc_yesterday": decimal_string(settlement_daily.user_deposit_usdc)
                 if settlement_daily
                 else None,
                 "user_deposit_source_addresses_yesterday": (
-                    settlement_daily.user_deposit_source_addresses
+                    settlement_daily.user_deposit_source_addresses if settlement_daily else None
+                ),
+                "user_deposit_event_count_yesterday": (
+                    settlement_daily.user_deposit_event_count if settlement_daily else None
+                ),
+                "user_deposit_unclassified_usdc_yesterday": decimal_string(
+                    settlement_daily.user_deposit_unclassified_usdc
+                )
+                if settlement_daily
+                else None,
+                "user_deposit_unclassified_source_addresses_yesterday": (
+                    settlement_daily.user_deposit_unclassified_source_addresses
                     if settlement_daily
                     else None
+                ),
+                "user_deposit_coverage": settlement_daily.user_deposit_coverage
+                if settlement_daily
+                else "ORDINARY_DEPOSIT_USDC_ONLY",
+                "user_deposit_calculation_version": settlement_daily.calculation_version
+                if settlement_daily
+                else SETTLEMENT_DAILY_CALCULATION_VERSION,
+                "user_deposit_completeness": settlement_daily.completeness
+                if settlement_daily
+                else settlement_completeness,
+                "user_deposit_na_reason": settlement_na_reason,
+                "user_deposit_last_updated_at": settlement_daily.calculated_at
+                if settlement_daily
+                else user_deposit_checkpoint.updated_at
+                if user_deposit_checkpoint
+                else None,
+                "user_deposit_freshness": (
+                    "FRESH"
+                    if settlement_daily
+                    and settlement_daily.calculated_at >= datetime.now(UTC) - timedelta(hours=30)
+                    else "STALE"
+                    if settlement_daily or user_deposit_checkpoint
+                    else "UNAVAILABLE"
                 ),
                 # One-release compatibility aliases. Their basis is disclosed above.
                 "active_pools_24h": settlement_daily.active_pool_addresses
                 if settlement_daily
                 else None,
-                "new_pools_24h": settlement_daily.new_pool_addresses
-                if settlement_daily
-                else None,
+                "new_pools_24h": settlement_daily.new_pool_addresses if settlement_daily else None,
                 "publication_status": "READY_FOR_TEST_PUBLICATION"
                 if publication_ready
                 else "BACKFILLING",
@@ -3268,8 +3684,7 @@ class OLPReader:
                         or_(
                             SettlementPool.pool_uuid_string == normalized_search,
                             SettlementPool.creation_rfq_uuid_string == normalized_search,
-                            SettlementPool.creation_parent_quote_uuid_string
-                            == normalized_search,
+                            SettlementPool.creation_parent_quote_uuid_string == normalized_search,
                         )
                     )
             total = session.scalar(select(func.count(SettlementPool.id)).where(*filters)) or 0
@@ -3543,6 +3958,70 @@ class OLPReader:
         rows, _ = self.settlement_page(event_type, offset=0, limit=500)
         return rows
 
+    def user_deposit_page(
+        self,
+        *,
+        search: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Return bounded, reproducible ordinary depositUSDC evidence."""
+
+        normalized_search = (search or "").strip().lower()
+        conditions: list[Any] = [OLPUserDepositEvent.quality_status == "PASS"]
+        if normalized_search:
+            if len(normalized_search) == 42:
+                conditions.append(
+                    or_(
+                        OLPUserDepositEvent.pool_address == normalized_search,
+                        OLPUserDepositEvent.depositor_address == normalized_search,
+                        OLPUserDepositEvent.transaction_sender == normalized_search,
+                    )
+                )
+            elif len(normalized_search) == 66:
+                conditions.append(OLPUserDepositEvent.tx_hash == normalized_search)
+            else:
+                return [], 0
+        with Session(self.engine) as session:
+            total = int(
+                session.scalar(
+                    select(func.count()).select_from(OLPUserDepositEvent).where(*conditions)
+                )
+                or 0
+            )
+            rows = list(
+                session.scalars(
+                    select(OLPUserDepositEvent)
+                    .where(*conditions)
+                    .order_by(
+                        OLPUserDepositEvent.block_timestamp.desc(),
+                        OLPUserDepositEvent.event_log_index.desc(),
+                    )
+                    .offset(offset)
+                    .limit(limit)
+                )
+            )
+        return [
+            {
+                "timestamp": row.block_timestamp,
+                "block_number": row.block_number,
+                "tx_hash": row.tx_hash,
+                "event_log_index": row.event_log_index,
+                "transfer_log_index": row.transfer_log_index,
+                "pool_address": row.pool_address,
+                "pool_uuid_decimal": decimal_string(row.pool_uuid_decimal),
+                "depositor_address": row.depositor_address,
+                "transaction_sender": row.transaction_sender,
+                "amount_usdc": decimal_string(row.amount_usdc),
+                "classification": row.classification,
+                "quality_status": row.quality_status,
+                "na_reason": row.na_reason,
+                "parser_version": row.parser_version,
+                "source_classification": "ONCHAIN_VERIFIED",
+            }
+            for row in rows
+        ], total
+
     def risk_markets(self) -> list[dict[str, Any]]:
         with Session(self.engine) as session:
             rows = list(session.scalars(select(VariationalListingCurrent)))
@@ -3637,9 +4116,7 @@ class OLPReader:
             pool_count = session.scalar(select(func.count(SettlementPool.id))) or 0
         required_checkpoints = self._required_checkpoints(checkpoints)
         external_flow_checkpoints = [
-            row
-            for row in checkpoints
-            if row.stream in {"core_external_in", "core_external_out"}
+            row for row in checkpoints if row.stream in {"core_external_in", "core_external_out"}
         ]
         external_flows_ready = len(external_flow_checkpoints) == 2 and all(
             row.status == "CAUGHT_UP" for row in external_flow_checkpoints

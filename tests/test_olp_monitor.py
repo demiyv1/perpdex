@@ -18,6 +18,7 @@ from carryscope.models import (
     OLPIndexerCheckpoint,
     OLPSettlementDailySnapshot,
     OLPSnapshotRun,
+    OLPUserDepositEvent,
     SettlementPool,
     SettlementPoolParty,
     WalletBalanceSnapshot,
@@ -25,6 +26,7 @@ from carryscope.models import (
 )
 from carryscope.olp_monitor import (
     BALANCE_OF_SELECTOR,
+    DEPOSIT_USDC_SELECTOR,
     OLP_TO_POOL_TOPIC,
     POOL_CREATED_TOPIC,
     TRANSFER_TOPIC,
@@ -34,6 +36,7 @@ from carryscope.olp_monitor import (
     OLPReader,
     anomaly_dedupe_key,
     checkpoint_covers_block,
+    decode_deposit_usdc_input,
     decode_olp_to_pool,
     decode_pool_created,
     decode_transfer,
@@ -45,6 +48,7 @@ from carryscope.olp_monitor import (
     protocol_event_source_address,
     raw_usdc,
     reconcile_olp_transfers,
+    reconcile_user_deposit_transfer,
     risk_metrics,
     settlement_daily_activity_counts,
     settlement_daily_user_deposits,
@@ -87,6 +91,45 @@ def test_raw_usdc_never_uses_binary_float() -> None:
         raw_usdc(-1)
 
 
+def test_deposit_usdc_decoder_and_exact_transfer_reconciliation() -> None:
+    depositor = "0x" + "11" * 20
+    pool = "0x" + "22" * 20
+    token = "0x" + "33" * 20
+    call = decode_deposit_usdc_input(
+        DEPOSIT_USDC_SELECTOR + address_word(depositor) + word(1_000_000) + word(77) + word(88)
+    )
+    assert call == {
+        "sender": depositor,
+        "amount_raw": 1_000_000,
+        "pool_uuid": 77,
+        "transfer_uuid": 88,
+    }
+    result = reconcile_user_deposit_transfer(
+        {
+            "status": "0x1",
+            "logs": [
+                {
+                    "address": token,
+                    "topics": [
+                        TRANSFER_TOPIC,
+                        topic_address(depositor),
+                        topic_address(pool),
+                    ],
+                    "data": "0x" + word(900_000),
+                    "logIndex": "0x7",
+                }
+            ],
+        },
+        token_address=token,
+        depositor_address=depositor,
+        pool_address=pool,
+        expected_amount_raw=900_000,
+    )
+    assert result == {"status": "PASS", "reason": None, "transfer_log_index": 7}
+    with pytest.raises(ValueError):
+        decode_deposit_usdc_input("0xdeadbeef")
+
+
 def test_olp_injection_sources_are_not_inferred_from_event_name() -> None:
     core = "0x" + "11" * 20
     loss_refund = "0x" + "22" * 20
@@ -109,9 +152,7 @@ def test_olp_injection_sources_are_not_inferred_from_event_name() -> None:
 def test_previous_utc_day_and_activity_counts_use_closed_calendar_day(tmp_path) -> None:
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'olp-daily.db'}")
     Base.metadata.create_all(engine)
-    window_start, window_end = previous_utc_day_window(
-        datetime(2026, 9, 29, 12, 30, tzinfo=UTC)
-    )
+    window_start, window_end = previous_utc_day_window(datetime(2026, 9, 29, 12, 30, tzinfo=UTC))
     assert window_start == datetime(2026, 9, 28, tzinfo=UTC)
     assert window_end == datetime(2026, 9, 29, tzinfo=UTC)
     pool_one = "0x" + "11" * 20
@@ -141,6 +182,31 @@ def test_previous_utc_day_and_activity_counts_use_closed_calendar_day(tmp_path) 
                 )
             )
         for index in (1, 2):
+            session.add(
+                OLPUserDepositEvent(
+                    id=f"deposit-{index}",
+                    chain_id=42161,
+                    block_number=index,
+                    block_hash=_hash("b"),
+                    block_timestamp=window_start + timedelta(hours=index),
+                    tx_hash=_hash(str(index + 2)),
+                    event_log_index=index,
+                    transfer_log_index=index + 10,
+                    pool_address=pool_one,
+                    pool_uuid_decimal=Decimal(1),
+                    depositor_address=creator,
+                    transaction_sender="0x" + "55" * 20,
+                    call_selector=DEPOSIT_USDC_SELECTOR,
+                    call_amount_raw=Decimal(100_001),
+                    transfer_amount_raw=Decimal(1),
+                    amount_usdc=Decimal("0.000001"),
+                    classification="VERIFIED_USER_SIDE",
+                    quality_status="PASS",
+                    na_reason=None,
+                    parser_version="test",
+                    evidence={},
+                )
+            )
             session.add(
                 ClearingEvent(
                     id=f"event-{index}",
@@ -190,20 +256,20 @@ def test_previous_utc_day_and_activity_counts_use_closed_calendar_day(tmp_path) 
         )
         session.commit()
         assert settlement_daily_activity_counts(session, window_start, window_end) == (1, 2)
-        assert settlement_daily_user_deposits(
-            session,
-            window_start,
-            window_end,
-            core_address="0x" + "44" * 20,
-        ) == (Decimal("0.000002"), 1)
+        deposit_summary = settlement_daily_user_deposits(session, window_start, window_end)
+        assert deposit_summary["verified_usdc"] == Decimal("0.000002")
+        assert deposit_summary["verified_event_count"] == 2
+        assert deposit_summary["verified_source_addresses"] == 1
+        assert deposit_summary["unclassified_usdc"] == 0
+        assert deposit_summary["coverage"] == "ORDINARY_DEPOSIT_USDC_ONLY"
     engine.dispose()
 
 
-def test_daily_snapshot_is_idempotent_and_keeps_thirty_days(tmp_path) -> None:
+def test_daily_snapshot_is_idempotent_and_keeps_one_hundred_days(tmp_path) -> None:
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'olp-retention.db'}")
     Base.metadata.create_all(engine)
     indexer = object.__new__(OLPIndexer)
-    indexer.settings = Settings(olp_settlement_daily_retention_days=30)
+    indexer.settings = Settings(olp_settlement_daily_retention_days=100)
     as_of = datetime(2026, 9, 29, 0, 30, tzinfo=UTC)
     run = OLPSnapshotRun(
         id="run",
@@ -231,10 +297,11 @@ def test_daily_snapshot_is_idempotent_and_keeps_thirty_days(tmp_path) -> None:
             updated_at=as_of,
             error=None,
         )
-        for stream in ("pool_created", "protocol_events", "pool_returns")
+        for stream in ("pool_created", "protocol_events", "pool_returns", "user_deposits")
     }
+    checkpoints["user_deposits"].coverage_start_at = as_of - timedelta(days=2)
     with Session(engine) as session:
-        for offset in range(1, 32):
+        for offset in range(1, 102):
             day = (as_of.date() - timedelta(days=offset)).isoformat()
             session.add(
                 OLPSettlementDailySnapshot(
@@ -254,9 +321,7 @@ def test_daily_snapshot_is_idempotent_and_keeps_thirty_days(tmp_path) -> None:
         blocked = indexer._finalize_settlement_daily_snapshot(
             session,
             run=run,
-            checkpoints={
-                key: value for key, value in checkpoints.items() if key != "pool_returns"
-            },
+            checkpoints={key: value for key, value in checkpoints.items() if key != "pool_returns"},
             as_of=as_of,
         )
         assert blocked == {
@@ -274,11 +339,99 @@ def test_daily_snapshot_is_idempotent_and_keeps_thirty_days(tmp_path) -> None:
         assert first["status"] == "WRITTEN"
         assert second["status"] == "EXISTS"
         assert (
-            session.scalar(
-                select(func.count(func.distinct(OLPSettlementDailySnapshot.day_utc)))
-            )
-            == 30
+            session.scalar(select(func.count(func.distinct(OLPSettlementDailySnapshot.day_utc))))
+            == 100
         )
+    engine.dispose()
+
+
+def test_historical_pool_sample_keeps_verified_and_unclassified_deposits_separate(
+    tmp_path,
+) -> None:
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'olp-deposit-regression.db'}")
+    Base.metadata.create_all(engine)
+    start = datetime(2026, 9, 24, tzinfo=UTC)
+    end = datetime(2026, 10, 9, tzinfo=UTC)
+    pool = "0x8e288315046efde2d6eb472bf762891d90270bbb"
+    depositor = "0xc228de31cbe08ddb1204b6372d7afc6c9ab2413e"
+    unclassified = "0x6df2af891379af92bfdc0a97e9feb12e53a047ba"
+    amounts = (
+        29_056_892_564,
+        3_162_937_436,
+        2_000_000_000,
+        48_751_101_785,
+        42_324_671_120,
+        28_100_180_776,
+        9_978_089_471,
+    )
+    with Session(engine) as session:
+        for index, amount_raw in enumerate(amounts, start=1):
+            session.add(
+                OLPUserDepositEvent(
+                    id=f"verified-{index}",
+                    chain_id=42161,
+                    block_number=index,
+                    block_hash="0x" + f"{index:064x}",
+                    block_timestamp=start + timedelta(hours=index),
+                    tx_hash="0x" + f"{index + 100:064x}",
+                    event_log_index=index,
+                    transfer_log_index=index + 10,
+                    pool_address=pool,
+                    pool_uuid_decimal=Decimal(1),
+                    depositor_address=depositor,
+                    transaction_sender="0x" + "55" * 20,
+                    call_selector=DEPOSIT_USDC_SELECTOR,
+                    call_amount_raw=Decimal(amount_raw + 100_000),
+                    transfer_amount_raw=Decimal(amount_raw),
+                    amount_usdc=raw_usdc(amount_raw),
+                    classification="VERIFIED_USER_SIDE",
+                    quality_status="PASS",
+                    na_reason=None,
+                    parser_version="test",
+                    evidence={},
+                )
+            )
+        session.add(
+            OLPUserDepositEvent(
+                id="unclassified",
+                chain_id=42161,
+                block_number=99,
+                block_hash="0x" + f"{99:064x}",
+                block_timestamp=start + timedelta(days=1),
+                tx_hash="0x" + f"{999:064x}",
+                event_log_index=99,
+                transfer_log_index=100,
+                pool_address=pool,
+                pool_uuid_decimal=Decimal(1),
+                depositor_address=unclassified,
+                transaction_sender="0x" + "66" * 20,
+                call_selector=DEPOSIT_USDC_SELECTOR,
+                call_amount_raw=Decimal(726_725_352_768),
+                transfer_amount_raw=Decimal(726_725_252_768),
+                amount_usdc=Decimal("726725.252768"),
+                classification="UNCLASSIFIED",
+                quality_status="PASS",
+                na_reason="PARTY_NOT_REGISTERED_FOR_POOL",
+                parser_version="test",
+                evidence={},
+            )
+        )
+        session.commit()
+        summary = settlement_daily_user_deposits(session, start, end)
+
+    assert summary["verified_usdc"] == Decimal("163373.873152")
+    assert summary["verified_event_count"] == 7
+    assert summary["verified_source_addresses"] == 1
+    assert summary["unclassified_usdc"] == Decimal("726725.252768")
+    assert summary["unclassified_source_addresses"] == 1
+    evidence_rows, evidence_total = OLPReader(engine).user_deposit_page(
+        search=depositor,
+        limit=10,
+    )
+    assert evidence_total == 7
+    assert len(evidence_rows) == 7
+    assert {row["depositor_address"] for row in evidence_rows} == {depositor}
+    assert {row["source_classification"] for row in evidence_rows} == {"ONCHAIN_VERIFIED"}
     engine.dispose()
 
 
@@ -628,9 +781,7 @@ def test_core_external_flow_indexer_keeps_only_non_pool_counterparties(tmp_path)
     assert result["status"] == "CAUGHT_UP"
     with Session(engine) as session:
         rows = list(
-            session.scalars(
-                select(CoreOLPExternalFlow).order_by(CoreOLPExternalFlow.log_index)
-            )
+            session.scalars(select(CoreOLPExternalFlow).order_by(CoreOLPExternalFlow.log_index))
         )
         assert [(row.direction, row.amount_usdc) for row in rows] == [
             ("INFLOW", Decimal("2")),
@@ -639,9 +790,7 @@ def test_core_external_flow_indexer_keeps_only_non_pool_counterparties(tmp_path)
         checkpoints = list(
             session.scalars(
                 select(OLPIndexerCheckpoint).where(
-                    OLPIndexerCheckpoint.stream.in_(
-                        ["core_external_in", "core_external_out"]
-                    )
+                    OLPIndexerCheckpoint.stream.in_(["core_external_in", "core_external_out"])
                 )
             )
         )
@@ -924,19 +1073,26 @@ def test_core_ledger_progress_excludes_receipt_flow_stream() -> None:
             last_confirmed_block=100,
             status="DISABLED_CORE_SCOPE",
         ),
+        OLPIndexerCheckpoint(
+            stream="user_deposits",
+            next_block=201,
+            last_confirmed_block=200,
+            status="CAUGHT_UP",
+        ),
     ]
     progress = OLPReader(object(), backfill_start_block=1, data_scope="core")._backfill_progress(
         checkpoints, latest_snapshot_block=199
     )
 
     assert progress is not None
-    assert progress["stream_count"] == 3
+    assert progress["stream_count"] == 4
     assert [item["stream"] for item in progress["streams"]] == [
         "pool_created",
         "protocol_events",
         "pool_returns",
+        "user_deposits",
     ]
-    assert progress["progress_percent"] == "83.33"
+    assert progress["progress_percent"] == "87.50"
 
 
 def test_history_metric_requires_caught_up_checkpoint_covering_snapshot() -> None:
@@ -972,6 +1128,7 @@ def test_olp_indexer_exposes_independent_backfill_jobs() -> None:
         "pool-returns",
         "core-flows",
         "receipt-flows",
+        "user-deposits",
         "wallet-balances",
         "reconcile",
     }.issubset(OLPIndexer.JOBS)

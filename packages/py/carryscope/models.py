@@ -68,9 +68,7 @@ class BuybackCaptureRun(AuditMixin, Base):
     raw_evidence_sha256: Mapped[str | None] = mapped_column(String(64))
     __table_args__ = (
         Index("ix_buyback_run_day", "platform", "day_utc", "created_at"),
-        UniqueConstraint(
-            "platform", "day_utc", "capture_hash", name="uq_buyback_capture_identity"
-        ),
+        UniqueConstraint("platform", "day_utc", "capture_hash", name="uq_buyback_capture_identity"),
         CheckConstraint(
             "status IN ('COMPLETE','PARTIAL','UNKNOWN','FAILED')", name="ck_buyback_run_status"
         ),
@@ -81,9 +79,7 @@ class BuybackExecutionRawEvidence(Base):
     """Time-limited provider payload for the bounded value-capture window."""
 
     __tablename__ = "buyback_execution_raw_evidence"
-    execution_id: Mapped[str] = mapped_column(
-        ForeignKey("buyback_executions.id"), primary_key=True
-    )
+    execution_id: Mapped[str] = mapped_column(ForeignKey("buyback_executions.id"), primary_key=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     raw_fill: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     raw_fill_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -1017,7 +1013,9 @@ class CoreOLPExternalFlow(AuditMixin, Base):
         UniqueConstraint("chain_id", "tx_hash", "log_index", name="uq_core_olp_external_flow"),
         Index("ix_core_olp_external_flow_time", "block_timestamp"),
         Index("ix_core_olp_external_flow_counterparty", "counterparty_address"),
-        CheckConstraint("direction IN ('INFLOW','OUTFLOW')", name="ck_core_olp_external_flow_direction"),
+        CheckConstraint(
+            "direction IN ('INFLOW','OUTFLOW')", name="ck_core_olp_external_flow_direction"
+        ),
     )
     chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     block_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -1171,6 +1169,56 @@ class OLPMetricSnapshot(AuditMixin, Base):
     evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
 
+class OLPUserDepositEvent(AuditMixin, Base):
+    """Compact evidence for a verified or unresolved ordinary depositUSDC call."""
+
+    __tablename__ = "olp_user_deposit_events"
+    __table_args__ = (
+        UniqueConstraint(
+            "chain_id",
+            "tx_hash",
+            "event_log_index",
+            name="uq_olp_user_deposit_event",
+        ),
+        Index("ix_olp_user_deposit_time", "block_timestamp"),
+        Index(
+            "ix_olp_user_deposit_classification_time",
+            "classification",
+            "block_timestamp",
+        ),
+        Index("ix_olp_user_deposit_pool_time", "pool_address", "block_timestamp"),
+        Index("ix_olp_user_deposit_address_time", "depositor_address", "block_timestamp"),
+        CheckConstraint(
+            "classification IN ('VERIFIED_USER_SIDE','UNCLASSIFIED')",
+            name="ck_olp_user_deposit_classification",
+        ),
+        CheckConstraint(
+            "quality_status IN ('PASS','FAIL')",
+            name="ck_olp_user_deposit_quality_status",
+        ),
+    )
+    chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    block_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    block_hash: Mapped[str] = mapped_column(String(66), nullable=False)
+    block_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    tx_hash: Mapped[str] = mapped_column(String(66), nullable=False)
+    event_log_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    transfer_log_index: Mapped[int | None] = mapped_column(Integer)
+    pool_address: Mapped[str] = mapped_column(String(42), nullable=False)
+    pool_uuid_decimal: Mapped[Decimal] = mapped_column(Numeric(39, 0), nullable=False)
+    depositor_address: Mapped[str] = mapped_column(String(42), nullable=False)
+    transaction_sender: Mapped[str] = mapped_column(String(42), nullable=False)
+    call_selector: Mapped[str] = mapped_column(String(10), nullable=False)
+    call_amount_raw: Mapped[Decimal] = mapped_column(Numeric(78, 0), nullable=False)
+    transfer_amount_raw: Mapped[Decimal | None] = mapped_column(Numeric(78, 0))
+    amount_usdc: Mapped[Decimal | None] = mapped_column(Numeric(40, 18))
+    classification: Mapped[str] = mapped_column(String(32), nullable=False)
+    quality_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    na_reason: Mapped[str | None] = mapped_column(String(64))
+    parser_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+
 class OLPSettlementDailySnapshot(AuditMixin, Base):
     """Finalized activity and funding totals for one complete UTC settlement day."""
 
@@ -1194,6 +1242,10 @@ class OLPSettlementDailySnapshot(AuditMixin, Base):
     active_pool_addresses: Mapped[int] = mapped_column(Integer, nullable=False)
     user_deposit_usdc: Mapped[Decimal | None] = mapped_column(Numeric(40, 18))
     user_deposit_source_addresses: Mapped[int | None] = mapped_column(Integer)
+    user_deposit_event_count: Mapped[int | None] = mapped_column(Integer)
+    user_deposit_unclassified_usdc: Mapped[Decimal | None] = mapped_column(Numeric(40, 18))
+    user_deposit_unclassified_source_addresses: Mapped[int | None] = mapped_column(Integer)
+    user_deposit_coverage: Mapped[str | None] = mapped_column(String(64))
     completeness: Mapped[str] = mapped_column(String(16), nullable=False)
     calculation_version: Mapped[str] = mapped_column(String(64), nullable=False)
     source_checkpoint_evidence: Mapped[dict[str, Any]] = mapped_column(

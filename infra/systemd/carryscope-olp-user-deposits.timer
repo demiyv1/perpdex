@@ -1,0 +1,12 @@
+[Unit]
+Description=CarryScope verified Variational ordinary user deposits
+
+[Timer]
+OnCalendar=*-*-* 00:02:00 UTC
+OnCalendar=*-*-* 00:12:00 UTC
+Persistent=true
+RandomizedDelaySec=20
+Unit=carryscope-job@olp-user-deposits.service
+
+[Install]
+WantedBy=timers.target

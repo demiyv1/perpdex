@@ -11,6 +11,7 @@ from carryscope.models import (
     ClearingEvent,
     CoreOLPExternalFlow,
     OLPReconciliationResult,
+    OLPUserDepositEvent,
     SettlementPool,
     SettlementPoolParty,
 )
@@ -93,6 +94,32 @@ def _external_flow(index: int) -> CoreOLPExternalFlow:
     )
 
 
+def _user_deposit(index: int, timestamp: datetime) -> OLPUserDepositEvent:
+    return OLPUserDepositEvent(
+        id=f"deposit-{index}",
+        chain_id=42161,
+        block_number=index,
+        block_hash="0x" + f"{index + 20_000:064x}",
+        block_timestamp=timestamp,
+        tx_hash="0x" + f"{index + 30_000:064x}",
+        event_log_index=index,
+        transfer_log_index=index + 1,
+        pool_address=f"0x{index + 1_000:040x}",
+        pool_uuid_decimal=Decimal(index),
+        depositor_address=f"0x{index + 2_000:040x}",
+        transaction_sender=f"0x{index + 3_000:040x}",
+        call_selector="0x9180f580",
+        call_amount_raw=Decimal(index * 1_000_000 + 100_000),
+        transfer_amount_raw=Decimal(index * 1_000_000),
+        amount_usdc=Decimal(index),
+        classification="VERIFIED_USER_SIDE",
+        quality_status="PASS",
+        na_reason=None,
+        parser_version="test-v1",
+        evidence={},
+    )
+
+
 def test_retention_keeps_newest_rows_and_matching_reconciliations(tmp_path: Path) -> None:
     url = f"sqlite+pysqlite:///{tmp_path / 'olp-retention.db'}"
     engine = create_engine(url)
@@ -104,6 +131,8 @@ def test_retention_keeps_newest_rows_and_matching_reconciliations(tmp_path: Path
             if event_type == "olp_to_pool_transfer":
                 session.add(_reconciliation(index))
             session.add(_external_flow(index))
+        session.add(_user_deposit(1, datetime(2020, 1, 1, tzinfo=UTC)))
+        session.add(_user_deposit(2, datetime.now(UTC)))
         session.commit()
 
     result = prune_olp_core_events(
@@ -123,17 +152,22 @@ def test_retention_keeps_newest_rows_and_matching_reconciliations(tmp_path: Path
         "external_flows_before": 6,
         "external_flows_deleted": 4,
         "external_flows_after": 2,
+        "user_deposit_retention_days": 35,
+        "user_deposits_before": 2,
+        "user_deposits_deleted": 1,
+        "user_deposits_after": 1,
     }
     with Session(engine) as session:
-        assert list(session.scalars(select(ClearingEvent.block_number).order_by(ClearingEvent.block_number))) == [4, 5, 6]
+        assert list(
+            session.scalars(select(ClearingEvent.block_number).order_by(ClearingEvent.block_number))
+        ) == [4, 5, 6]
         assert session.scalar(select(func.count()).select_from(OLPReconciliationResult)) == 2
         assert list(
             session.scalars(
-                select(CoreOLPExternalFlow.block_number).order_by(
-                    CoreOLPExternalFlow.block_number
-                )
+                select(CoreOLPExternalFlow.block_number).order_by(CoreOLPExternalFlow.block_number)
             )
         ) == [5, 6]
+        assert list(session.scalars(select(OLPUserDepositEvent.block_number))) == [2]
     engine.dispose()
 
 

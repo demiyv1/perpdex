@@ -146,6 +146,9 @@ install -o root -g root -m 0644 \
   infra/systemd/carryscope-olp-core-flows-backfill.timer \
   /etc/systemd/system/carryscope-olp-core-flows-backfill.timer
 install -o root -g root -m 0644 \
+  infra/systemd/carryscope-olp-user-deposits.timer \
+  /etc/systemd/system/carryscope-olp-user-deposits.timer
+install -o root -g root -m 0644 \
   infra/systemd/carryscope-olp-retention.timer \
   /etc/systemd/system/carryscope-olp-retention.timer
 systemctl daemon-reload
@@ -160,7 +163,8 @@ systemctl daemon-reload
 "${compose[@]}" up -d api web
 systemctl disable --now carryscope-lighter-buyback-watch.service 2>/dev/null || true
 systemctl reset-failed carryscope-lighter-buyback-watch.service 2>/dev/null || true
-systemctl enable --now carryscope-buybacks.timer carryscope-olp-core-flows.timer carryscope-olp-retention.timer
+systemctl enable --now carryscope-buybacks.timer carryscope-olp-core-flows.timer \
+  carryscope-olp-user-deposits.timer carryscope-olp-retention.timer
 
 # Seed the new daily aggregate immediately so production never waits for the
 # next 00:10 UTC run or falls back to the retired high-frequency sampler.

@@ -16,7 +16,7 @@ case "$job" in
   discovery|observation|funding-sync|daily-snapshot)
     exec $compose --profile jobs run --rm --name "carryscope-job-$job" collector carryscope collect "$job" --persist
     ;;
-  olp-logs|olp-pool-created|olp-protocol-events|olp-pool-returns|olp-core-flows|olp-receipt-flows|olp-wallet-balances|olp-balances|olp-stats|olp-listings|olp-aggregate|olp-reconcile|olp-repair-timestamps)
+  olp-logs|olp-pool-created|olp-protocol-events|olp-pool-returns|olp-core-flows|olp-receipt-flows|olp-user-deposits|olp-wallet-balances|olp-balances|olp-stats|olp-listings|olp-aggregate|olp-reconcile|olp-repair-timestamps)
     olp_job="${job#olp-}"
     if [ "$job" = "olp-logs" ] || [ "$job" = "olp-pool-created" ] || [ "$job" = "olp-protocol-events" ] || [ "$job" = "olp-pool-returns" ] || [ "$job" = "olp-core-flows" ] || [ "$job" = "olp-receipt-flows" ]; then
       max_chunks="${OLP_LOG_MAX_CHUNKS_OVERRIDE:-${OLP_LOG_MAX_CHUNKS_PER_STREAM:-12}}"
