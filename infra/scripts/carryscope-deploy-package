@@ -159,6 +159,7 @@ systemctl daemon-reload
 # Starting the optional Compose Caddy service here would conflict with it.
 "${compose[@]}" up -d api web
 systemctl disable --now carryscope-lighter-buyback-watch.service 2>/dev/null || true
+systemctl reset-failed carryscope-lighter-buyback-watch.service 2>/dev/null || true
 systemctl enable --now carryscope-buybacks.timer carryscope-olp-core-flows.timer carryscope-olp-retention.timer
 
 # Seed the new daily aggregate immediately so production never waits for the
