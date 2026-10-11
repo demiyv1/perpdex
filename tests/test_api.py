@@ -68,6 +68,47 @@ def test_openapi_has_no_write_operations() -> None:
         assert not ({"post", "put", "patch", "delete"} & set(operations))
 
 
+def test_long_hold_compact_series_keeps_only_chart_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    detail_calls: list[bool] = []
+
+    def fake_detail(experiment_id: str, *, include_series: bool = True) -> dict[str, str]:
+        assert experiment_id == "study"
+        detail_calls.append(include_series)
+        return {"id": experiment_id}
+
+    monkeypatch.setattr(api_module.repository, "long_hold_experiment", fake_detail)
+    compact_calls: list[bool] = []
+
+    def fake_series(experiment_id: str, *, compact: bool = False) -> list[dict[str, object]]:
+        compact_calls.append(compact)
+        return [
+            {
+                "leg_id": f"{experiment_id}-leg",
+                "timestamp": "2026-10-12T00:00:00Z",
+                "cumulative_funding_cost_usd": "12.34",
+            }
+        ]
+
+    monkeypatch.setattr(
+        api_module.repository,
+        "long_hold_series",
+        fake_series,
+    )
+
+    response = client.get("/api/v1/experiments/long-hold/study/series?compact=true")
+
+    assert response.status_code == 200
+    assert detail_calls == [False]
+    assert compact_calls == [True]
+    assert response.json()["data"] == [
+        {
+            "leg_id": "study-leg",
+            "timestamp": "2026-10-12T00:00:00Z",
+            "cumulative_funding_cost_usd": "12.34",
+        }
+    ]
+
+
 def test_olp_monitor_is_read_only_and_explicitly_backfilling_in_fixture_mode() -> None:
     overview = client.get("/api/v1/olp/overview")
     assert overview.status_code == 200

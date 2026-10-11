@@ -393,7 +393,9 @@ class FixtureRepository:
         experiment = self.long_hold_experiment(experiment_id)
         return experiment["legs"] if experiment else []
 
-    def long_hold_series(self, experiment_id: str) -> list[dict[str, Any]]:
+    def long_hold_series(
+        self, experiment_id: str, *, compact: bool = False
+    ) -> list[dict[str, Any]]:
         return []
 
     def long_hold_cost_events(self, experiment_id: str) -> list[dict[str, Any]]:
@@ -1469,7 +1471,9 @@ class DatabaseRepository:
                 )
             return result
 
-    def long_hold_series(self, experiment_id: str) -> list[dict[str, Any]]:
+    def long_hold_series(
+        self, experiment_id: str, *, compact: bool = False
+    ) -> list[dict[str, Any]]:
         with Session(self.engine) as session:
             rows = list(
                 session.scalars(
@@ -1479,10 +1483,16 @@ class DatabaseRepository:
                 )
             )
             leg_ids = {row.leg_id for row in rows}
-            legs = {
-                leg.id: leg
-                for leg in session.scalars(select(CohortLeg).where(CohortLeg.id.in_(leg_ids)))
-            }
+            legs = (
+                {
+                    leg.id: leg
+                    for leg in session.scalars(
+                        select(CohortLeg).where(CohortLeg.id.in_(leg_ids))
+                    )
+                }
+                if not compact
+                else {}
+            )
             events = list(
                 session.scalars(
                     select(SimulationCostEvent)
@@ -1493,32 +1503,49 @@ class DatabaseRepository:
         events_by_leg: dict[str, list[SimulationCostEvent]] = {}
         for event in _effective_cost_events(events):
             events_by_leg.setdefault(event.leg_id, []).append(event)
-        result = []
+        cursors: dict[str, int] = {}
+        cumulative_costs: dict[str, Decimal] = {}
+        cumulative_cashflows: dict[str, Decimal] = {}
+        cumulative_funding_costs: dict[str, Decimal] = {}
+        legacy_entry_by_leg: dict[str, bool] = {}
+        result: list[dict[str, Any]] = []
         for row in rows:
-            effective = [
-                event for event in events_by_leg.get(row.leg_id, [])
-                if event.event_timestamp <= row.state_date
-            ]
-            has_legacy_entry = any(
-                event.event_type == "ENTRY_SLIPPAGE"
-                and _entry_methodology_status(event) == "LEGACY_METHODOLOGY"
-                for event in effective
-            )
-            comparable_cost: Decimal | None = (
-                None
-                if has_legacy_entry
-                else sum(
-                    (event.cost_usd or Decimal("0") for event in effective),
-                    Decimal("0"),
+            leg_events = events_by_leg.get(row.leg_id, [])
+            cursor = cursors.get(row.leg_id, 0)
+            total_cost = cumulative_costs.get(row.leg_id, Decimal("0"))
+            cashflow = cumulative_cashflows.get(row.leg_id, Decimal("0"))
+            funding_cost = cumulative_funding_costs.get(row.leg_id, Decimal("0"))
+            has_legacy_entry = legacy_entry_by_leg.get(row.leg_id, False)
+            while (
+                cursor < len(leg_events)
+                and leg_events[cursor].event_timestamp <= row.state_date
+            ):
+                event = leg_events[cursor]
+                total_cost += event.cost_usd or Decimal("0")
+                cashflow += event.signed_cashflow_usd or Decimal("0")
+                if event.event_type == "FUNDING_PAYMENT":
+                    funding_cost += event.cost_usd or Decimal("0")
+                if (
+                    event.event_type == "ENTRY_SLIPPAGE"
+                    and _entry_methodology_status(event) == "LEGACY_METHODOLOGY"
+                ):
+                    has_legacy_entry = True
+                cursor += 1
+            cursors[row.leg_id] = cursor
+            cumulative_costs[row.leg_id] = total_cost
+            cumulative_cashflows[row.leg_id] = cashflow
+            cumulative_funding_costs[row.leg_id] = funding_cost
+            legacy_entry_by_leg[row.leg_id] = has_legacy_entry
+            if compact:
+                result.append(
+                    {
+                        "leg_id": row.leg_id,
+                        "timestamp": _scalar(row.state_date),
+                        "cumulative_funding_cost_usd": _scalar(funding_cost),
+                    }
                 )
-            )
-            cashflow = sum(
-                (event.signed_cashflow_usd or Decimal("0") for event in effective), Decimal("0")
-            )
-            funding_cost = sum(
-                (event.cost_usd or Decimal("0") for event in effective
-                 if event.event_type == "FUNDING_PAYMENT"), Decimal("0")
-            )
+                continue
+            comparable_cost: Decimal | None = None if has_legacy_entry else total_cost
             leg = legs.get(row.leg_id)
             pnl = row.values.get("unrealized_pnl_usd")
             equity = (

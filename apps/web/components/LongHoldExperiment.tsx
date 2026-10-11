@@ -4,7 +4,6 @@ import { echarts } from "@/lib/echarts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "./Language";
 import { StatusBadge } from "./UI";
-import { cachedApiFetch } from "@/lib/api-cache";
 
 type Leg = {
   id: string; venue: string; market?: string | null; side: string; status: string;
@@ -108,6 +107,31 @@ export type LongHoldExperimentRecord = {
 
 export type LongHoldPayload = { data: { items: LongHoldExperimentRecord[] }; meta?: Record<string, unknown> };
 export type LongHoldDetailPayload = { data: LongHoldExperimentRecord };
+type LongHoldSeriesPayload = { data: SeriesPoint[] };
+type TimedCacheEntry<T> = { value: T; fetchedAt: number };
+
+const DETAIL_CACHE_TTL_MS = 60_000;
+const SERIES_CACHE_TTL_MS = 5 * 60_000;
+const DIRECTORY_REFRESH_MS = 5 * 60_000;
+const CLIENT_CACHE_MAX_ASSETS = 8;
+
+function readCache<T>(cache: Map<string, TimedCacheEntry<T>>, key: string) {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry;
+}
+
+function writeCache<T>(cache: Map<string, TimedCacheEntry<T>>, key: string, value: T) {
+  cache.delete(key);
+  cache.set(key, { value, fetchedAt: Date.now() });
+  while (cache.size > CLIENT_CACHE_MAX_ASSETS) {
+    const oldest = cache.keys().next().value as string | undefined;
+    if (oldest == null) break;
+    cache.delete(oldest);
+  }
+}
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").replace(/\/$/, "");
 const GATE_LABELS: Record<string, [string, string]> = {
@@ -237,12 +261,16 @@ function PairCostSummary({ totals }: { totals: VenueCostTotal[] }) {
 function CostSeries({ points }: { points: SeriesPoint[] }) {
   const { locale, pick } = useLanguage();
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!ref.current || points.length === 0) return;
-    const chart = echarts.init(ref.current, undefined, { renderer: "svg" });
+  const model = useMemo(() => {
     const grouped = new Map<string, SeriesPoint[]>();
     for (const point of points) grouped.set(point.leg_id, [...(grouped.get(point.leg_id) ?? []), point]);
     const timestamps = [...new Set(points.map((point) => point.timestamp))].sort();
+    return { grouped, timestamps };
+  }, [points]);
+  useEffect(() => {
+    if (!ref.current || points.length === 0) return;
+    const chart = echarts.init(ref.current, undefined, { renderer: "svg" });
+    const { grouped, timestamps } = model;
     chart.setOption({
       animationDuration: 350,
       backgroundColor: "transparent",
@@ -297,11 +325,24 @@ function CostSeries({ points }: { points: SeriesPoint[] }) {
     const resize = () => chart.resize();
     window.addEventListener("resize", resize);
     return () => { window.removeEventListener("resize", resize); chart.dispose(); };
-  }, [locale, pick, points]);
+  }, [locale, model, pick, points.length]);
   return <section className="experiment-cost-figure">
     <header><div><small>FUNDING-ONLY CUMULATIVE COST</small><strong>{pick("四腿累计融资 / 资金费率成本", "Four-leg cumulative financing / funding cost")}</strong></div><div className="cost-direction-guide"><span className="positive">{pick("＋ 正值 · 实际支付融资成本", "+ Positive · financing cost paid")}</span><span className="negative">{pick("− 负值 · 实际收取融资收入", "− Negative · financing income received")}</span></div></header>
     <div className="experiment-cost-chart" ref={ref} aria-label={pick("四腿累计融资成本曲线；正值为支付，负值为收取", "Four-leg cumulative financing-cost chart; positive means paid and negative means received")} />
     <footer>{pick("仅累计已验证的融资/资金费率结算事件并统一换算为 USD；开仓滑点和交易手续费不进入本图，继续在上方持仓卡片中独立展示。", "Only verified financing/funding settlement events are accumulated and converted to USD. Entry slippage and trading fees are excluded from this chart and remain separate in the position cards above.")}</footer>
+  </section>;
+}
+
+function ExperimentDetailSkeleton({ asset }: { asset: string }) {
+  const { pick } = useLanguage();
+  return <section className="experiment-detail-loading" aria-busy="true" aria-live="polite">
+    <header><strong>{asset}</strong><span>{pick("正在读取该资产的实验详情", "Loading this asset's study detail")}</span></header>
+    <div className="experiment-summary">
+      {Array.from({ length: 4 }, (_, index) => <div className="component-skeleton-block" key={index}><span className="component-skeleton" /><span className="component-skeleton component-skeleton-value" /><span className="component-skeleton component-skeleton-detail" /></div>)}
+    </div>
+    <div className="position-grid">
+      {Array.from({ length: 4 }, (_, index) => <article className="component-skeleton-block" key={index}><span className="component-skeleton" /><span className="component-skeleton component-skeleton-value" /><span className="component-skeleton component-skeleton-detail" /><span className="component-skeleton component-skeleton-meta" /></article>)}
+    </div>
   </section>;
 }
 
@@ -320,61 +361,211 @@ export function LongHoldExperiment({
   const [experiments, setExperiments] = useState<LongHoldExperimentRecord[]>(initialExperiments);
   const [selected, setSelected] = useState(initialSelected);
   const [detail, setDetail] = useState<LongHoldExperimentRecord | null>(initialDetail);
+  const [series, setSeries] = useState<SeriesPoint[]>(initialDetail?.series ?? []);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [seriesLoading, setSeriesLoading] = useState(false);
+  const [detailUpdatedAt, setDetailUpdatedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(initialError);
+  const experimentsRef = useRef(initialExperiments);
+  const selectedRef = useRef(initialSelected);
+  const detailCacheRef = useRef(new Map<string, TimedCacheEntry<LongHoldExperimentRecord>>(
+    initialDetail ? [[initialDetail.id, { value: initialDetail, fetchedAt: 0 }]] : [],
+  ));
+  const seriesCacheRef = useRef(new Map<string, TimedCacheEntry<SeriesPoint[]>>(
+    initialDetail?.series?.length ? [[initialDetail.id, { value: initialDetail.series, fetchedAt: 0 }]] : [],
+  ));
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const seriesAbortRef = useRef<AbortController | null>(null);
+  const requestSequenceRef = useRef(0);
+  const lastDetailRefreshRef = useRef(0);
 
-  const load = useCallback(async (requestedId: string, preferCache: boolean) => {
-    try {
-      const list = await cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold?limit=50`, {}, { preferCache });
-      if (!list.ok) throw new Error("list unavailable");
-      const payload = (await list.json()) as LongHoldPayload;
-      const items = payload.data.items;
-      setExperiments(items);
-      const available = items.some(item => item.id === requestedId);
-      const experimentId = available
-        ? requestedId
-        : items.find(item => item.status === "ACTIVE")?.id ?? items[0]?.id ?? "";
-      setSelected(experimentId);
-      if (!experimentId) {
-        setDetail(null);
-        setError(null);
-        return;
-      }
-      const response = await cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold/${encodeURIComponent(experimentId)}`, {}, { preferCache });
-      if (!response.ok) throw new Error("detail unavailable");
-      const body = (await response.json()) as LongHoldDetailPayload;
-      setDetail(body.data);
-      setError(null);
-    } catch {
-      setError("EXPERIMENT_API_UNAVAILABLE_OR_REFRESH_FAILED");
-    }
-  }, []);
-
-  const chooseExperiment = useCallback(async (id: string) => {
-    setSelected(id);
+  const updateUrl = useCallback((id: string, mode: "push" | "replace" | "none") => {
+    if (mode === "none") return;
     const url = new URL(window.location.href);
     url.searchParams.set("asset", id);
-    window.history.replaceState({}, "", `${url.pathname}?${url.searchParams.toString()}`);
+    const next = `${url.pathname}?${url.searchParams.toString()}${url.hash}`;
+    if (mode === "push") window.history.pushState({ asset: id }, "", next);
+    else window.history.replaceState({ asset: id }, "", next);
+  }, []);
+
+  const fetchSeries = useCallback(async (id: string, sequence: number, force = false) => {
+    const summary = experimentsRef.current.find((item) => item.id === id);
+    if (!summary || summary.status !== "ACTIVE") {
+      if (selectedRef.current === id) {
+        setSeries([]);
+        setSeriesLoading(false);
+      }
+      return;
+    }
+    const cached = readCache(seriesCacheRef.current, id);
+    if (cached && selectedRef.current === id) setSeries(cached.value);
+    if (!force && cached && Date.now() - cached.fetchedAt <= SERIES_CACHE_TTL_MS) {
+      if (selectedRef.current === id) setSeriesLoading(false);
+      return;
+    }
+    seriesAbortRef.current?.abort();
+    const controller = new AbortController();
+    seriesAbortRef.current = controller;
+    if (selectedRef.current === id) setSeriesLoading(true);
     try {
-      const response = await cachedApiFetch(`${API_BASE}/api/v1/experiments/long-hold/${encodeURIComponent(id)}`, {}, { preferCache: true });
-      if (!response.ok) throw new Error("detail unavailable");
-      const body = (await response.json()) as LongHoldDetailPayload;
-      setDetail(body.data);
-      setError(null);
+      const response = await fetch(`${API_BASE}/api/v1/experiments/long-hold/${encodeURIComponent(id)}/series?compact=true`, {
+        cache: "default",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("series unavailable");
+      const body = (await response.json()) as LongHoldSeriesPayload;
+      writeCache(seriesCacheRef.current, id, body.data);
+      if (sequence === requestSequenceRef.current && selectedRef.current === id) {
+        setSeries(body.data);
+        setSeriesLoading(false);
+        setError(null);
+      }
     } catch {
-      setError("EXPERIMENT_API_UNAVAILABLE_OR_REFRESH_FAILED");
+      if (controller.signal.aborted) return;
+      if (sequence === requestSequenceRef.current && selectedRef.current === id) {
+        setSeriesLoading(false);
+        setError("EXPERIMENT_SERIES_REFRESH_FAILED");
+      }
     }
   }, []);
 
+  const loadAsset = useCallback(async (id: string, options: { forceDetail?: boolean; forceSeries?: boolean } = {}) => {
+    const sequence = ++requestSequenceRef.current;
+    detailAbortRef.current?.abort();
+    seriesAbortRef.current?.abort();
+    const cachedDetail = readCache(detailCacheRef.current, id);
+    const cachedSeries = readCache(seriesCacheRef.current, id);
+    if (selectedRef.current === id) {
+      setDetail(cachedDetail?.value ?? null);
+      setSeries(cachedSeries?.value ?? []);
+      setDetailUpdatedAt(cachedDetail?.fetchedAt ?? null);
+      setDetailLoading(!cachedDetail);
+      setSeriesLoading(false);
+      setError(null);
+    }
+    const detailIsFresh = Boolean(cachedDetail && Date.now() - cachedDetail.fetchedAt <= DETAIL_CACHE_TTL_MS);
+    void fetchSeries(id, sequence, options.forceSeries ?? false);
+    if (!options.forceDetail && detailIsFresh) return;
+
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    if (selectedRef.current === id) setDetailLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/experiments/long-hold/${encodeURIComponent(id)}?include_series=false`, {
+        cache: "default",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("detail unavailable");
+      const body = (await response.json()) as LongHoldDetailPayload;
+      if (body.data.id !== id) throw new Error("detail asset mismatch");
+      writeCache(detailCacheRef.current, id, body.data);
+      lastDetailRefreshRef.current = Date.now();
+      if (sequence === requestSequenceRef.current && selectedRef.current === id) {
+        setDetail(body.data);
+        setDetailUpdatedAt(Date.now());
+        setDetailLoading(false);
+        setError(null);
+      }
+    } catch {
+      if (controller.signal.aborted) return;
+      if (sequence === requestSequenceRef.current && selectedRef.current === id) {
+        setDetailLoading(false);
+        setError("EXPERIMENT_API_UNAVAILABLE_OR_REFRESH_FAILED");
+      }
+    }
+  }, [fetchSeries]);
+
+  const selectExperiment = useCallback((id: string, historyMode: "push" | "replace" | "none" = "push") => {
+    if (!experimentsRef.current.some((item) => item.id === id)) return;
+    if (id === selectedRef.current) {
+      void loadAsset(id);
+      return;
+    }
+    performance.mark("long-hold-asset-selection-start");
+    selectedRef.current = id;
+    setSelected(id);
+    updateUrl(id, historyMode);
+    void loadAsset(id);
+  }, [loadAsset, updateUrl]);
+
+  const refreshDirectory = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/experiments/long-hold?limit=50`, { cache: "default" });
+      if (!response.ok) throw new Error("list unavailable");
+      const payload = (await response.json()) as LongHoldPayload;
+      const items = payload.data.items;
+      experimentsRef.current = items;
+      setExperiments(items);
+      if (!items.some((item) => item.id === selectedRef.current)) {
+        const fallback = items.find((item) => item.status === "ACTIVE")?.id ?? items[0]?.id ?? "";
+        if (fallback) selectExperiment(fallback, "replace");
+      }
+    } catch {
+      setError("EXPERIMENT_DIRECTORY_REFRESH_FAILED");
+    }
+  }, [selectExperiment]);
+
   useEffect(() => {
-    const initial = initialExperiments.length === 0 || initialDetail?.series_deferred
-      ? window.setTimeout(() => void load(initialSelected, true), 0)
-      : null;
-    const timer = window.setInterval(() => void load(selected, false), 60_000);
-    return () => {
-      if (initial != null) window.clearTimeout(initial);
-      window.clearInterval(timer);
+    experimentsRef.current = experiments;
+  }, [experiments]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      performance.mark("long-hold-asset-selection-visible");
+      try {
+        performance.measure("long-hold-asset-selection-feedback", "long-hold-asset-selection-start", "long-hold-asset-selection-visible");
+      } catch {
+        // Direct SSR loads do not have a selection-start mark.
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [selected]);
+
+  useEffect(() => {
+    const urlAsset = new URL(window.location.href).searchParams.get("asset");
+    if (initialSelected && urlAsset !== initialSelected) updateUrl(initialSelected, "replace");
+    const initialLoad = window.setTimeout(() => {
+      if (initialSelected) void loadAsset(initialSelected);
+      else void refreshDirectory();
+    }, 0);
+
+    const onPopState = () => {
+      const requested = new URL(window.location.href).searchParams.get("asset") ?? "";
+      const available = experimentsRef.current.some((item) => item.id === requested);
+      const fallback = experimentsRef.current.find((item) => item.status === "ACTIVE")?.id ?? experimentsRef.current[0]?.id ?? "";
+      if (available) selectExperiment(requested, "none");
+      else if (fallback) selectExperiment(fallback, "replace");
     };
-  }, [initialDetail?.series_deferred, initialExperiments.length, initialSelected, load, selected]);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      detailAbortRef.current?.abort();
+      seriesAbortRef.current?.abort();
+      window.clearTimeout(initialLoad);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [initialSelected, loadAsset, refreshDirectory, selectExperiment, updateUrl]);
+
+  useEffect(() => {
+    const detailTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && selectedRef.current) {
+        void loadAsset(selectedRef.current, { forceDetail: true });
+      }
+    }, DETAIL_CACHE_TTL_MS);
+    const directoryTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshDirectory();
+    }, DIRECTORY_REFRESH_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && selectedRef.current && Date.now() - lastDetailRefreshRef.current >= DETAIL_CACHE_TTL_MS) {
+        void loadAsset(selectedRef.current, { forceDetail: true });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(detailTimer);
+      window.clearInterval(directoryTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loadAsset, refreshDirectory]);
 
   const directoryCounts = useMemo(() => {
     const active = experiments.filter(item => item.status === "ACTIVE").length;
@@ -384,7 +575,9 @@ export function LongHoldExperiment({
     return { active, mapping, pending: Math.max(0, experiments.length - active - mapping) };
   }, [experiments]);
 
-  const experiment = detail?.id === selected ? detail : experiments.find((item) => item.id === selected);
+  const selectedSummary = experiments.find((item) => item.id === selected) ?? null;
+  const experiment = detail?.id === selected ? detail : null;
+  const selectedAsset = selectedSummary?.asset ?? experiment?.asset ?? "N/A";
   const displayStamp = (value: string | null | undefined, empty?: string) => stamp(value, empty ?? pick("尚未开仓", "Not opened"));
   const isPrestart = experiment?.phase === "PRESTART_CAPTURE";
   const displayedFunding = experiment?.evidence?.variational_funding_observation;
@@ -411,7 +604,7 @@ export function LongHoldExperiment({
 
   return <div className="experiment-board">
     <div className="experiment-notice"><strong>SIMULATED EXPERIMENT · {pick("未发生真实交易", "NO REAL TRADES")}</strong><span>{pick("每腿 $1M 现金 / 目标 $1M 敞口 / 实际 1x；四腿使用相同底层数量。负权益后继续记账属于反事实研究规则，不代表真实可执行仓位；真实平台可能强平、追加保证金、限仓、停牌、拒单或改变规则，指示性报价也不等于可执行成交。", "$1M cash / $1M target exposure / actual 1x per leg; all four legs use the same underlying quantity. Accounting below zero equity is a counterfactual research convention, not a live executable position. Real venues may liquidate, demand margin, impose limits, halt markets, reject orders or change rules, and indicative quotes are not executable fills.")}</span></div>
-    {error && <div className="market-alert"><strong>{error}</strong><span>{pick("保留最后成功结果，并在下一周期重试。", "The last successful result is retained and refresh will retry next cycle.")}</span></div>}
+    {error && <div className="market-alert"><strong>{error}</strong><span>{pick("同一资产已有缓存时保留最后成功结果；无缓存时不显示其他资产数据，并在下一周期重试。", "The last successful result is retained when the same asset is cached; otherwise no other asset is substituted, and refresh retries next cycle.")}</span></div>}
     <section className="experiment-directory-overview" aria-label={pick("实验概览", "Study overview")}>
       <div><small>{pick("进行中实验", "ACTIVE STUDIES")}</small><strong>{directoryCounts.active}</strong><span>{pick("已完成四腿原子开仓", "Atomic four-leg entry completed")}</span></div>
       <div><small>{pick("待启动实验", "PENDING STUDIES")}</small><strong>{directoryCounts.pending}</strong><span>{pick("等待一个或多个启动闸门", "Waiting for one or more entry gates")}</span></div>
@@ -424,7 +617,7 @@ export function LongHoldExperiment({
         className={item.id === selected ? "is-selected" : ""}
         href={`?asset=${encodeURIComponent(item.id)}`}
         aria-current={item.id === selected ? "true" : undefined}
-        onClick={(event) => { event.preventDefault(); void chooseExperiment(item.id); }}
+        onClick={(event) => { event.preventDefault(); selectExperiment(item.id); }}
       >
         <span><strong>{item.asset}</strong><small>{item.variational_market ?? item.asset} ↔ {item.tradexyz_market ?? pick("映射待核实", "mapping pending")}</small></span>
         <StatusBadge tone={item.status === "ACTIVE" ? "good" : "warning"}>{item.status}</StatusBadge>
@@ -432,8 +625,8 @@ export function LongHoldExperiment({
         <span><small>{pick("有效观察天数", "Complete observation days")}</small><b>{item.sample_size ?? 0}</b></span>
       </a>)}</div>
     </section>
-    <div className="experiment-toolbar"><span>{pick("已选择实验", "Selected study")} · {experiment?.asset ?? "N/A"}</span>{experiment && !isPrestart ? <a className="download-link" href={`${API_BASE}/api/v1/experiments/long-hold/${experiment.id}/cost-events.csv`}>{pick("下载成本事件 CSV", "Download cost-event CSV")}</a> : <span className="download-disabled">{pick("正式开仓后提供 CSV", "CSV available after validated entry")}</span>}</div>
-    {!experiment ? <div className="empty-state"><strong>{pick("尚未发现可展示的 Swap 对照实验", "No displayable Swap comparison study found")}</strong></div> : <>
+    <div className="experiment-toolbar"><span>{pick("已选择实验", "Selected study")} · <strong>{selectedAsset}</strong>{detailLoading && <small>{pick("详情更新中", "Updating detail")}</small>}{!detailLoading && detailUpdatedAt && <small>{pick("本地快照", "Local snapshot")} · {new Date(detailUpdatedAt).toISOString().slice(11, 19)} UTC</small>}</span>{selectedSummary && selectedSummary.phase !== "PRESTART_CAPTURE" ? <a className="download-link" href={`${API_BASE}/api/v1/experiments/long-hold/${selectedSummary.id}/cost-events.csv`}>{pick("下载成本事件 CSV", "Download cost-event CSV")}</a> : <span className="download-disabled">{pick("正式开仓后提供 CSV", "CSV available after validated entry")}</span>}</div>
+    {!selectedSummary ? <div className="empty-state"><strong>{pick("尚未发现可展示的 Swap 对照实验", "No displayable Swap comparison study found")}</strong></div> : !experiment ? detailLoading ? <ExperimentDetailSkeleton asset={selectedAsset} /> : <div className="empty-state experiment-detail-error"><strong>{selectedAsset} · {pick("详情暂时无法读取", "Detail is temporarily unavailable")}</strong><span>{pick("没有使用上一资产的数据替代当前资产。", "Data from the previously selected asset was not used as a substitute.")}</span><button type="button" onClick={() => void loadAsset(selected, { forceDetail: true, forceSeries: true })}>{pick("重试当前资产", "Retry selected asset")}</button></div> : <>
       {experiment.evidence?.variational_funding_source_error && <div className="market-alert"><strong>{pick("融资源暂不可用", "Financing source unavailable")} · {experiment.evidence.variational_funding_source ?? "http"}</strong><span>{experiment.evidence.variational_funding_source_error} · {pick("不使用零值替代。", "Zero is never used as a substitute.")}</span></div>}
       {displayedFunding && <section className="experiment-notice"><strong>BROWSER DISPLAY · {pick("官方页面观察值", "OFFICIAL PAGE OBSERVATION")}</strong><span>Long {displayedFunding.long_rate_percent}% · {displayedFunding.long_direction === "PAY" ? pick("支付", "Pay") : pick("收取", "Receive")} / Short {displayedFunding.short_rate_percent}% · {displayedFunding.short_direction === "PAY" ? pick("支付", "Pay") : pick("收取", "Receive")}</span><span>Daily · {pick("采集", "Observed")} {displayStamp(displayedFunding.observed_at, "N/A")} · {pick("待结算显示值，尚未记入成本账本；周末和节假日调整待核实。", "Preview value pending settlement and not yet recorded in the cost ledger; weekend and holiday adjustments remain subject to verification.")}</span></section>}
       {apiFunding && <section className="experiment-notice"><strong>{pick("VARIATIONAL 已应用融资数据", "VARIATIONAL APPLIED FINANCING DATA")} · {pick("VPS 本地结算", "VPS LOCAL SETTLEMENT")} · {experiment.evidence?.variational_funding_event_stage ?? "UNKNOWN_STAGE"}</strong><span>{apiFunding.basis?.toLowerCase() === "points" ? <>Long {pointLabel(apiFunding.long_points)} / Short {pointLabel(apiFunding.short_points)}</> : <>Long {rateLabel(apiFunding.long_rate)} / Short {rateLabel(apiFunding.short_rate)}</>}</span><span>{apiFunding.trade_date ?? "N/A"} · Apply {displayStamp(apiFunding.apply_time, "N/A")} · {apiFunding.basis ?? "N/A"} · {apiFunding.basis?.toLowerCase() === "points" ? pick("持仓现金流 = 固定持仓数量 × 有符号方向 points；成本 = −现金流", "Position cashflow = fixed quantity × signed directional points; cost = −cashflow") : pick("现金流 = 名义价值 × 有符号年率 ÷ 360", "Cashflow = notional value × signed annual rate ÷ 360")}；{experiment.evidence?.variational_funding_event_stage === "UPCOMING" ? pick("待结算，仅作预览，不计入成本账本", "Pending settlement; preview only and excluded from the cost ledger") : appliedBeforeEntry ? pick("已应用事件早于本实验开仓，不补记成本", "Applied event predates this study entry and is not backfilled") : pick("已应用事件在开仓后按幂等规则入账", "Applied post-entry event is booked idempotently")}；{pick("源值已包含周末/节假日调整，不重复乘数。", "Source values already include weekend/holiday adjustments; no duplicate multiplier is applied.")}</span></section>}
@@ -461,7 +654,7 @@ export function LongHoldExperiment({
         <div><dt>{pick("模拟权益", "Simulated equity")}</dt><dd>{money(leg.simulated_equity_usd)}</dd></div>
       </dl><LegacyEntryAudit leg={leg} />{leg.hypothetical_negative_equity && <p className="negative-equity">COUNTERFACTUAL_NEGATIVE_EQUITY</p>}<footer>{leg.venue === "Variational" ? "OBSERVED_INDICATIVE" : "L2 SIMULATED FILL"} · {leg.evidence_status} · {leg.entry_data_status ?? "NOT_TESTED"}</footer></article>)}</div>
       <p>{pick("历史曲线按当前有效账本重算；后补或修订事件会更新历史成本，原始估值快照保留供审计。", "History is restated from the current effective ledger. Backfills and corrections update historical costs; recorded valuations remain available for audit.")}</p>
-      {(experiment.series?.length ?? 0) > 0 ? <CostSeries points={experiment.series ?? []} /> : <div className="experiment-chart-placeholder"><strong>{pick("融资 / 资金费率长期对比曲线", "Long-run financing / funding cost chart")}</strong><span>{isPrestart ? pick("当前只保存启动条件和源数据证据，不创建虚构历史。", "Only entry conditions and source evidence are stored at this stage; no fabricated history is created.") : pick("等待小时估值和重叠完整日样本形成曲线。", "Waiting for hourly valuations and overlapping complete-day samples.")}</span></div>}
+      {series.length > 0 ? <CostSeries points={series} /> : seriesLoading ? <div className="experiment-chart-placeholder is-loading" aria-busy="true"><strong>{pick("融资 / 资金费率长期对比曲线", "Long-run financing / funding cost chart")}</strong><span>{pick("正在按需载入当前资产曲线；其他资产不会在后台重复渲染。", "Loading the selected asset's chart on demand; other assets are not re-rendered in the background.")}</span><span className="component-skeleton component-skeleton-detail" /></div> : <div className="experiment-chart-placeholder"><strong>{pick("融资 / 资金费率长期对比曲线", "Long-run financing / funding cost chart")}</strong><span>{isPrestart ? pick("当前只保存启动条件和源数据证据，不创建虚构历史。", "Only entry conditions and source evidence are stored at this stage; no fabricated history is created.") : pick("等待小时估值和重叠完整日样本形成曲线。", "Waiting for hourly valuations and overlapping complete-day samples.")}</span></div>}
     </>}
   </div>;
 }

@@ -1123,11 +1123,13 @@ def long_hold_positions(experiment_id: str) -> JSONResponse:
 
 
 @api_get("/api/v1/experiments/long-hold/{experiment_id}/series", tags=["experiments"])
-def long_hold_series(experiment_id: str) -> JSONResponse:
-    if repository.long_hold_experiment(experiment_id) is None:
+def long_hold_series(
+    experiment_id: str, compact: bool = Query(False)
+) -> JSONResponse:
+    if repository.long_hold_experiment(experiment_id, include_series=False) is None:
         raise HTTPException(404, "long-hold experiment not found")
-    records = repository.long_hold_series(experiment_id)
-    return api_response(records, sample_size=len(records))
+    records = repository.long_hold_series(experiment_id, compact=compact)
+    return api_response(records, sample_size=len(records), cache_seconds=60)
 
 
 @api_get("/api/v1/experiments/long-hold/{experiment_id}/cost-events", tags=["experiments"])

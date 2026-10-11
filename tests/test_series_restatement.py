@@ -69,6 +69,13 @@ def test_backfilled_corrections_restate_all_totals_without_mutating_snapshot(tmp
     assert point["hypothetical_negative_equity"] is True
     assert point["recorded_values"] == recorded
     assert point["series_calculation_version"] == "effective-ledger-series-v1"
+    assert repository.long_hold_series("cohort", compact=True) == [
+        {
+            "leg_id": "leg",
+            "timestamp": point["timestamp"],
+            "cumulative_funding_cost_usd": "1200.00000000",
+        }
+    ]
     assert repository.long_hold_series("unknown") == []
     with Session(engine) as session:
         assert session.scalar(select(CohortDailyState)).values == recorded
