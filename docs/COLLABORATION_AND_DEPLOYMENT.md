@@ -57,13 +57,13 @@ The production origin proxy is not started through Compose because ports 80 and
 Deployment state is stored under:
 
 ```text
-/var/lib/carryscope-deploy/state
+/var/lib/perpdex-deploy/state
 ```
 
 Checksum-identified releases are retained under:
 
 ```text
-/var/lib/carryscope-deploy/releases/local-<git-sha>
+/var/lib/perpdex-deploy/releases/local-<git-sha>
 ```
 
 ## Preserved controls
