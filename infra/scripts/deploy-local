@@ -25,7 +25,7 @@ trap cleanup EXIT
 archive_name="carryscope-$target_sha.tar.gz"
 archive="$temp_dir/$archive_name"
 remote_tmp="/tmp/$archive_name"
-remote_archive="/var/lib/carryscope-deploy/incoming/$archive_name"
+remote_archive="/var/lib/perpdex-deploy/incoming/$archive_name"
 
 git archive --format=tar.gz --output="$archive" HEAD
 if command -v sha256sum >/dev/null 2>&1; then
@@ -40,6 +40,6 @@ echo "archive_sha256=$checksum"
 
 scp "$archive" "$target_host:$remote_tmp"
 ssh "$target_host" \
-  "sudo -n install -d -o root -g root -m 0750 /var/lib/carryscope-deploy/incoming && sudo -n install -o root -g root -m 0640 '$remote_tmp' '$remote_archive' && rm -f '$remote_tmp'"
+  "sudo -n install -d -o root -g root -m 0750 /var/lib/perpdex-deploy/incoming && sudo -n install -o root -g root -m 0640 '$remote_tmp' '$remote_archive' && rm -f '$remote_tmp'"
 ssh "$target_host" \
   "sudo -n /usr/local/sbin/carryscope-deploy-package '$remote_archive' '$target_sha' '$checksum'"

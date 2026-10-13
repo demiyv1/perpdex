@@ -15,18 +15,18 @@ if ! getent group carryscope >/dev/null; then
   groupadd --system carryscope
 fi
 if ! id carryscope >/dev/null 2>&1; then
-  useradd --system --gid carryscope --home-dir /opt/carryscope --shell /usr/sbin/nologin carryscope
+  useradd --system --gid carryscope --home-dir /opt/perpdex --shell /usr/sbin/nologin carryscope
 fi
 
-if [ ! -f /opt/carryscope/.env ]; then
-  echo "/opt/carryscope/.env is missing; provision reviewed secrets with mode 0600 first" >&2
+if [ ! -f /opt/perpdex/.env ]; then
+  echo "/opt/perpdex/.env is missing; provision reviewed secrets with mode 0600 first" >&2
   exit 1
 fi
 
 install -d -o carryscope -g carryscope -m 0750 \
-  /opt/carryscope /opt/carryscope/backups /opt/carryscope/archives /opt/carryscope/archives/olp
-chown carryscope:carryscope /opt/carryscope/.env
-chmod 0600 /opt/carryscope/.env
+  /opt/perpdex /opt/perpdex/backups /opt/perpdex/archives /opt/perpdex/archives/olp
+chown carryscope:carryscope /opt/perpdex/.env
+chmod 0600 /opt/perpdex/.env
 install -m 0644 infra/systemd/*.service infra/systemd/*.timer /etc/systemd/system/
 install -d -o root -g root -m 0755 /etc/systemd/journald.conf.d
 install -o root -g root -m 0644 \
