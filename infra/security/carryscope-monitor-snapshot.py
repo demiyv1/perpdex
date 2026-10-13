@@ -27,7 +27,7 @@ def command(argv: list[str]) -> dict[str, object]:
 
 
 def main() -> None:
-    disk = shutil.disk_usage("/opt/carryscope")
+    disk = shutil.disk_usage("/opt/perpdex")
     memory = {}
     for line in Path("/proc/meminfo").read_text().splitlines():
         key, value = line.split(":", 1)

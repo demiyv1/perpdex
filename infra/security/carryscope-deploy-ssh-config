@@ -1,9 +1,9 @@
 Host github.com
     HostName github.com
     User git
-    IdentityFile /var/lib/carryscope-deploy/.ssh/perpdex_ed25519
+    IdentityFile /var/lib/perpdex-deploy/.ssh/perpdex_ed25519
     IdentitiesOnly yes
-    UserKnownHostsFile /var/lib/carryscope-deploy/.ssh/known_hosts
+    UserKnownHostsFile /var/lib/perpdex-deploy/.ssh/known_hosts
     StrictHostKeyChecking yes
     PasswordAuthentication no
     KbdInteractiveAuthentication no
