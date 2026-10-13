@@ -29,7 +29,7 @@ services:
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - /etc/carryscope/tls:/etc/carryscope/tls:ro
+      - /etc/perpdex/tls:/etc/perpdex/tls:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on: [api, web]
