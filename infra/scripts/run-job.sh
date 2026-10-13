@@ -89,7 +89,7 @@ case "$job" in
     exec $compose --profile jobs run --rm --name "carryscope-job-$job" research python services/research/main.py "$job"
     ;;
   backup)
-    exec /opt/carryscope/infra/scripts/backup.sh
+    exec /opt/perpdex/infra/scripts/backup.sh
     ;;
   *)
     echo "unknown job: $job" >&2

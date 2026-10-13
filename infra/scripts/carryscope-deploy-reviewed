@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-active_dir=/opt/carryscope
-deploy_home=/var/lib/carryscope-deploy
+active_dir=/opt/perpdex
+deploy_home=/var/lib/perpdex-deploy
 repo_dir="$deploy_home/repo"
 release_root="$deploy_home/releases"
 state_dir="$deploy_home/state"

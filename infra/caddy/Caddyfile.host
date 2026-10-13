@@ -15,7 +15,7 @@ http:// {
 }
 
 https://perpdex.io {
-  tls /etc/carryscope/tls/perpdex-origin.pem /etc/carryscope/tls/perpdex-origin.key
+  tls /etc/perpdex/tls/perpdex-origin.pem /etc/perpdex/tls/perpdex-origin.key
   encode zstd gzip
   header {
     Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
@@ -47,16 +47,16 @@ https://perpdex.io {
 }
 
 https://www.perpdex.io {
-  tls /etc/carryscope/tls/perpdex-origin.pem /etc/carryscope/tls/perpdex-origin.key
+  tls /etc/perpdex/tls/perpdex-origin.pem /etc/perpdex/tls/perpdex-origin.key
   redir https://perpdex.io{uri} 308
 }
 
 https://varscope.xyz, https://www.varscope.xyz {
-  tls /etc/carryscope/tls/varscope-origin.pem /etc/carryscope/tls/varscope-origin.key
+  tls /etc/perpdex/tls/varscope-origin.pem /etc/perpdex/tls/varscope-origin.key
   redir https://perpdex.io{uri} 301
 }
 
 https:// {
-  tls /etc/carryscope/tls/perpdex-origin.pem /etc/carryscope/tls/perpdex-origin.key
+  tls /etc/perpdex/tls/perpdex-origin.pem /etc/perpdex/tls/perpdex-origin.key
   respond "Misdirected Request" 421
 }

@@ -7,8 +7,8 @@ if [[ $(id -u) -ne 0 ]]; then
   exit 77
 fi
 
-active_dir=${CARRYSCOPE_ACTIVE_DIR:-/opt/carryscope}
-archive_dir=${CARRYSCOPE_OLP_ARCHIVE_DIR:-/opt/carryscope/archives/olp}
+active_dir=${CARRYSCOPE_ACTIVE_DIR:-/opt/perpdex}
+archive_dir=${CARRYSCOPE_OLP_ARCHIVE_DIR:-/opt/perpdex/archives/olp}
 lock_file=/run/lock/carryscope-olp-archive.lock
 compose=(docker compose -f docker-compose.yml -f infra/compose/docker-compose.prod.yml)
 
@@ -64,7 +64,7 @@ fi
 
 recent_backup_max_age=${CARRYSCOPE_RECENT_BACKUP_MAX_AGE_SECONDS:-7200}
 latest_backup=$(
-  find /opt/carryscope/backups -maxdepth 1 -type f -name 'carryscope-*.dump' \
+  find /opt/perpdex/backups -maxdepth 1 -type f -name 'carryscope-*.dump' \
     -printf '%T@ %p\n' | sort -nr | awk 'NR == 1 {print $2}'
 )
 reuse_backup=false

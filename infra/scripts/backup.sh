@@ -2,7 +2,7 @@
 set -eu
 umask 077
 
-backup_dir="${CARRYSCOPE_BACKUP_DIR:-/opt/carryscope/backups}"
+backup_dir="${CARRYSCOPE_BACKUP_DIR:-/opt/perpdex/backups}"
 retention_count="${CARRYSCOPE_BACKUP_RETENTION_COUNT:-3}"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 output="$backup_dir/carryscope-$timestamp.dump"

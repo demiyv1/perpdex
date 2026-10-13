@@ -71,7 +71,7 @@ docker_audit() {
 
 database_audit() {
     section "POSTGRESQL SECURITY METADATA"
-    cd /opt/carryscope
+    cd /opt/perpdex
     docker compose exec -T postgres psql -U postgres -d carryscope -P pager=off <<'SQL'
 SELECT version();
 SELECT current_setting('listen_addresses') AS listen_addresses,
@@ -100,8 +100,8 @@ SQL
 
 secret_permissions_audit() {
     section "SECRET FILE PERMISSIONS (CONTENTS ARE NOT READ)"
-    namei -l /opt/carryscope/.env
-    find /etc/carryscope /etc/ssh -maxdepth 3 -type f \
+    namei -l /opt/perpdex/.env
+    find /etc/perpdex /etc/ssh -maxdepth 3 -type f \
         \( -name '*.key' -o -name '*.pem' -o -name 'authorized_keys' \) \
         -printf '%M %u:%g %p\n' 2>/dev/null | sort
     section "DOCKER SOCKET PERMISSIONS"
