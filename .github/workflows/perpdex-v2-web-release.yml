@@ -1,17 +1,17 @@
-name: PerpDEX RC1 Web Linux
+name: PerpDEX V2.1 Web Linux
 
 on:
   push:
-    branches: [release/rc1-web-linux-20261015]
+    branches: [release/v21-web-linux-20261015]
     paths:
-      - rc1-build-inputs.tar.gz
+      - v21-build-inputs.tar.gz
       - .github/workflows/perpdex-v2-web-release.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: perpdex-rc1-web-linux
+  group: perpdex-v21-web-linux
   cancel-in-progress: false
 
 jobs:
@@ -22,11 +22,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify and unpack the isolated build inputs
         run: |
-          echo '0f65c0615cf57e84eaaa42292873544422c871c262eaf9d6be6b8a15af061ae5  rc1-build-inputs.tar.gz' | sha256sum -c -
-          mkdir -p release-work/fast-web-20261015
-          tar -xzf rc1-build-inputs.tar.gz -C release-work/fast-web-20261015
-      - name: Build exact RC1 and test the same Linux image
-        working-directory: release-work/fast-web-20261015
+          echo '7da98e2bd0c0f09723ecb40e87a83a11c37f8bacd16e5216c2c9e4ddceb9b1f1  v21-build-inputs.tar.gz' | sha256sum -c -
+          mkdir -p release-work/v21-production-20261015
+          tar -xzf v21-build-inputs.tar.gz -C release-work/v21-production-20261015
+      - name: Build exact V2.1 and test the same Linux image
+        working-directory: release-work/v21-production-20261015
         env:
           DOCKER_BUILDKIT: '1'
         run: bash build-ci.sh
@@ -34,8 +34,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: perpdex-web-rc1-linux-amd64-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release-work/fast-web-20261015/output/
+          name: perpdex-web-v21-linux-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-work/v21-production-20261015/output/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
