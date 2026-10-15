@@ -1,0 +1,41 @@
+name: PerpDEX V2.1 contact fix Linux
+
+on:
+  push:
+    branches: [release/v21-contact-20261016]
+    paths:
+      - v21-build-inputs.tar.gz
+      - .github/workflows/perpdex-v21-contact.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perpdex-v21-web-linux
+  cancel-in-progress: false
+
+jobs:
+  web-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and unpack the isolated build inputs
+        run: |
+          echo '595c8a0bfa55d8e5f4540c44c36abb3d4db257973ade31f88a7fc385675ff7d1  v21-build-inputs.tar.gz' | sha256sum -c -
+          mkdir -p release-work/v21-contact-20261016
+          tar -xzf v21-build-inputs.tar.gz -C release-work/v21-contact-20261016
+      - name: Build exact V2.1 and test the same Linux image
+        working-directory: release-work/v21-contact-20261016
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: bash build-ci.sh
+      - name: Preserve logs and immutable Web artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perpdex-web-v21-linux-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-work/v21-contact-20261016/output/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
