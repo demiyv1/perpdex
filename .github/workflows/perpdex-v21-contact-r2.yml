@@ -22,11 +22,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify and unpack the isolated build inputs
         run: |
-          echo '7422d3d9d8774b6a4acd8e588393f0541d514dee53baca6dd30e3a7ab8d97e41  v21-contact-r2-build-inputs.tar.gz' | sha256sum -c -
-          mkdir -p release-work/v21-contact-20261016-r2
-          tar -xzf v21-contact-r2-build-inputs.tar.gz -C release-work/v21-contact-20261016-r2
+          echo 'e1d2c4593f523b213a8aebb64a3705cbb60e2224a2c5f295780f57d48260a2cd  v21-contact-r2-build-inputs.tar.gz' | sha256sum -c -
+          mkdir -p release-work/v21-contact-20261016-r3
+          tar -xzf v21-contact-r2-build-inputs.tar.gz -C release-work/v21-contact-20261016-r3
       - name: Build exact V2.1 and test the same Linux image
-        working-directory: release-work/v21-contact-20261016-r2
+        working-directory: release-work/v21-contact-20261016-r3
         env:
           DOCKER_BUILDKIT: '1'
         run: bash build-ci.sh
@@ -35,7 +35,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: perpdex-web-v21-linux-amd64-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release-work/v21-contact-20261016-r2/output/
+          path: release-work/v21-contact-20261016-r3/output/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
