@@ -18,7 +18,7 @@ jobs:
         env:
           DOCKER_BUILDKIT: '1'
         run: |
-          echo 'b7ead17846147959778fb76ea8b10fe4c1171a2af20696df104f9881f478ba8d  commission-p11-build-inputs.tar.gz' | sha256sum -c -
+          echo '4e2c9db6e68087fe89717ea621cb4a5b851d0c829791afd67c10fca7b32cbe32  commission-p11-build-inputs.tar.gz' | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/commission-p11-build"
           tar -xzf commission-p11-build-inputs.tar.gz -C "$RUNNER_TEMP/commission-p11-build"
           bash "$RUNNER_TEMP/commission-p11-build/build-ci.sh"
