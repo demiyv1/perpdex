@@ -1,0 +1,33 @@
+name: Commission P1.1 isolated Linux gate
+on:
+  push:
+    branches: [release/commission-p11-linux-20261017]
+    paths: [commission-p11-build-inputs.tar.gz, .github/workflows/commission-p11-linux.yml]
+permissions:
+  contents: read
+concurrency:
+  group: commission-p11-linux-preflight
+  cancel-in-progress: false
+jobs:
+  isolated-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify frozen package and build two images
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: |
+          echo 'b7ead17846147959778fb76ea8b10fe4c1171a2af20696df104f9881f478ba8d  commission-p11-build-inputs.tar.gz' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/commission-p11-build"
+          tar -xzf commission-p11-build-inputs.tar.gz -C "$RUNNER_TEMP/commission-p11-build"
+          bash "$RUNNER_TEMP/commission-p11-build/build-ci.sh"
+      - name: Preserve bounded evidence and immutable images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: commission-p11-linux-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/commission-p11-build/output/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
