@@ -1,0 +1,30 @@
+name: Commission route v2 API release
+on:
+  push:
+    branches: [release/commission-v2-linux-20261017]
+    paths: [commission-v2-build-inputs.tar.gz, .github/workflows/commission-v2-linux.yml]
+permissions:
+  contents: read
+concurrency:
+  group: commission-v2-api-build
+  cancel-in-progress: false
+jobs:
+  api-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify frozen API and build Linux amd64
+        run: |
+          echo '9cd4ed50d97645bbe602e13d8b8bf30cf617049b56ecfc4cfc8d9ccd18744c17  commission-v2-build-inputs.tar.gz' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/commission-v2-build"
+          tar -xzf commission-v2-build-inputs.tar.gz -C "$RUNNER_TEMP/commission-v2-build"
+          bash "$RUNNER_TEMP/commission-v2-build/build-ci.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: commission-v2-api-linux-amd64-${{ github.run_id }}
+          path: ${{ runner.temp }}/commission-v2-build/output/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
