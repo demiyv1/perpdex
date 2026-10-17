@@ -1,0 +1,33 @@
+name: Claim settlement browser isolated Linux release
+on:
+  push:
+    branches: [release/claim-browser-linux-20261017]
+    paths: [claim-browser-build-inputs.tar.gz, .github/workflows/claim-browser-linux.yml]
+permissions:
+  contents: read
+concurrency:
+  group: claim-browser-linux-release-20261017
+  cancel-in-progress: false
+jobs:
+  web-api-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify frozen input and build Web and API
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: |
+          echo 'a5c3e7d0621a63d1e678f1df620bd038c338d60b89cbf313695ac2c10ad1f9d8  claim-browser-build-inputs.tar.gz' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/claim-browser-build"
+          tar -xzf claim-browser-build-inputs.tar.gz -C "$RUNNER_TEMP/claim-browser-build"
+          bash "$RUNNER_TEMP/claim-browser-build/build-ci.sh"
+      - name: Preserve immutable images and bounded evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: claim-browser-linux-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/claim-browser-build/output/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
