@@ -1,0 +1,48 @@
+name: Variational personal referral Web-only release
+on:
+  push:
+    branches: [release/variational-personal-referral-20261022]
+    paths: [referral-source.tar.gz, .github/workflows/referral-web.yml]
+permissions:
+  contents: read
+concurrency:
+  group: variational-personal-referral-20261022
+  cancel-in-progress: false
+jobs:
+  web-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify frozen source and build Web only
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: |
+          set -euo pipefail
+          echo '4fa7734f14d4a7d6265c1c0059b456c80be9ff8c957c4a0013067376b52025d3  referral-source.tar.gz' | sha256sum -c -
+          mkdir -p source output/evidence
+          tar -xzf referral-source.tar.gz -C source
+          image=perpdex-web:referral-55f12bb-linux-amd64
+          docker build --platform linux/amd64 --label io.perpdex.source-commit=55f12bb6724dd84cbdcb030a144be69ab72c7bfe --label org.opencontainers.image.revision=55f12bb6724dd84cbdcb030a144be69ab72c7bfe --label io.perpdex.source-archive.sha256=4fa7734f14d4a7d6265c1c0059b456c80be9ff8c957c4a0013067376b52025d3 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f source/infra/docker/web.Dockerfile -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
+          docker image inspect "$image" --format '{{json .}}' > output/evidence/web-image.json
+          docker run --rm --network none --read-only --entrypoint node "$image" -e 'const f=require("fs"),a=require("assert");a.equal(process.version,"v22.23.4");a.equal(process.arch,"x64");a(f.existsSync("/app/server.js"));a(!f.existsSync("/app/.env"));a(!f.existsSync("/app/tests"));console.log(JSON.stringify({node:process.version,arch:process.arch,buildId:f.readFileSync("/app/.next/BUILD_ID","utf8").trim()}))' > output/evidence/runtime.json
+          docker run --rm --network none --read-only --entrypoint sh "$image" -c 'apk info -v | grep "^ca-certificates-bundle-"' > output/evidence/ca-version.txt
+          docker run -d --name referral-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
+          docker exec referral-smoke node -e 'const a=require("assert");(async()=>{for(let i=0;i<20;i++){try{const r=await fetch("http://127.0.0.1:3000/partners");a.equal(r.status,200);break}catch(e){if(i===19)throw e;await new Promise(r=>setTimeout(r,1000))}}for(const [path,label] of [["/dex/variational","通过个人邀请链接访问 Variational"],["/en/dex/variational","Visit Variational via Personal Referral Link"],["/partners","邀请链接与利益关系"],["/en/partners","Referral Links &amp; Disclosure"]]){const r=await fetch("http://127.0.0.1:3000"+path);a.equal(r.status,200);const h=await r.text();a(h.includes(label));if(path.includes("/dex/")){a(h.includes("href=\"https://omni.variational.io/?ref=OMNIA6G37VQH\""));a(h.includes("rel=\"sponsored noopener noreferrer\""));a(h.includes("href=\"https://omni.variational.io/\""));a(h.includes("USDC"));a(h.includes("protocol-vault-chart"));a(!h.includes("官方合作"))}console.log(JSON.stringify({path,status:r.status,referralDisclosure:true}))}for(const id of ["hyperliquid","aster","lighter"]){const r=await fetch("http://127.0.0.1:3000/dex/"+id);a.equal(r.status,200);a(!(await r.text()).includes("<aside class=\"protocol-access-panel\""));console.log(JSON.stringify({protocol:id,panelHidden:true}))}})().catch(e=>{console.error(e);process.exit(1)})' > output/evidence/http-smoke.jsonl
+          docker rm -f referral-smoke
+          docker save "$image" | gzip -1 > output/perpdex-web-referral-linux-amd64.tar.gz
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          p=Path('output')
+          files=[{'path':str(f.relative_to(p)),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(p.rglob('*')) if f.is_file()]
+          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'55f12bb6724dd84cbdcb030a144be69ab72c7bfe','source_archive_sha256':'4fa7734f14d4a7d6265c1c0059b456c80be9ff8c957c4a0013067376b52025d3','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: variational-referral-web-linux-amd64-${{ github.run_id }}
+          path: output/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
