@@ -1,0 +1,48 @@
+name: Variational referral UI Web-only release
+on:
+  push:
+    branches: [release/referral-ui-20261022]
+    paths: [referral-ui-source.tar.gz, .github/workflows/referral-ui-web.yml]
+permissions:
+  contents: read
+concurrency:
+  group: referral-ui-20261022
+  cancel-in-progress: false
+jobs:
+  web-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify frozen source and build Web only
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: |
+          set -euo pipefail
+          echo '5450d0002327176aac65818788e1a9d5cafcb01a00f615dc322624e431a2e449  referral-ui-source.tar.gz' | sha256sum -c -
+          mkdir -p source output/evidence
+          tar -xzf referral-ui-source.tar.gz -C source
+          image=perpdex-web:referral-ui-b86855f-linux-amd64
+          docker build --platform linux/amd64 --label io.perpdex.source-commit=b86855f11f5a05b8bdfb44080a7657fe503efd74 --label org.opencontainers.image.revision=b86855f11f5a05b8bdfb44080a7657fe503efd74 --label io.perpdex.source-archive.sha256=5450d0002327176aac65818788e1a9d5cafcb01a00f615dc322624e431a2e449 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f source/infra/docker/web.Dockerfile -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
+          docker image inspect "$image" --format '{{json .}}' > output/evidence/web-image.json
+          docker run --rm --network none --read-only --entrypoint node "$image" -e 'const f=require("fs"),a=require("assert");a.equal(process.version,"v22.23.4");a.equal(process.arch,"x64");a(f.existsSync("/app/server.js"));a(!f.existsSync("/app/.env"));console.log(JSON.stringify({node:process.version,arch:process.arch,buildId:f.readFileSync("/app/.next/BUILD_ID","utf8").trim()}))' > output/evidence/runtime.json
+          docker run --rm --network none --read-only --entrypoint sh "$image" -c 'apk info -v | grep "^ca-certificates-bundle-"' > output/evidence/ca-version.txt
+          docker run -d --name referral-ui-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
+          docker exec referral-ui-smoke node -e 'const a=require("assert");(async()=>{for(let i=0;i<20;i++){try{a.equal((await fetch("http://127.0.0.1:3000/partners")).status,200);break}catch(e){if(i===19)throw e;await new Promise(r=>setTimeout(r,1000))}}for(const [path,label] of [["/dex/variational","通过个人邀请链接访问 Variational"],["/en/dex/variational","Visit Variational via Personal Referral Link"]]){const r=await fetch("http://127.0.0.1:3000"+path);a.equal(r.status,200);const h=await r.text();const p=h.match(/<aside class="protocol-access-panel"[\s\S]*?<\/aside>/)[0];a(p.includes(label));a.equal((p.match(/class="protocol-access-button/g)||[]).length,1);a(p.includes("href=\"https://omni.variational.io/?ref=OMNIA6G37VQH\""));a(p.includes("rel=\"sponsored noopener noreferrer\""));a(!p.includes("href=\"https://omni.variational.io/\""));a(p.includes("protocol-access-policy"));a(p.includes("USDC"));a(p.includes(path.startsWith("/en/")?"commissions and points":"佣金及积分"));a(h.includes("data-treasury-daily-increments"));console.log(JSON.stringify({path,status:200,oneReferralAction:true,disclosure:true}))}})().catch(e=>{console.error(e);process.exit(1)})' > output/evidence/http-smoke.jsonl
+          docker rm -f referral-ui-smoke
+          docker save "$image" | gzip -1 > output/perpdex-web-referral-linux-amd64.tar.gz
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          p=Path('output')
+          files=[{'path':str(f.relative_to(p)),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(p.rglob('*')) if f.is_file()]
+          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'b86855f11f5a05b8bdfb44080a7657fe503efd74','source_archive_sha256':'5450d0002327176aac65818788e1a9d5cafcb01a00f615dc322624e431a2e449','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: referral-ui-web-linux-amd64-${{ github.run_id }}
+          path: output/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
