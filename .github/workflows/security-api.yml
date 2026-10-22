@@ -1,0 +1,75 @@
+name: PerpDEX targeted API OpenSSL patch
+on:
+  push:
+    branches: [release/security-api-20261022]
+    paths: [security-api-input.tar.gz]
+permissions:
+  contents: read
+concurrency:
+  group: security-api-20261022
+  cancel-in-progress: false
+jobs:
+  api-linux-amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify fixed inputs and patch only API OpenSSL
+        run: |
+          set -euo pipefail
+          echo 'c85882eab413a1789240da62ece6edc27889e69a1b1b5fb3a6d3d164379b0b3d  security-api-input.tar.gz' | sha256sum -c -
+          echo '5503253e377904d02290476e0cee7596749867e44df0c5d75e5f58cdb59794a2  security-api-base.part00' | sha256sum -c -
+          echo 'a0adcd7cf2290ce8457892bb0bcbc84e6fc4b780a3a120cd508fd8de4c7eb152  security-api-base.part01' | sha256sum -c -
+          echo 'e0594f85c523fc2f8894cf9aee98642d240371c8f8fbc556ede71404d8613e30  security-api-base.part02' | sha256sum -c -
+          echo '1f190b5e0900a97b2ec3a121d30045a85df24583955078f2a1ac6691dd0223d2  security-api-base.part03' | sha256sum -c -
+          cat security-api-base.part00 security-api-base.part01 security-api-base.part02 security-api-base.part03 > api-base.tar.gz
+          echo '09aee5351da03983828f75123e4a570df233316ed902303ac8604899730aae01  api-base.tar.gz' | sha256sum -c -
+          mkdir -p input output/evidence
+          tar -xzf security-api-input.tar.gz -C input
+          docker load < api-base.tar.gz
+          base=perpdex-api:claim-browser-20261017-linux-amd64
+          image=perpdex-api:openssl-security-20261022-linux-amd64
+          docker run --rm --network none --read-only --entrypoint python "$base" -m pip list --format=json > output/evidence/pip-before.json
+          docker build --platform linux/amd64 --pull=false -f input/Dockerfile.api -t "$image" input 2>&1 | tee output/evidence/api-build.log
+          docker image inspect "$image" --format '{{json .}}' > output/evidence/api-image.json
+          docker run --rm --network none --read-only --entrypoint python "$image" -m pip list --format=json > output/evidence/pip-after.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('output/evidence')
+          before={r['name']:r['version'] for r in json.loads((p/'pip-before.json').read_text())}
+          after={r['name']:r['version'] for r in json.loads((p/'pip-after.json').read_text())}
+          assert after['certifi']=='2026.10.19'
+          before.pop('certifi');after.pop('certifi')
+          assert before==after
+          PY
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint python "$image" -c 'import hashlib,json,ssl,importlib.metadata as md,subprocess;from pathlib import Path;import certifi;files={};roots=[Path("/app"),Path("/usr/local/lib/python3.12/site-packages/carryscope")];[(files.update({str(p):hashlib.sha256(p.read_bytes()).hexdigest()})) for root in roots if root.exists() for p in root.rglob("*") if p.is_file() and not p.is_symlink()];digest=hashlib.sha256(json.dumps(files,sort_keys=True).encode()).hexdigest();assert digest=="ced31cab5a7b0aa91f999034c4c75822758c7b5e5afea34857c0d64e7328f444";assert md.version("certifi")=="2026.10.19";ca=hashlib.sha256(Path("/etc/ssl/certs/ca-certificates.crt").read_bytes()).hexdigest();assert ca=="aba303a1130207eadcee4c7a6504131a386852272b07b4bc5bd2e637282c3453";versions=subprocess.check_output(["dpkg-query","-W","-f=${Package} ${Version}\n","openssl","libssl3"]).decode();assert versions.count("3.0.22-1~deb12u1")==2;print(json.dumps({"source_digest":digest,"source_files":len(files),"certifi":md.version("certifi"),"openssl":ssl.OPENSSL_VERSION,"debian_packages":versions,"ca_sha256":ca}))' > output/evidence/runtime.json
+          docker run -d --name api-security-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e APP_ENV=ci -e DATA_MODE=fixture "$image"
+          docker exec api-security-smoke python -c 'import time,urllib.request,json;time.sleep(2);r=urllib.request.urlopen("http://127.0.0.1:8000/health/live",timeout=10);assert r.status==200;print(json.dumps({"health_live":r.status,"body":r.read().decode()}))' > output/evidence/api-smoke.json
+          docker rm -f api-security-smoke
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint python "$image" -c 'import ssl,socket,json,certifi;rows=[]
+          for host,bad in [("perpdex.io",False),("dv-g3b-emudhra.we-have-a-problem.com",True),("dv-g3b-aaa-emudhra.we-have-a-problem.com",True)]:
+           for bundle in [None,certifi.where()]:
+            ctx=ssl.create_default_context(cafile=bundle);row={"host":host,"bundle":"system" if bundle is None else "certifi"}
+            try:
+             with socket.create_connection((host,443),timeout=8) as s:
+              with ctx.wrap_socket(s,server_hostname=host):row["accepted"]=True
+            except ssl.SSLCertVerificationError:row["accepted"]=False
+            assert row["accepted"]!=bad;rows.append(row)
+          print(json.dumps(rows))' > output/evidence/tls.json
+          docker save "$image" | gzip -1 > output/perpdex-api-openssl-security-linux-amd64.tar.gz
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          p=Path('output')
+          files=[{'path':str(f.relative_to(p)),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(p.rglob('*')) if f.is_file()]
+          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'6f17ac9002e3ceba86393e23e8ab08ce7417bb6e','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-api-linux-amd64-${{ github.run_id }}
+          path: output/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
