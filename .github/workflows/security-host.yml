@@ -11,37 +11,22 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Test only five Ubuntu package patches and exact rollback
+      - name: Verify six targeted packages with exact rollback and TLS
         run: |
           set -euo pipefail
-          echo '46760c70b8b8c33a61c626d59214a0c81a1f70672932bc9dc6a786b3c9e8d30b  security-host-input.tar.gz' | sha256sum -c -
+          echo 'baea12160b7492d3f30f7ea1676e48e4a7d1910cbbf8981417e4effce8778378  security-host-input.tar.gz' | sha256sum -c -
           mkdir -p input output
           tar -xzf security-host-input.tar.gz -C input
-          find input -type f -name '*.deb' -exec sha256sum '{}' \; > output/package-sha256.txt
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          for row in json.load(open('input/ubuntu-package-binding.json')):
+              path=pathlib.Path('input')/('ubuntu-'+row['group'])/pathlib.Path(row['file']).name
+              assert hashlib.sha256(path.read_bytes()).hexdigest()==row['sha256']
+          print('ALL_TWELVE_DEB_HASHES_PASS')
+          PY
           docker pull ubuntu:24.04
           docker image inspect ubuntu:24.04 --format '{{json .RepoDigests}}' > output/base-digest.json
-          docker run --rm -v "$PWD/input:/packages:ro" ubuntu:24.04 sh -ec '
-            export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
-            apt-get update
-            apt-get -y --no-install-recommends --allow-downgrades install /packages/ubuntu-rollback/*.deb
-            dpkg-query -W -f="\${Package} \${Version}\n" openssh-client openssh-server openssh-sftp-server git git-man
-            mkdir -p /run/sshd
-            ssh-keygen -A
-            /usr/sbin/sshd -t
-            apt-get -s --no-install-recommends --only-upgrade install /packages/ubuntu-new/*.deb
-            apt-get -y --no-install-recommends --only-upgrade install /packages/ubuntu-new/*.deb
-            /usr/sbin/sshd -t
-            ssh -V
-            git --version
-            test "$(dpkg-query -W -f="\${Version}" openssh-server)" = "1:9.6p1-3ubuntu13.20"
-            test "$(dpkg-query -W -f="\${Version}" git)" = "1:2.43.0-1ubuntu7.4"
-            apt-get -s --no-install-recommends --allow-downgrades install /packages/ubuntu-rollback/*.deb
-            apt-get -y --no-install-recommends --allow-downgrades install /packages/ubuntu-rollback/*.deb
-            /usr/sbin/sshd -t
-            test "$(dpkg-query -W -f="\${Version}" openssh-server)" = "1:9.6p1-3ubuntu13.19"
-            test "$(dpkg-query -W -f="\${Version}" git)" = "1:2.43.0-1ubuntu7.3"
-            echo EXACT_UPGRADE_AND_ROLLBACK_PASS
-          ' 2>&1 | tee output/ubuntu-rehearsal.log
+          docker run --rm -v "$PWD/input:/packages:ro" ubuntu:24.04 sh /packages/rehearse-host.sh 2>&1 | tee output/ubuntu-rehearsal.log
           sha256sum output/* > output/checksums.txt
       - uses: actions/upload-artifact@v4
         if: always()
