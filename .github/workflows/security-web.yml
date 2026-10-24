@@ -1,12 +1,12 @@
-name: PerpDEX targeted Web security patch
+name: PerpDEX commission entry Web-only
 on:
   push:
-    branches: [release/security-web-20261022]
+    branches: [release/commission-entry-20261024]
     paths: [security-web-input.tar.gz]
 permissions:
   contents: read
 concurrency:
-  group: security-web-20261022
+  group: commission-entry-20261024
   cancel-in-progress: false
 jobs:
   web-linux-amd64:
@@ -17,43 +17,46 @@ jobs:
       - name: Verify fixed input and build only Web
         run: |
           set -euo pipefail
-          echo 'fdb582b76d04611da4b1717157c7e6192838f34dca4e2affba20e038ed6d92f9  security-web-input.tar.gz' | sha256sum -c -
+          echo '0f89711f3020aa86aa81e81b40ebfc820132f2b545568da83bf01366fe44148e  security-web-input.tar.gz' | sha256sum -c -
           mkdir -p input source output/evidence
           tar -xzf security-web-input.tar.gz -C input
           cd input
-          sha256sum source.tar.gz ca.apk Dockerfile.web > ../output/evidence/input-sha256.txt
+          sha256sum source.tar.gz ca.apk Dockerfile.web verify-backfill.cjs > ../output/evidence/input-sha256.txt
           python3 - <<'PY'
           import hashlib,json
           from pathlib import Path
           m=json.loads(Path('inputs.json').read_text())
-          assert m['source_commit']=='f17ca923df3b1e1c28499bfc5d0d50170346483d'
-          for n,k in [('source.tar.gz','source_archive_sha256'),('ca.apk','ca_sha256'),('Dockerfile.web','dockerfile_sha256')]:
+          assert m['source_commit']=='0e5d3e44f524c6e619325054d8c599dbf27cf959'
+          for n,k in [('source.tar.gz','source_archive_sha256'),('ca.apk','ca_sha256'),('Dockerfile.web','dockerfile_sha256'),('verify-backfill.cjs','backfill_verifier_sha256')]:
               assert hashlib.sha256(Path(n).read_bytes()).hexdigest()==m[k]
           PY
           cd ..
           tar -xzf input/source.tar.gz -C source
           cp input/ca.apk source/apps/web/.security-ca.apk
-          image=perpdex-web:security-f17ca923-linux-amd64
-          docker build --platform linux/amd64 --label io.perpdex.source-commit=f17ca923df3b1e1c28499bfc5d0d50170346483d --label org.opencontainers.image.revision=f17ca923df3b1e1c28499bfc5d0d50170346483d --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
+          cp input/verify-backfill.cjs source/apps/web/.commission-backfill-check.cjs
+          image=perpdex-web:commission-entry-0e5d3e4-linux-amd64
+          docker build --platform linux/amd64 --label io.perpdex.source-commit=0e5d3e44f524c6e619325054d8c599dbf27cf959 --label org.opencontainers.image.revision=0e5d3e44f524c6e619325054d8c599dbf27cf959 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
           docker image inspect "$image" --format '{{json .}}' > output/evidence/web-image.json
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$image" -e 'const a=require("assert"),f=require("fs"),c=require("crypto");a.equal(process.version,"v22.23.4");a.equal(process.arch,"x64");a.equal(require("next/package.json").version,"16.4.1");a.equal(require("sharp").versions.sharp,"0.35.5");a(f.existsSync("server.js"));a(!f.existsSync(".env"));a(!f.existsSync("tests"));const r=JSON.stringify(require("./.next/routes-manifest.json"));a(r.includes("http://api:8000"));a(!r.includes("3550"));const s=require("./.next/server/server-reference-manifest.json");a.equal(Object.keys(s.node).length,0);console.log(JSON.stringify({node:process.version,next:require("next/package.json").version,sharp:require("sharp").versions,arch:process.arch,build_id:f.readFileSync(".next/BUILD_ID","utf8").trim(),ca_sha256:c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex")}))' > output/evidence/runtime.json
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$image" -e 'const a=require("assert"),f=require("fs"),c=require("crypto");a.equal(process.version,"v22.23.4");a.equal(process.arch,"x64");a.equal(require("next/package.json").version,"16.4.1");a.equal(require("sharp").versions.sharp,"0.35.5");a(f.existsSync("server.js"));a(!f.existsSync(".env"));a(!f.existsSync("tests"));a(!f.existsSync("runtime.env"));a(!f.existsSync(".commission-backfill-check.cjs"));const r=JSON.stringify(require("./.next/routes-manifest.json"));a(r.includes("http://api:8000"));a(!r.includes("3550"));const s=require("./.next/server/server-reference-manifest.json");a.equal(Object.keys(s.node).length,0);console.log(JSON.stringify({node:process.version,next:require("next/package.json").version,sharp:require("sharp").versions,arch:process.arch,build_id:f.readFileSync(".next/BUILD_ID","utf8").trim(),ca_sha256:c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex")}))' > output/evidence/runtime.json
           docker run --rm --network none --read-only --entrypoint sh "$image" -c 'apk info -v | grep "^ca-certificates-bundle-"' > output/evidence/ca-version.txt
-          docker run -d --name security-web-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
-          docker exec security-web-smoke node -e 'const a=require("assert");(async()=>{for(let i=0;i<25;i++){try{a.equal((await fetch("http://127.0.0.1:3000/partners")).status,200);break}catch(e){if(i===24)throw e;await new Promise(r=>setTimeout(r,1000))}}for(const p of ["/","/dex/variational","/dex/variational/treasury","/dex/variational/settlements?tab=commissions&board=paid","/dex/variational/settlements?tab=commissions&board=received","/dex/variational/onchain","/dex/variational/swap-costs","/experiments/long-hold","/buybacks","/research/monthly/variational-2026-09","/methodology","/en/dex/variational"]){const r=await fetch("http://127.0.0.1:3000"+p);a.equal(r.status,200);const h=await r.text();a(h.includes("<h1"));a(h.includes("canonical"));a(!h.includes("noindex"));if(p==="/dex/variational"){a(h.includes("data-treasury-daily-increments"));a(h.includes("ref=OMNIA6G37VQH"));a(h.includes("sponsored noopener noreferrer"))}console.log(JSON.stringify({path:p,status:r.status,ssr:true}))}})().catch(e=>{console.error(e);process.exit(1)})' > output/evidence/http-smoke.jsonl
-          docker rm -f security-web-smoke
-          docker save "$image" | gzip -1 > output/perpdex-web-security-linux-amd64.tar.gz
+          test "$(cat output/evidence/ca-version.txt)" = "ca-certificates-bundle-20261020-r0"
+          docker run -d --name commission-entry-web-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
+          docker exec commission-entry-web-smoke node -e 'const a=require("assert");(async()=>{for(let i=0;i<25;i++){try{a.equal((await fetch("http://127.0.0.1:3000/partners")).status,200);break}catch(e){if(i===24)throw e;await new Promise(r=>setTimeout(r,1000))}}for(const p of ["/","/dex/variational","/dex/variational/settlements?tab=commissions&board=paid","/dex/variational/settlements?tab=commissions&board=received","/en/dex/variational/settlements?tab=commissions&board=paid","/en/dex/variational/settlements?tab=commissions&board=received","/partners"]){const r=await fetch("http://127.0.0.1:3000"+p);a.equal(r.status,200);const h=await r.text();a(h.includes("<h1"));a(h.includes("canonical"));a(!h.includes("noindex"));if(p==="/dex/variational"){a(h.includes("data-treasury-daily-increments"));a(h.includes("ref=OMNIA6G37VQH"));a(h.includes("sponsored noopener noreferrer"))}if(p.includes("/settlements")){a(h.includes("settlement-commissions-tab"));a(h.includes("commission-backfill-note"));a(h.includes("Coverage unconfirmed")||h.includes("覆盖状态待确认"))}console.log(JSON.stringify({path:p,status:r.status,ssr:true}))}})().catch(e=>{console.error(e);process.exit(1)})' > output/evidence/http-smoke.jsonl
+          docker rm -f commission-entry-web-smoke
+          docker save "$image" | gzip -1 > output/perpdex-web-commission-entry-linux-amd64.tar.gz
           cp input/inputs.json output/evidence/inputs.json
+          cp input/verify-backfill.cjs output/evidence/verify-backfill.cjs
           python3 - <<'PY'
           import hashlib,json,os
           from pathlib import Path
           p=Path('output')
           files=[{'path':str(f.relative_to(p)),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(p.rglob('*')) if f.is_file()]
-          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'f17ca923df3b1e1c28499bfc5d0d50170346483d','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
+          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'0e5d3e44f524c6e619325054d8c599dbf27cf959','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: security-web-linux-amd64-${{ github.run_id }}
+          name: commission-entry-web-linux-amd64-${{ github.run_id }}
           path: output/
           retention-days: 3
           compression-level: 0
