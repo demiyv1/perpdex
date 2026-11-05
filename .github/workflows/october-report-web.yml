@@ -1,12 +1,12 @@
-name: PerpDEX October convergence Web-only
+name: PerpDEX Variational affiliate Web-only
 on:
   push:
-    branches: [release/october-convergence-20261103]
+    branches: [release/variational-affiliate-20261105]
     paths: [security-web-input.tar.gz]
 permissions:
   contents: read
 concurrency:
-  group: october-convergence-20261103
+  group: variational-affiliate-20261105
   cancel-in-progress: false
 jobs:
   web-linux-amd64:
@@ -17,7 +17,7 @@ jobs:
       - name: Verify fixed input and build only Web
         run: |
           set -euo pipefail
-          echo '7f2a0091d475c3b2b16f6a1fa6fe9b9f4f5d06a32945bb82b8b1a8f470f5b619  security-web-input.tar.gz' | sha256sum -c -
+          echo '148e022c391614c07a94fd10cb0d48dd2a739f984d788631659a140a52db914e  security-web-input.tar.gz' | sha256sum -c -
           mkdir -p input source output/evidence
           tar -xzf security-web-input.tar.gz -C input
           cd input
@@ -26,7 +26,7 @@ jobs:
           import hashlib,json
           from pathlib import Path
           m=json.loads(Path('inputs.json').read_text())
-          assert m['source_commit']=='ca2ea86090577a5335653a618995e94bb7c82a88'
+          assert m['source_commit']=='39ebd9908bf391f2c97346014aef73047838f2f5'
           for n,k in [('source.tar.gz','source_archive_sha256'),('ca.apk','ca_sha256'),('Dockerfile.web','dockerfile_sha256'),('verify-r3.cjs','r3_verifier_sha256')]:
               assert hashlib.sha256(Path(n).read_bytes()).hexdigest()==m[k]
           PY
@@ -34,17 +34,16 @@ jobs:
           tar -xzf input/source.tar.gz -C source
           cp input/ca.apk source/apps/web/.security-ca.apk
           cp input/verify-r3.cjs source/apps/web/.r3-snapshot-check.cjs
-          image=perpdex-web:october-report-ca2ea86-linux-amd64
-          docker build --platform linux/amd64 --label io.perpdex.source-commit=ca2ea86090577a5335653a618995e94bb7c82a88 --label org.opencontainers.image.revision=ca2ea86090577a5335653a618995e94bb7c82a88 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
+          image=perpdex-web:variational-affiliate-39ebd99-linux-amd64
+          docker build --platform linux/amd64 --label io.perpdex.source-commit=39ebd9908bf391f2c97346014aef73047838f2f5 --label org.opencontainers.image.revision=39ebd9908bf391f2c97346014aef73047838f2f5 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
           docker image inspect "$image" --format '{{json .}}' > output/evidence/web-image.json
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$image" -e 'const a=require("assert"),f=require("fs"),c=require("crypto");a.equal(process.version,"v22.23.4");a.equal(process.arch,"x64");a.equal(require("next/package.json").version,"16.4.1");a.equal(require("sharp").versions.sharp,"0.35.5");a(f.existsSync("server.js"));a(!f.existsSync(".env"));a(!f.existsSync("tests"));a(!f.existsSync("runtime.env"));a(!f.existsSync(".r3-snapshot-check.cjs"));const r=JSON.stringify(require("./.next/routes-manifest.json"));a(r.includes("http://api:8000"));a(!r.includes("3550"));const s=require("./.next/server/server-reference-manifest.json");a.equal(Object.keys(s.node).length,0);a.equal(c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex"),"5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b");console.log(JSON.stringify({node:process.version,next:require("next/package.json").version,sharp:require("sharp").versions,arch:process.arch,build_id:f.readFileSync(".next/BUILD_ID","utf8").trim(),ca_sha256:c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex")}))' > output/evidence/runtime.json
           docker run --rm --network none --read-only --entrypoint sh "$image" -c 'apk info -v | grep "^ca-certificates-bundle-"' > output/evidence/ca-version.txt
           test "$(cat output/evidence/ca-version.txt)" = "ca-certificates-bundle-20261020-r0"
-          docker run -d --name october-report-web-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
-          docker exec october-report-web-smoke node -e 'const a=require("assert");(async()=>{for(let i=0;i<25;i++){try{a.equal((await fetch("http://127.0.0.1:3000/experiments/long-hold")).status,200);break}catch(e){if(i===24)throw e;await new Promise(r=>setTimeout(r,1000))}}for(const p of ["/","/experiments/long-hold","/en/experiments/long-hold"]){const r=await fetch("http://127.0.0.1:3000"+p);a.equal(r.status,200);const h=await r.text();const t=h.replace(/<[^>]*>/g,"");a(h.includes("<h1"));a(h.includes("canonical"));a(!h.includes("noindex"));let layout={};if(p.includes("long-hold")){const en=p.startsWith("/en/");const title=en?"R3 · Seven-Day Financing Cost Study Sample":"R3 · 七日融资成本研究样本";const original=en?"$1M Cross-Venue Long-Hold Positions":"1M 双平台长期对照持仓";a(t.includes(title));a(t.includes("24/24"));a(t.includes("995.104107"));a(t.includes("8,874.55947"));a(t.includes("OFFLINE"));a(t.includes(en?"Original R3 technical admission remains NO":"原 R3 技术准入保持 NO"));a(t.includes(original));a(t.includes(en?"No extra triple multiplier":"不另加三倍乘数"));const d=[...h.matchAll(/<details\b[^>]*>\s*<summary\b[^>]*>[\s\S]*?<\/summary>/g)].filter(m=>m[0].includes(title));a.equal(d.length,1);const opening=d[0][0].slice(0,d[0][0].indexOf(">")+1);a(!/\bopen(?:\s|=|>)/.test(opening));a(d[0].index>h.indexOf(original));a(/<\/section>\s*$/.test(h.slice(0,d[0].index)));a(d[0][0].includes(en?"View R3 research results ↓":"查看 R3 研究结果 ↓"));a(h.includes(en?"View leg coverage, frozen timestamps and evidence hashes":"查看逐腿覆盖、冻结时间与证据摘要"));layout={detailsDefaultCollapsed:true,detailsAfterV4:true}}console.log(JSON.stringify({path:p,status:r.status,ssr:true,...layout}))}})().catch(e=>{console.error(e);process.exit(1)})' > output/evidence/http-smoke.jsonl
-          docker exec october-report-web-smoke node -e 'const a=require("assert"),f=require("fs"),c=require("crypto");(async()=>{for(const x of ["october-report.html","october-report.en.html","october-chart-configs.json","october-chart-configs.en.json","october-report.css","october-web-theme.css","october-methods.html","october-methods.en.html","october-methods.css"])a(f.existsSync("content/"+x));for(const p of ["/research/monthly/variational-2026-10","/en/research/monthly/variational-2026-10","/research/monthly/variational-2026-09","/research/monthly","/research/monthly/variational-2026-10/methods","/en/research/monthly/variational-2026-10/methods"]){const r=await fetch("http://127.0.0.1:3000"+p);a.equal(r.status,200);const h=await r.text();a(h.includes("canonical"));a(!h.includes("noindex"));if(p.endsWith("/methods")){a(h.includes("convergence-2026-11-03"));a(h.includes("chart-16_active_pools"));a(h.includes("method-language-switch"));a(h.includes("https://perpdex.io"+p));}if(p.endsWith("2026-10")){a(h.includes("convergence-2026-11-03"));for(const v of ["10,505","oct-report","chart-01","chart-16","57.1%","76.0%","6.6%"])a(h.includes(v),p+" missing "+v);a(h.includes("https://perpdex.io"+p));a(!h.includes("127.0.0.1:3766"));const links=[...h.matchAll(/(?:href|src)="(\/research\/variational\/2026-10\/[^"#]+)(?:#[^"]*)?"/g)].map(m=>m[1]);for(const u of new Set(links)){const q=await fetch("http://127.0.0.1:3000"+u);a.equal(q.status,200,u);await q.arrayBuffer()}}console.log(JSON.stringify({path:p,status:200,report:true}))}})().catch(e=>{console.error(e);process.exit(1)})' >> output/evidence/http-smoke.jsonl
-          docker rm -f october-report-web-smoke
-          docker save "$image" | gzip -1 > output/perpdex-web-october-report-linux-amd64.tar.gz
+          docker run -d --name variational-affiliate-web-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
+          docker exec variational-affiliate-web-smoke node -e 'const a=require("assert");(async()=>{for(let i=0;i<25;i++){try{a.equal((await fetch("http://127.0.0.1:3000/partners")).status,200);break}catch(e){if(i===24)throw e;await new Promise(r=>setTimeout(r,1000))}}for(const p of ["/dex/variational","/en/dex/variational","/partners","/en/partners","/dex/lighter"]){const r=await fetch("http://127.0.0.1:3000"+p);a.equal(r.status,200);const h=await r.text();const t=h.replace(/<[^>]*>/g,"");a(!h.includes("OMNIA6G37VQH"));if(p.includes("lighter")){a(!h.includes("protocol-access-panel"))}else{a(t.includes("OMNIBOND007"));a(t.includes("12%"));a(t.includes("2026-11-05"));a(t.includes(p.startsWith("/en")?"Eligibility, beneficiaries, and applicable terms are subject to confirmation on Variational":"具体适用对象、资格及结算规则以 Variational 官方实际显示为准"));if(p.includes("/dex/")){a.equal((h.match(/href="https:\/\/omni\.variational\.io\/\?ref=OMNIBOND007"/g)||[]).length,1);a(h.includes("rel=\"sponsored noopener noreferrer\""));a(t.includes(p.startsWith("/en")?"+12% Points Boost":"+12% 积分加成"))}else{a(t.includes(p.startsWith("/en")?"not an increase in the USDC commission rate":"不代表 USDC 佣金比例提高"))}}console.log(JSON.stringify({path:p,status:200,affiliate:"PASS"}))}})().catch(e=>{console.error(e);process.exit(1)})' > output/evidence/http-smoke.jsonl
+          docker rm -f variational-affiliate-web-smoke
+          docker save "$image" | gzip -1 > output/perpdex-web-variational-affiliate-linux-amd64.tar.gz
           cp input/inputs.json output/evidence/inputs.json
           cp input/verify-r3.cjs output/evidence/verify-r3.cjs
           python3 - <<'PY'
@@ -52,12 +51,12 @@ jobs:
           from pathlib import Path
           p=Path('output')
           files=[{'path':str(f.relative_to(p)),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(p.rglob('*')) if f.is_file()]
-          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'ca2ea86090577a5335653a618995e94bb7c82a88','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
+          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'39ebd9908bf391f2c97346014aef73047838f2f5','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: october-report-web-linux-amd64-${{ github.run_id }}
+          name: variational-affiliate-web-linux-amd64-${{ github.run_id }}
           path: output/
           retention-days: 3
           compression-level: 0
