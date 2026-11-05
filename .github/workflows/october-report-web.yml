@@ -1,12 +1,12 @@
-name: PerpDEX Variational access title Web-only
+name: PerpDEX Variational October summary Web-only
 on:
   push:
-    branches: [release/variational-access-title-20261105]
+    branches: [release/variational-october-summary-20261105]
     paths: [security-web-input.tar.gz]
 permissions:
   contents: read
 concurrency:
-  group: variational-access-title-20261105
+  group: variational-october-summary-20261105
   cancel-in-progress: false
 jobs:
   web-linux-amd64:
@@ -17,7 +17,7 @@ jobs:
       - name: Verify fixed input and build only Web
         run: |
           set -euo pipefail
-          echo 'fb88a959445f3dada1a79543d81edc0e72d8e9c94885703eb834be9681b0fa3a  security-web-input.tar.gz' | sha256sum -c -
+          echo 'f7bdd14f0e5592c40c3a7718f78d9f65c78b141ea51c35cc3092fd6b6e3713ba  security-web-input.tar.gz' | sha256sum -c -
           mkdir -p input source output/evidence
           tar -xzf security-web-input.tar.gz -C input
           cd input
@@ -26,7 +26,7 @@ jobs:
           import hashlib,json
           from pathlib import Path
           m=json.loads(Path('inputs.json').read_text())
-          assert m['source_commit']=='42007e06c4d6c5a749ff06cbf9bab66c78cda6d9'
+          assert m['source_commit']=='26eb9c91c64e6ae9f92d606a376e255054f67fe6'
           for n,k in [('source.tar.gz','source_archive_sha256'),('ca.apk','ca_sha256'),('Dockerfile.web','dockerfile_sha256'),('verify-r3.cjs','r3_verifier_sha256')]:
               assert hashlib.sha256(Path(n).read_bytes()).hexdigest()==m[k]
           PY
@@ -34,16 +34,16 @@ jobs:
           tar -xzf input/source.tar.gz -C source
           cp input/ca.apk source/apps/web/.security-ca.apk
           cp input/verify-r3.cjs source/apps/web/.r3-snapshot-check.cjs
-          image=perpdex-web:variational-access-title-42007e0-linux-amd64
-          docker build --platform linux/amd64 --label io.perpdex.source-commit=42007e06c4d6c5a749ff06cbf9bab66c78cda6d9 --label org.opencontainers.image.revision=42007e06c4d6c5a749ff06cbf9bab66c78cda6d9 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
+          image=perpdex-web:variational-october-summary-26eb9c9-linux-amd64
+          docker build --platform linux/amd64 --label io.perpdex.source-commit=26eb9c91c64e6ae9f92d606a376e255054f67fe6 --label org.opencontainers.image.revision=26eb9c91c64e6ae9f92d606a376e255054f67fe6 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
           docker image inspect "$image" --format '{{json .}}' > output/evidence/web-image.json
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$image" -e 'const a=require("assert"),f=require("fs"),c=require("crypto");a.equal(process.version,"v22.23.4");a.equal(process.arch,"x64");a.equal(require("next/package.json").version,"16.4.1");a.equal(require("sharp").versions.sharp,"0.35.5");a(f.existsSync("server.js"));a(!f.existsSync(".env"));a(!f.existsSync("tests"));a(!f.existsSync("runtime.env"));a(!f.existsSync(".r3-snapshot-check.cjs"));const r=JSON.stringify(require("./.next/routes-manifest.json"));a(r.includes("http://api:8000"));a(!r.includes("3550"));const s=require("./.next/server/server-reference-manifest.json");a.equal(Object.keys(s.node).length,0);a.equal(c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex"),"5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b");console.log(JSON.stringify({node:process.version,next:require("next/package.json").version,sharp:require("sharp").versions,arch:process.arch,build_id:f.readFileSync(".next/BUILD_ID","utf8").trim(),ca_sha256:c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex")}))' > output/evidence/runtime.json
           docker run --rm --network none --read-only --entrypoint sh "$image" -c 'apk info -v | grep "^ca-certificates-bundle-"' > output/evidence/ca-version.txt
           test "$(cat output/evidence/ca-version.txt)" = "ca-certificates-bundle-20261020-r0"
-          docker run -d --name variational-access-title-web-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
-          docker exec variational-access-title-web-smoke node -e 'const a=require("assert");(async()=>{for(let i=0;i<25;i++){try{a.equal((await fetch("http://127.0.0.1:3000/partners")).status,200);break}catch(e){if(i===24)throw e;await new Promise(r=>setTimeout(r,1000))}}for(const p of ["/dex/variational","/en/dex/variational","/partners","/en/partners","/dex/lighter"]){const r=await fetch("http://127.0.0.1:3000"+p);a.equal(r.status,200);const h=await r.text();const t=h.replace(/<[^>]*>/g,"");a(!h.includes("OMNIA6G37VQH"));if(p.includes("lighter")){a(!h.includes("protocol-access-panel"))}else{a(t.includes("OMNIBOND007"));a(t.includes("12%"));a(t.includes("2026-11-05"));a(t.includes(p.startsWith("/en")?"Eligibility, beneficiaries, and applicable terms are subject to confirmation on Variational":"具体适用对象、资格及结算规则以 Variational 官方实际显示为准"));if(p.includes("/dex/")){a(t.includes(p.startsWith("/en")?"Variational · Platform Access":"Variational · 平台入口"));a.equal((h.match(/href="https:\/\/omni\.variational\.io\/\?ref=OMNIBOND007"/g)||[]).length,1);a(h.includes("rel=\"sponsored noopener noreferrer\""));a(t.includes(p.startsWith("/en")?"+12% Points Boost":"+12% 积分加成"))}else{a(t.includes(p.startsWith("/en")?"not an increase in the USDC commission rate":"不代表 USDC 佣金比例提高"))}}console.log(JSON.stringify({path:p,status:200,affiliate:"PASS"}))}})().catch(e=>{console.error(e);process.exit(1)})' > output/evidence/http-smoke.jsonl
-          docker rm -f variational-access-title-web-smoke
-          docker save "$image" | gzip -1 > output/perpdex-web-variational-access-title-linux-amd64.tar.gz
+          docker run -d --name variational-october-summary-web-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
+          docker exec variational-october-summary-web-smoke node -e 'const a=require("assert");(async()=>{for(let i=0;i<25;i++){try{a.equal((await fetch("http://127.0.0.1:3000/research/monthly/variational-2026-10")).status,200);break}catch(e){if(i===24)throw e;await new Promise(r=>setTimeout(r,1000))}}for(const p of ["/dex/variational","/en/dex/variational","/research/monthly/variational-2026-10","/en/research/monthly/variational-2026-10","/research/monthly/variational-2026-10/methods","/en/research/monthly/variational-2026-10/methods","/research/monthly/variational-2026-09","/en/research/monthly/variational-2026-09"]){const r=await fetch("http://127.0.0.1:3000"+p);a.equal(r.status,200);const h=await r.text();a(h.includes("<h1"));const en=p.startsWith("/en");if(p.includes("/dex/")){const c=h.match(/<section[^>]*data-finding-id="variational-october-scale-treasury"[\s\S]*?<\/section>/);a(c,"summary card");const t=c[0].replace(/<[^>]*>/g,"");for(const v of [en?"Scale declined, yet the treasury balance rose by 2.6 million USDC":"规模回落，金库余额却增加了 260 万 USDC","−39.5%","−15.5%",en?"+2.5990M USDC":"+259.90 万 USDC",en?"Oct 1–7 vs Oct 25–31":"10/1–7 vs 10/25–31",en?"month-end vs month-start":"月末 vs 月初",en?"Treasury balance growth is not confirmed revenue":"金库余额增加不等于已确认收入",en?"Are these changes connected?":"这些变化是否存在联系？"])a(t.includes(v),v);a(c[0].includes("href=\""+(en?"/en":"")+"/research/monthly/variational-2026-10\""));a(!c[0].includes("2026-09"));a(h.includes("OMNIBOND007"));a(h.includes(en?"Variational · Platform Access":"Variational · 平台入口"))}else if(p.endsWith("/methods")){for(const id of ["markets","scale","treasury","version"])a(h.includes("id=\""+id+"\""))}else{a(h.includes(p.endsWith("2026-09")?"2026-09":"convergence-2026-11-03"))}console.log(JSON.stringify({path:p,status:200,summary:"PASS"}))}})().catch(e=>{console.error(e);process.exit(1)})' > output/evidence/http-smoke.jsonl
+          docker rm -f variational-october-summary-web-smoke
+          docker save "$image" | gzip -1 > output/perpdex-web-variational-october-summary-linux-amd64.tar.gz
           cp input/inputs.json output/evidence/inputs.json
           cp input/verify-r3.cjs output/evidence/verify-r3.cjs
           python3 - <<'PY'
@@ -51,12 +51,12 @@ jobs:
           from pathlib import Path
           p=Path('output')
           files=[{'path':str(f.relative_to(p)),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(p.rglob('*')) if f.is_file()]
-          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'42007e06c4d6c5a749ff06cbf9bab66c78cda6d9','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
+          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'26eb9c91c64e6ae9f92d606a376e255054f67fe6','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: variational-access-title-web-linux-amd64-${{ github.run_id }}
+          name: variational-october-summary-web-linux-amd64-${{ github.run_id }}
           path: output/
           retention-days: 3
           compression-level: 0
