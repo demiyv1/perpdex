@@ -1,0 +1,87 @@
+name: PerpDEX exposure funding API fix
+on:
+  push:
+    branches: [release/exposure-funding-api-20261106]
+    paths: [exposure-api-input.tar.gz, '.github/workflows/exposure-api.yml']
+permissions:
+  contents: read
+concurrency:
+  group: exposure-funding-api-20261106
+  cancel-in-progress: false
+jobs:
+  api-linux-amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify frozen inputs and overlay only exposure annual-rate derivation
+        run: |
+          set -euo pipefail
+          echo '060d290629bc79e0dc9cbfc510e9a26c28ba74d0ecec4140e50bdde1fbae5994  exposure-api-base.part00' | sha256sum -c -
+          echo '769992cc7fc21269bdc6d6ced8dc2da3bfb3fa1580ecc1337d375abb3106a996  exposure-api-base.part01' | sha256sum -c -
+          echo '376400d51abf57272e96550cdbeccd2c46a7cf86c7b5814aae624f270c701637  exposure-api-base.part02' | sha256sum -c -
+          echo 'c55a392a66df7c81ba84cdaa1dbe3b50a85c356c69c5194236edc82c2d15e9f4  exposure-api-base.part03' | sha256sum -c -
+          echo 'c45f662db4bee9dad18a4b593191b645b9b3c7435a5e86ad188060366a392496  exposure-api-base.part04' | sha256sum -c -
+          echo '07da70ea5dea505af88eec9e43685a8688f42af70ebb1b1e9cef5df37627cab3  exposure-api-input.tar.gz' | sha256sum -c -
+          mkdir -p input output/evidence
+          tar -xzf exposure-api-input.tar.gz -C input
+          echo 'f8f11acfb6246eb4f93733fe7781b4c47ba650ff39078ee99f5898d649eec3f8  input/olp_monitor.py' | sha256sum -c -
+          cp input/source-release.json output/evidence/source-release.json
+          cat exposure-api-base.part00 exposure-api-base.part01 exposure-api-base.part02 exposure-api-base.part03 exposure-api-base.part04 > api-base.tar.gz
+          echo '631c2b4346765068df31fb67e718003a33bc960d26974805ee66afe15f13c467  api-base.tar.gz' | sha256sum -c -
+          docker load < api-base.tar.gz
+          base='perpdex-api:openssl-security-20261022-linux-amd64'
+          image=perpdex-api:exposure-funding-20261106-linux-amd64
+          docker image inspect "$base" --format '{{json .}}' > output/evidence/base-image.json
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges -v "$PWD/input:/release:ro" --entrypoint python "$base" /release/runtime-check.py > output/evidence/runtime-before.json
+          docker build --platform linux/amd64 --pull=false --network none -f input/Dockerfile.api -t "$image" input 2>&1 | tee output/evidence/api-build.log
+          docker image inspect "$image" --format '{{json .}}' > output/evidence/api-image.json
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges -v "$PWD/input:/release:ro" --entrypoint python "$image" /release/runtime-check.py > output/evidence/runtime-after.json
+          python3 input/verify-runtime.py output/evidence input > output/evidence/runtime-verification.json
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges -v "$PWD/input:/release:ro" --entrypoint python "$image" /release/offline-check.py > output/evidence/offline-tests.json
+          docker run -d --name exposure-api-smoke --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -e APP_ENV=ci -e DATA_MODE=fixture "$image"
+          docker exec exposure-api-smoke python -c 'import time,urllib.request,json;time.sleep(2);rows=[]
+          for path in ["/health/live","/health/ready"]:
+           r=urllib.request.urlopen("http://127.0.0.1:8000"+path,timeout=10);assert r.status==200;rows.append({"path":path,"http_status":r.status,"body":json.loads(r.read())})
+          print(json.dumps(rows))' > output/evidence/api-smoke.json
+          docker rm -f exposure-api-smoke
+          docker save "$image" | gzip -1 > output/perpdex-api-exposure-funding-linux-amd64.tar.gz
+          python3 - <<'VERIFY'
+          import hashlib,json,os,tarfile
+          from pathlib import Path
+          p=Path('output');r=p/'evidence'
+          base=json.loads((r/'base-image.json').read_text());candidate=json.loads((r/'api-image.json').read_text())
+          assert candidate['Architecture']=='amd64' and candidate['Os']=='linux'
+          assert candidate['RootFS']['Layers'][:len(base['RootFS']['Layers'])]==base['RootFS']['Layers']
+          assert len(candidate['RootFS']['Layers'])==len(base['RootFS']['Layers'])+2
+          a=dict(candidate['Config']);b=dict(base['Config']);al=a.pop('Labels');bl=b.pop('Labels');assert a==b
+          assert al['io.perpdex.source-commit']=='0da89336ed34be88bac72afb4ef352b7c8ebc09e' and al['org.opencontainers.image.revision']=='0da89336ed34be88bac72afb4ef352b7c8ebc09e'
+          for key,value in bl.items():
+           if key not in ['io.perpdex.source-commit','org.opencontainers.image.revision']:assert al[key]==value
+          with tarfile.open(p/'perpdex-api-exposure-funding-linux-amd64.tar.gz','r:gz') as archive:
+           manifest=json.load(archive.extractfile('manifest.json'));assert len(manifest)==1
+           targets=['app/packages/py/carryscope/olp_monitor.py','usr/local/lib/python3.12/site-packages/carryscope/olp_monitor.py']
+           for layer,target in zip(manifest[0]['Layers'][-2:],targets,strict=True):
+            with tarfile.open(fileobj=archive.extractfile(layer),mode='r|') as files:
+             seen=[]
+             for entry in files:
+              if entry.isdir():assert target.startswith(entry.name.rstrip('/')+'/')
+              else:
+               assert entry.isfile() and entry.name==target
+               assert hashlib.sha256(files.extractfile(entry).read()).hexdigest()=='f8f11acfb6246eb4f93733fe7781b4c47ba650ff39078ee99f5898d649eec3f8'
+               seen.append(entry.name)
+             assert seen==[target]
+          (r/'overlay-verification.json').write_text(json.dumps({'status':'PASS','only_two_expected_file_copies':True,'no_deletions_or_other_file_changes':True})+'\n')
+          assert json.loads((r/'offline-tests.json').read_text())['test_cases']==41
+          assert json.loads((r/'runtime-verification.json').read_text())['status']=='PASS'
+          files=[{'path':str(f.relative_to(p)),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(p.rglob('*')) if f.is_file()]
+          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'0da89336ed34be88bac72afb4ef352b7c8ebc09e','base_source_commit':'6f17ac9002e3ceba86393e23e8ab08ce7417bb6e','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
+          VERIFY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exposure-funding-api-linux-amd64-${{ github.run_id }}
+          path: output/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
