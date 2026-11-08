@@ -1,12 +1,12 @@
-name: PerpDEX November 3 buyback annotation Web-only
+name: PerpDEX pinned buybacks event tooltip Web-only
 on:
   push:
-    branches: [release/buybacks-nov3-web-20261108]
+    branches: [release/buybacks-tooltip-web-20261108]
     paths: [security-web-input.tar.gz]
 permissions:
   contents: read
 concurrency:
-  group: buybacks-nov3-web-20261108
+  group: buybacks-tooltip-web-20261108
   cancel-in-progress: false
 jobs:
   web-linux-amd64:
@@ -17,7 +17,7 @@ jobs:
       - name: Verify fixed input and build only Web
         run: |
           set -euo pipefail
-          echo '739e3783bf56571acd20c27ae0b54dacffa74ce729d45831e87113fae8cf5f80  security-web-input.tar.gz' | sha256sum -c -
+          echo '2acf27fb6fecef5da0d42307154785a68906cec194949ebc54675cb0902b1c1d  security-web-input.tar.gz' | sha256sum -c -
           mkdir -p input source output/evidence
           tar -xzf security-web-input.tar.gz -C input
           cd input
@@ -26,7 +26,7 @@ jobs:
           import hashlib,json
           from pathlib import Path
           m=json.loads(Path('inputs.json').read_text())
-          assert m['source_commit']=='5ea08e60a9dad6a2c41364dc4cf64cb87968d696'
+          assert m['source_commit']=='4c1a6f030152f8b905b72d6dbc56c7c29d4bd206'
           for n,k in [('source.tar.gz','source_archive_sha256'),('ca.apk','ca_sha256'),('Dockerfile.web','dockerfile_sha256'),('verify-r3.cjs','r3_verifier_sha256'),('ci-smoke.cjs','smoke_sha256')]:
               assert hashlib.sha256(Path(n).read_bytes()).hexdigest()==m[k]
           PY
@@ -34,16 +34,16 @@ jobs:
           tar -xzf input/source.tar.gz -C source
           cp input/ca.apk source/apps/web/.security-ca.apk
           cp input/verify-r3.cjs source/apps/web/.r3-snapshot-check.cjs
-          image=perpdex-web:buybacks-nov3-5ea08e6-linux-amd64
-          docker build --platform linux/amd64 --label io.perpdex.source-commit=5ea08e60a9dad6a2c41364dc4cf64cb87968d696 --label org.opencontainers.image.revision=5ea08e60a9dad6a2c41364dc4cf64cb87968d696 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
+          image=perpdex-web:buybacks-tooltip-4c1a6f0-linux-amd64
+          docker build --platform linux/amd64 --label io.perpdex.source-commit=4c1a6f030152f8b905b72d6dbc56c7c29d4bd206 --label org.opencontainers.image.revision=4c1a6f030152f8b905b72d6dbc56c7c29d4bd206 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
           docker image inspect "$image" --format '{{json .}}' > output/evidence/web-image.json
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$image" -e 'const a=require("assert"),f=require("fs"),c=require("crypto");a.equal(process.version,"v22.23.4");a.equal(process.arch,"x64");a.equal(require("next/package.json").version,"16.4.1");a.equal(require("sharp").versions.sharp,"0.35.5");a(f.existsSync("server.js"));a(!f.existsSync(".env"));a(!f.existsSync("tests"));a(!f.existsSync("runtime.env"));a(!f.existsSync(".r3-snapshot-check.cjs"));const r=JSON.stringify(require("./.next/routes-manifest.json"));a(r.includes("http://api:8000"));a(!r.includes("3550"));const s=require("./.next/server/server-reference-manifest.json");a.equal(Object.keys(s.node).length,0);a.equal(c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex"),"5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b");console.log(JSON.stringify({node:process.version,next:require("next/package.json").version,sharp:require("sharp").versions,arch:process.arch,build_id:f.readFileSync(".next/BUILD_ID","utf8").trim(),ca_sha256:c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex")}))' > output/evidence/runtime.json
           docker run --rm --network none --read-only --entrypoint sh "$image" -c 'apk info -v | grep "^ca-certificates-bundle-"' > output/evidence/ca-version.txt
           test "$(cat output/evidence/ca-version.txt)" = "ca-certificates-bundle-20261020-r0"
-          docker run -d --name buybacks-nov3-web-smoke --network none --read-only --tmpfs /tmp -v "$PWD/input/ci-smoke.cjs:/verification/ci-smoke.cjs:ro" --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
-          docker exec buybacks-nov3-web-smoke node /verification/ci-smoke.cjs > output/evidence/http-smoke.jsonl
-          docker rm -f buybacks-nov3-web-smoke
-          docker save "$image" | gzip -1 > output/perpdex-web-buybacks-nov3-linux-amd64.tar.gz
+          docker run -d --name buybacks-tooltip-web-smoke --network none --read-only --tmpfs /tmp -v "$PWD/input/ci-smoke.cjs:/verification/ci-smoke.cjs:ro" --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
+          docker exec buybacks-tooltip-web-smoke node /verification/ci-smoke.cjs > output/evidence/http-smoke.jsonl
+          docker rm -f buybacks-tooltip-web-smoke
+          docker save "$image" | gzip -1 > output/perpdex-web-buybacks-tooltip-linux-amd64.tar.gz
           cp input/inputs.json output/evidence/inputs.json
           cp input/verify-r3.cjs output/evidence/verify-r3.cjs
           cp input/ci-smoke.cjs output/evidence/ci-smoke.cjs
@@ -52,12 +52,12 @@ jobs:
           from pathlib import Path
           p=Path('output')
           files=[{'path':str(f.relative_to(p)),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(p.rglob('*')) if f.is_file()]
-          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'5ea08e60a9dad6a2c41364dc4cf64cb87968d696','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
+          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'4c1a6f030152f8b905b72d6dbc56c7c29d4bd206','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: buybacks-nov3-web-linux-amd64-${{ github.run_id }}
+          name: buybacks-tooltip-web-linux-amd64-${{ github.run_id }}
           path: output/
           retention-days: 3
           compression-level: 0
