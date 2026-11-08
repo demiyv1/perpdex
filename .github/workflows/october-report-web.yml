@@ -17,7 +17,7 @@ jobs:
       - name: Verify fixed input and build only Web
         run: |
           set -euo pipefail
-          echo 'b59674722ec4841f0ab6faa98fd5626439e239584e76a06798f2e1d61e8731d1  security-web-input.tar.gz' | sha256sum -c -
+          echo '739e3783bf56571acd20c27ae0b54dacffa74ce729d45831e87113fae8cf5f80  security-web-input.tar.gz' | sha256sum -c -
           mkdir -p input source output/evidence
           tar -xzf security-web-input.tar.gz -C input
           cd input
