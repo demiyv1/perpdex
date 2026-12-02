@@ -1,12 +1,12 @@
-name: PerpDEX November research report Web-only
+name: PerpDEX November bilingual report Web-only
 on:
   push:
-    branches: [release/november-report-web-20261202]
+    branches: [release/november-bilingual-web-20261202]
     paths: [security-web-input.tar.gz]
 permissions:
   contents: read
 concurrency:
-  group: november-report-web-20261202
+  group: november-bilingual-web-20261202
   cancel-in-progress: false
 jobs:
   web-linux-amd64:
@@ -17,7 +17,7 @@ jobs:
       - name: Verify fixed input and build only Web
         run: |
           set -euo pipefail
-          echo 'd6f57f427743c559d5375c78e0813a82242ea5528dddeee34a60dc09cc4c7121  security-web-input.tar.gz' | sha256sum -c -
+          echo '6ede099330bd9a9a6539fcc23187ed39b888c40a4948b6587d889cf4a44ca5a7  security-web-input.tar.gz' | sha256sum -c -
           mkdir -p input source output/evidence
           tar -xzf security-web-input.tar.gz -C input
           cd input
@@ -26,7 +26,7 @@ jobs:
           import hashlib,json
           from pathlib import Path
           m=json.loads(Path('inputs.json').read_text())
-          assert m['source_commit']=='10dffa0b34a6138fe1f60939ba0abf1df6129bfa'
+          assert m['source_commit']=='9aa171340601576e80ed462c7ec186e77edf4fa6'
           for n,k in [('source.tar.gz','source_archive_sha256'),('ca.apk','ca_sha256'),('Dockerfile.web','dockerfile_sha256'),('verify-r3.cjs','r3_verifier_sha256'),('ci-smoke.cjs','smoke_sha256')]:
               assert hashlib.sha256(Path(n).read_bytes()).hexdigest()==m[k]
           PY
@@ -34,16 +34,16 @@ jobs:
           tar -xzf input/source.tar.gz -C source
           cp input/ca.apk source/apps/web/.security-ca.apk
           cp input/verify-r3.cjs source/apps/web/.r3-snapshot-check.cjs
-          image=perpdex-web:variational-november-20261202-linux-amd64
-          docker build --platform linux/amd64 --label io.perpdex.source-commit=10dffa0b34a6138fe1f60939ba0abf1df6129bfa --label org.opencontainers.image.revision=10dffa0b34a6138fe1f60939ba0abf1df6129bfa --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
+          image=perpdex-web:variational-november-bilingual-20261202-linux-amd64
+          docker build --platform linux/amd64 --label io.perpdex.source-commit=9aa171340601576e80ed462c7ec186e77edf4fa6 --label org.opencontainers.image.revision=9aa171340601576e80ed462c7ec186e77edf4fa6 --build-arg NEXT_PUBLIC_API_BASE_URL= --build-arg NEXT_PUBLIC_SITE_URL=https://perpdex.io --build-arg NEXT_PUBLIC_BUYBACKS_ENABLED=true --build-arg NEXT_PUBLIC_OLP_MONITOR_ENABLED=false --build-arg API_INTERNAL_BASE_URL=http://api:8000 -f input/Dockerfile.web -t "$image" source/apps/web 2>&1 | tee output/evidence/build.log
           docker image inspect "$image" --format '{{json .}}' > output/evidence/web-image.json
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint node "$image" -e 'const a=require("assert"),f=require("fs"),c=require("crypto");a.equal(process.version,"v22.23.4");a.equal(process.arch,"x64");a.equal(require("next/package.json").version,"16.4.1");a.equal(require("sharp").versions.sharp,"0.35.5");a(f.existsSync("server.js"));a(!f.existsSync(".env"));a(!f.existsSync("tests"));a(!f.existsSync("runtime.env"));a(!f.existsSync(".r3-snapshot-check.cjs"));const r=JSON.stringify(require("./.next/routes-manifest.json"));a(r.includes("http://api:8000"));a(!r.includes("3550"));const s=require("./.next/server/server-reference-manifest.json");a.equal(Object.keys(s.node).length,0);a.equal(c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex"),"5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b");console.log(JSON.stringify({node:process.version,next:require("next/package.json").version,sharp:require("sharp").versions,arch:process.arch,build_id:f.readFileSync(".next/BUILD_ID","utf8").trim(),ca_sha256:c.createHash("sha256").update(f.readFileSync("/etc/ssl/cert.pem")).digest("hex")}))' > output/evidence/runtime.json
           docker run --rm --network none --read-only --entrypoint sh "$image" -c 'apk info -v | grep "^ca-certificates-bundle-"' > output/evidence/ca-version.txt
           test "$(cat output/evidence/ca-version.txt)" = "ca-certificates-bundle-20261020-r0"
-          docker run -d --name november-report-web-smoke --network none --read-only --tmpfs /tmp -v "$PWD/input/ci-smoke.cjs:/verification/ci-smoke.cjs:ro" --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
-          docker exec november-report-web-smoke node /verification/ci-smoke.cjs > output/evidence/http-smoke.jsonl
-          docker rm -f november-report-web-smoke
-          docker save "$image" | gzip -1 > output/perpdex-web-november-report-linux-amd64.tar.gz
+          docker run -d --name november-bilingual-web-smoke --network none --read-only --tmpfs /tmp -v "$PWD/input/ci-smoke.cjs:/verification/ci-smoke.cjs:ro" --cap-drop ALL --security-opt no-new-privileges -e HOSTNAME=0.0.0.0 -e PORT=3000 "$image"
+          docker exec november-bilingual-web-smoke node /verification/ci-smoke.cjs > output/evidence/http-smoke.jsonl
+          docker rm -f november-bilingual-web-smoke
+          docker save "$image" | gzip -1 > output/perpdex-web-november-bilingual-linux-amd64.tar.gz
           cp input/inputs.json output/evidence/inputs.json
           cp input/verify-r3.cjs output/evidence/verify-r3.cjs
           cp input/ci-smoke.cjs output/evidence/ci-smoke.cjs
@@ -52,12 +52,12 @@ jobs:
           from pathlib import Path
           p=Path('output')
           files=[{'path':str(f.relative_to(p)),'bytes':f.stat().st_size,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()} for f in sorted(p.rglob('*')) if f.is_file()]
-          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'10dffa0b34a6138fe1f60939ba0abf1df6129bfa','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
+          (p/'artifact-manifest.json').write_text(json.dumps({'status':'PASS','source_commit':'9aa171340601576e80ed462c7ec186e77edf4fa6','run_id':os.environ['GITHUB_RUN_ID'],'files':files},indent=2)+'\n')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: november-report-web-linux-amd64-${{ github.run_id }}
+          name: november-bilingual-web-linux-amd64-${{ github.run_id }}
           path: output/
           retention-days: 3
           compression-level: 0
